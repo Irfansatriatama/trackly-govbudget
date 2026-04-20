@@ -1,0 +1,904 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
+import {
+  ChevronDownIcon,
+  X,
+  Paperclip,
+  HelpCircle,
+} from "lucide-react";
+import { api } from "@/lib/api/client";
+import { useSession } from "@/lib/auth-client";
+import { uploadFile } from "@/lib/upload";
+import { FileDropZone } from "@/components/ui/file-drop-zone";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+
+const TASK_FORM_STATUS_ITEMS = [
+  { value: "backlog", label: "Backlog" },
+  { value: "todo", label: "To Do" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "awaiting_approval", label: "Awaiting Approval" },
+  { value: "on_check", label: "On Check" },
+  { value: "need_revision", label: "Need Revision" },
+  { value: "completed", label: "Completed" },
+  { value: "on_hold", label: "On Hold" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+const STATUS_COLORS: Record<string, string> = {
+  backlog: "bg-zinc-100 text-zinc-600",
+  todo: "bg-blue-50 text-blue-700",
+  in_progress: "bg-indigo-50 text-indigo-700",
+  awaiting_approval: "bg-purple-50 text-purple-700",
+  on_check: "bg-cyan-50 text-cyan-700",
+  need_revision: "bg-orange-50 text-orange-700",
+  completed: "bg-emerald-50 text-emerald-700",
+  on_hold: "bg-yellow-50 text-yellow-700",
+  cancelled: "bg-red-50 text-red-700",
+};
+
+const TASK_FORM_PRIORITY_ITEMS = [
+  { value: "low", label: "Low", color: "text-blue-600" },
+  { value: "medium", label: "Medium", color: "text-yellow-600" },
+  { value: "high", label: "High", color: "text-orange-600" },
+  { value: "critical", label: "Critical", color: "text-red-600" },
+];
+
+const TASK_FORM_TYPE_ITEMS = [
+  { value: "task", label: "Task" },
+  { value: "bug", label: "Bug" },
+  { value: "story", label: "Story" },
+  { value: "enhancement", label: "Enhancement" },
+  { value: "epic", label: "Epic" },
+];
+
+const schema = z.object({
+  title: z.string().min(1, "Judul wajib"),
+  description: z.string().optional(),
+  status: z.string().optional(),
+  priority: z.string().optional(),
+  type: z.string().optional(),
+  startDate: z.string().optional(),
+  dueDate: z.string().optional(),
+  sprintId: z.string().optional(),
+  tagsInput: z.string().optional(),
+  parentTaskId: z.string().optional(),
+  pmReporterId: z.string().optional(),
+  clientUserId: z.string().optional(),
+});
+
+type Values = z.infer<typeof schema>;
+
+type ProjectMember = {
+  projectRole: string;
+  user: { id: string; name: string; image: string | null; role: string };
+};
+
+type AssigneeOptionUser = {
+  id: string;
+  name: string;
+  image: string | null;
+  role: string;
+};
+
+/** Peran di proyek (Prisma ProjectRole: PM, CLIENT, DEVELOPER, VIEWER). */
+function memberProjectRoleIs(
+  m: { projectRole: string },
+  expected: "PM" | "CLIENT",
+) {
+  return (m.projectRole ?? "").toUpperCase() === expected;
+}
+
+/** PM reporter: jangan tampilkan akun workspace admin meskipun projectRole-nya PM. */
+function isWorkspaceAdminRole(role: string | undefined) {
+  return (role ?? "").toLowerCase() === "admin";
+}
+
+function normalizeAssigneeUsers(raw: unknown): AssigneeOptionUser[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AssigneeOptionUser[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (o.id == null || o.name == null) continue;
+    out.push({
+      id: String(o.id),
+      name: String(o.name),
+      image: (o.image as string | null) ?? null,
+      role: String(o.role ?? ""),
+    });
+  }
+  return out;
+}
+
+type TaskPickRow = { id: string; title: string; taskNumber: number; project?: { code: string } };
+type SprintRow = { id: string; name: string };
+
+function dateInput(v: string | Date | null | undefined) {
+  if (!v) return "";
+  const d = typeof v === "string" ? new Date(v) : v;
+  try { return format(d, "yyyy-MM-dd"); } catch { return ""; }
+}
+
+type TaskDetail = {
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  type: string;
+  startDate: string | null;
+  dueDate: string | null;
+  sprintId: string | null;
+  parentTaskId: string | null;
+  pmReporterId: string | null;
+  clientUserId: string | null;
+  pmReporter?: { id: string; name: string } | null;
+  clientUser?: { id: string; name: string } | null;
+  assignees: { user: { id: string } }[];
+  tags: string[];
+  dependsOn: { dependsOn: { id: string } }[];
+};
+
+export type Props = {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  projectId: string;
+  mode: "create" | "edit";
+  taskId?: string;
+  defaultValues?: Partial<Values>;
+  onSuccess?: () => void;
+};
+
+
+function FieldTooltip({ text }: { text: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <span className="relative inline-flex items-center">
+      <button
+        type="button"
+        onMouseEnter={() => setShow(true)}
+        onMouseLeave={() => setShow(false)}
+        onClick={(e) => { e.preventDefault(); setShow((s) => !s); }}
+        className="ml-0.5 text-zinc-400 hover:text-zinc-600 transition-colors"
+      >
+        <HelpCircle className="size-3.5" />
+      </button>
+      {show && (
+        <span className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 w-56 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-zinc-600 shadow-lg">
+          {text}
+          <span className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-zinc-200" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function TaskFormSheet({
+  open,
+  onOpenChange,
+  projectId,
+  mode,
+  taskId,
+  defaultValues,
+  onSuccess,
+}: Props) {
+  const qc = useQueryClient();
+  const { data: session, isPending: sessionPending } = useSession();
+  const sessionRole = (
+    (session?.user as { role?: string } | undefined)?.role ?? "developer"
+  ).toLowerCase();
+
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
+  const [assigneeOpen, setAssigneeOpen] = useState(false);
+  const [assigneeSearch, setAssigneeSearch] = useState("");
+  const [depIds, setDepIds] = useState<string[]>([]);
+  const [depOpen, setDepOpen] = useState(false);
+  const [depSearch, setDepSearch] = useState("");
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      title: "", description: "", status: "backlog", priority: "medium",
+      type: "task", startDate: "", dueDate: "", sprintId: "",
+      tagsInput: "", parentTaskId: "", pmReporterId: "", clientUserId: "",
+    },
+  });
+
+  const formReady = open && Boolean(projectId);
+
+  /** Semua anggota proyek + projectRole (sumber PM / Client reporter). */
+  const membersQ = useQuery({
+    queryKey: ["project", projectId, "members", "task-form"],
+    queryFn: async () => {
+      const res = await api.get<ProjectMember[]>(
+        `/api/projects/${projectId}/members`,
+      );
+      return res.data;
+    },
+    enabled: formReady,
+  });
+
+  const assigneeOptionsQ = useQuery({
+    queryKey: ["task-form-assignees", projectId, sessionRole],
+    queryFn: async () => {
+      if (sessionRole === "admin" || sessionRole === "pm") {
+        const res = await api.get<unknown>("/api/users");
+        return normalizeAssigneeUsers(res.data);
+      }
+      const res = await api.get<unknown>(
+        `/api/projects/${encodeURIComponent(projectId)}/assignees`,
+      );
+      return normalizeAssigneeUsers(res.data);
+    },
+    enabled: formReady && !sessionPending,
+  });
+
+  const sprintsQ = useQuery({
+    queryKey: ["sprints", projectId],
+    queryFn: async () => {
+      const res = await api.get<SprintRow[]>(`/api/sprints?projectId=${projectId}`);
+      return Array.isArray(res.data) ? res.data : (res.data as { data?: SprintRow[] }).data ?? [];
+    },
+    enabled: formReady,
+  });
+
+  const tasksPickQ = useQuery({
+    queryKey: ["tasks", projectId, "pick"],
+    queryFn: async () => {
+      const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", { params: { projectId, page: "1", take: "300" } });
+      return res.data.data;
+    },
+    enabled: formReady,
+  });
+
+  const { data: taskDetail, isFetching: taskLoading } = useQuery({
+    queryKey: ["task", taskId, "form"],
+    queryFn: async () => {
+      const res = await api.get<TaskDetail>(`/api/tasks/${taskId}`);
+      return res.data;
+    },
+    enabled: open && mode === "edit" && Boolean(taskId),
+  });
+
+  const members = membersQ.data ?? [];
+  /** PM reporter: anggota dengan peran PM pada proyek ini (bukan akun admin workspace). */
+  const pmMembers = members.filter(
+    (m) =>
+      memberProjectRoleIs(m, "PM") && !isWorkspaceAdminRole(m.user.role),
+  );
+  /** Client reporter: anggota dengan peran CLIENT pada proyek ini */
+  const clientMembers = members.filter((m) => memberProjectRoleIs(m, "CLIENT"));
+  const allAssigneeUsers = assigneeOptionsQ.data ?? [];
+  const sprints = sprintsQ.data ?? [];
+  const allTasks = useMemo(() => (tasksPickQ.data ?? []).filter((t) => t.id !== taskId), [tasksPickQ.data, taskId]);
+
+  const filteredAssigneeUsers = useMemo(() => {
+    const q = assigneeSearch.toLowerCase();
+    if (!q) return allAssigneeUsers;
+    return allAssigneeUsers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        (u.role ?? "").toLowerCase().includes(q),
+    );
+  }, [allAssigneeUsers, assigneeSearch]);
+
+  const filteredTasks = useMemo(() => {
+    const q = depSearch.toLowerCase();
+    return q ? allTasks.filter((t) => t.title.toLowerCase().includes(q)) : allTasks;
+  }, [allTasks, depSearch]);
+
+  /** Base UI Select membutuhkan `items` agar nilai (UUID) terpetakan ke label dan tidak error. */
+  const pmReporterSelectItems = useMemo(() => {
+    const none = { value: "__none__", label: "— Tidak ada —" };
+    const fromMembers = pmMembers.map((m) => ({
+      value: m.user.id,
+      label: m.user.name,
+    }));
+    if (
+      mode === "edit" &&
+      taskDetail?.pmReporterId &&
+      !fromMembers.some((x) => x.value === taskDetail.pmReporterId) &&
+      taskDetail.pmReporter
+    ) {
+      return [
+        none,
+        {
+          value: taskDetail.pmReporterId,
+          label: `${taskDetail.pmReporter.name} (di luar daftar PM)`,
+        },
+        ...fromMembers,
+      ];
+    }
+    return [none, ...fromMembers];
+  }, [pmMembers, mode, taskDetail?.pmReporterId, taskDetail?.pmReporter]);
+
+  const clientReporterSelectItems = useMemo(() => {
+    const none = { value: "__none__", label: "— Tidak ada —" };
+    const fromMembers = clientMembers.map((m) => ({
+      value: m.user.id,
+      label: m.user.name,
+    }));
+    if (
+      mode === "edit" &&
+      taskDetail?.clientUserId &&
+      !fromMembers.some((x) => x.value === taskDetail.clientUserId) &&
+      taskDetail.clientUser
+    ) {
+      return [
+        none,
+        {
+          value: taskDetail.clientUserId,
+          label: `${taskDetail.clientUser.name} (di luar daftar client)`,
+        },
+        ...fromMembers,
+      ];
+    }
+    return [none, ...fromMembers];
+  }, [clientMembers, mode, taskDetail?.clientUserId, taskDetail?.clientUser]);
+
+  function getTaskLabel(t: TaskPickRow) {
+    if (t.taskNumber && t.project?.code) return `${t.project.code}-${String(t.taskNumber).padStart(3, "0")} — ${t.title}`;
+    return t.title;
+  }
+
+  const sprintSelectFormItems = useMemo(
+    () => [
+      { value: "__none__", label: "— Tidak ada —" },
+      ...sprints.map((s) => ({ value: s.id, label: s.name })),
+    ],
+    [sprints],
+  );
+
+  const parentTaskSelectFormItems = useMemo(
+    () => [
+      { value: "__none__", label: "— Tidak ada —" },
+      ...allTasks.map((t) => ({ value: t.id, label: getTaskLabel(t) })),
+    ],
+    [allTasks],
+  );
+
+  useEffect(() => {
+    if (!open || mode !== "create") return;
+    setAssigneeIds([]); setDepIds([]); setPendingFiles([]);
+    form.reset({ title: "", description: "", status: "backlog", priority: "medium", type: "task", startDate: "", dueDate: "", sprintId: "", tagsInput: "", parentTaskId: "", pmReporterId: "", clientUserId: "", ...defaultValues });
+  }, [open, mode, defaultValues, form]);
+
+  useEffect(() => {
+    if (!open || mode !== "edit" || !taskDetail) return;
+    setAssigneeIds(taskDetail.assignees.map((a) => a.user.id));
+    setDepIds(taskDetail.dependsOn.map((d) => d.dependsOn.id));
+    form.reset({
+      title: taskDetail.title, description: taskDetail.description ?? "",
+      status: taskDetail.status, priority: taskDetail.priority, type: taskDetail.type ?? "task",
+      startDate: dateInput(taskDetail.startDate), dueDate: dateInput(taskDetail.dueDate),
+      sprintId: taskDetail.sprintId ?? "", tagsInput: (taskDetail.tags ?? []).join(", "),
+      parentTaskId: taskDetail.parentTaskId ?? "", pmReporterId: taskDetail.pmReporterId ?? "",
+      clientUserId: taskDetail.clientUserId ?? "",
+    });
+  }, [open, mode, taskDetail, form]);
+
+  function toggleAssignee(id: string) {
+    setAssigneeIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  }
+  function toggleDep(id: string) {
+    setDepIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  }
+
+  const assigneeTriggerLabel = useMemo(() => {
+    if (!assigneeIds.length) return "Pilih assignee…";
+    const names = assigneeIds
+      .map((id) => allAssigneeUsers.find((u) => u.id === id)?.name)
+      .filter(Boolean) as string[];
+    return names.length <= 2 ? names.join(", ") : `${assigneeIds.length} dipilih`;
+  }, [assigneeIds, allAssigneeUsers]);
+
+  const depTriggerLabel = useMemo(() => depIds.length ? `${depIds.length} task dipilih` : "Pilih dependensi…", [depIds]);
+
+  async function onSubmit(values: Values) {
+    setBusy(true);
+    try {
+      const tags = (values.tagsInput ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+      const payload: Record<string, unknown> = {
+        projectId, title: values.title,
+        description: values.description || undefined,
+        status: values.status || "backlog", priority: values.priority || "medium",
+        type: values.type || "task",
+        startDate: values.startDate || undefined, dueDate: values.dueDate || undefined,
+        sprintId: values.sprintId || undefined, parentTaskId: values.parentTaskId || undefined,
+        pmReporterId: values.pmReporterId || undefined, clientUserId: values.clientUserId || undefined,
+        assigneeIds: assigneeIds.length ? assigneeIds : undefined,
+        tags: tags.length ? tags : undefined,
+        dependsOnIds: depIds.length ? depIds : undefined,
+      };
+
+      let createdTaskId: string | undefined;
+      if (mode === "create") {
+        const res = await api.post<{ id: string }>("/api/tasks", payload);
+        createdTaskId = res.data.id;
+        toast.success("Tugas berhasil dibuat");
+      } else if (taskId) {
+        const { projectId: _p, dependsOnIds: _deps, ...patch } = payload;
+        await api.patch(`/api/tasks/${taskId}`, patch);
+        createdTaskId = taskId;
+        toast.success("Tugas berhasil diperbarui");
+      }
+
+      if (pendingFiles.length > 0 && createdTaskId) {
+        for (const file of pendingFiles) {
+          try {
+            const { url, name } = await uploadFile(file, "tasks");
+            await api.post(`/api/tasks/${createdTaskId}/attachments`, { url, name });
+          } catch { toast.warning(`Gagal unggah "${file.name}"`); }
+        }
+      }
+
+      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      onOpenChange(false);
+      onSuccess?.();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Gagal menyimpan tugas";
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isEditLoading = mode === "edit" && !!taskId && taskLoading && !taskDetail;
+  const currentStatus = form.watch("status") || "backlog";
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-[92vh] w-full max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" showCloseButton={false}>
+
+        {/* Header */}
+        <DialogHeader className="shrink-0 border-b border-zinc-100 px-7 py-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <DialogTitle className="text-base font-semibold text-zinc-900">
+                {mode === "create" ? "Buat Tugas Baru" : "Edit Tugas"}
+              </DialogTitle>
+              <DialogDescription className="mt-0.5 text-xs text-zinc-500">
+                {mode === "create" ? "Lengkapi semua informasi tugas di bawah ini" : "Perbarui informasi tugas"}
+              </DialogDescription>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", STATUS_COLORS[currentStatus] ?? "bg-zinc-100 text-zinc-600")}>
+                {TASK_FORM_STATUS_ITEMS.find((s) => s.value === currentStatus)?.label ?? currentStatus}
+              </span>
+              <button type="button" onClick={() => onOpenChange(false)} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 transition-colors">
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>
+        </DialogHeader>
+
+        {/* Body — single column scrollable */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <form id="task-form" onSubmit={form.handleSubmit(onSubmit)}>
+            {isEditLoading && (
+              <div className="flex items-center gap-2 border-b border-zinc-100 px-7 py-3 text-sm text-zinc-500">
+                <div className="size-3.5 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-600" />
+                Memuat data tugas…
+              </div>
+            )}
+
+            <div className="space-y-5 px-7 py-6">
+
+              {/* Judul Tugas */}
+              <div className="space-y-1.5">
+                <Label htmlFor="tf-title" className="text-sm font-medium text-zinc-700">
+                  Judul Tugas <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="tf-title"
+                  placeholder="Nama tugas yang jelas dan deskriptif…"
+                  className="h-10 text-sm"
+                  {...form.register("title")}
+                />
+                {form.formState.errors.title && (
+                  <p className="text-xs text-red-600">{form.formState.errors.title.message}</p>
+                )}
+              </div>
+
+              {/* Status | Prioritas | Tipe */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-zinc-500">Status</Label>
+                  <Select
+                    value={form.watch("status") || "backlog"}
+                    onValueChange={(v) => form.setValue("status", v ?? "backlog")}
+                    items={TASK_FORM_STATUS_ITEMS}
+                  >
+                    <SelectTrigger className="h-9 text-sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TASK_FORM_STATUS_ITEMS.map((it) => (
+                        <SelectItem key={it.value} value={it.value}>
+                          <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", STATUS_COLORS[it.value])}>{it.label}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-zinc-500">Prioritas</Label>
+                  <Select
+                    value={form.watch("priority") || "medium"}
+                    onValueChange={(v) => form.setValue("priority", v ?? "medium")}
+                    items={TASK_FORM_PRIORITY_ITEMS}
+                  >
+                    <SelectTrigger className="h-9 text-sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TASK_FORM_PRIORITY_ITEMS.map((it) => (
+                        <SelectItem key={it.value} value={it.value}>
+                          <span className={cn("font-medium", it.color)}>{it.label}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium text-zinc-500">Tipe</Label>
+                  <Select
+                    value={form.watch("type") || "task"}
+                    onValueChange={(v) => form.setValue("type", v ?? "task")}
+                    items={TASK_FORM_TYPE_ITEMS}
+                  >
+                    <SelectTrigger className="h-9 text-sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TASK_FORM_TYPE_ITEMS.map((it) => (
+                        <SelectItem key={it.value} value={it.value}>{it.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Deskripsi */}
+              <div className="space-y-1.5">
+                <Label htmlFor="tf-desc" className="text-sm font-medium text-zinc-700">Deskripsi</Label>
+                <Textarea
+                  id="tf-desc"
+                  rows={4}
+                  placeholder="Jelaskan detail tugas, scope pekerjaan, atau konteks yang diperlukan…"
+                  className="resize-none text-sm"
+                  {...form.register("description")}
+                />
+              </div>
+
+              {/* Tim */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Tim</p>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">PM Reporter</Label>
+                    <Select
+                      value={form.watch("pmReporterId") || "__none__"}
+                      onValueChange={(v) => form.setValue("pmReporterId", v === "__none__" ? "" : (v ?? ""))}
+                      items={pmReporterSelectItems}
+                    >
+                      <SelectTrigger className="h-9 text-sm">
+                        <SelectValue placeholder="Pilih PM…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {pmReporterSelectItems.map((it) => (
+                          <SelectItem key={it.value} value={it.value}>
+                            {it.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {pmMembers.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400">
+                        Belum ada anggota dengan peran PM di proyek ini
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">Client Reporter</Label>
+                    <Select
+                      value={form.watch("clientUserId") || "__none__"}
+                      onValueChange={(v) => form.setValue("clientUserId", v === "__none__" ? "" : (v ?? ""))}
+                      items={clientReporterSelectItems}
+                    >
+                      <SelectTrigger className="h-9 text-sm">
+                        <SelectValue placeholder="Pilih client…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {clientReporterSelectItems.map((it) => (
+                          <SelectItem key={it.value} value={it.value}>
+                            {it.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {clientMembers.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400">
+                        Belum ada anggota dengan peran Client di proyek ini
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">Assignees</Label>
+                    <Popover open={assigneeOpen} onOpenChange={setAssigneeOpen}>
+                      <PopoverTrigger
+                        type="button"
+                        render={<Button type="button" variant="outline" className="h-9 w-full justify-between font-normal text-sm" />}
+                      >
+                        <span className="truncate text-left text-zinc-600">{assigneeTriggerLabel}</span>
+                        <ChevronDownIcon className="ml-2 size-3.5 shrink-0 text-zinc-400" />
+                      </PopoverTrigger>
+                      <PopoverContent className="w-72 p-2" align="start">
+                        <Input
+                          placeholder="Cari nama atau role…"
+                          value={assigneeSearch}
+                          onChange={(e) => setAssigneeSearch(e.target.value)}
+                          className="mb-2 h-8 text-xs"
+                        />
+                        <div className="max-h-44 overflow-y-auto">
+                          {assigneeOptionsQ.isPending ? (
+                            <p className="py-3 text-center text-xs text-zinc-400">Memuat…</p>
+                          ) : assigneeOptionsQ.isError ? (
+                            <p className="py-3 text-center text-xs text-red-600">
+                              Gagal memuat daftar user
+                            </p>
+                          ) : filteredAssigneeUsers.length === 0 ? (
+                            <p className="py-3 text-center text-xs text-zinc-400">Tidak ada user</p>
+                          ) : (
+                            filteredAssigneeUsers.map((u) => (
+                              <label
+                                key={u.id}
+                                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50"
+                              >
+                                <Checkbox
+                                  checked={assigneeIds.includes(u.id)}
+                                  onCheckedChange={() => toggleAssignee(u.id)}
+                                  className="size-3.5"
+                                />
+                                <span className="min-w-0 flex-1 truncate text-sm">{u.name}</span>
+                                <span className="shrink-0 text-[10px] uppercase text-zinc-400">
+                                  {u.role}
+                                </span>
+                              </label>
+                            ))
+                          )}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                </div>
+                {assigneeIds.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {assigneeIds.map((id) => {
+                      const u = allAssigneeUsers.find((x) => x.id === id);
+                      const label =
+                        u?.name ??
+                        (id.length > 10 ? `${id.slice(0, 8)}…` : id);
+                      return (
+                        <Badge key={id} variant="secondary" className="gap-1 text-xs">
+                          {label}
+                          <button type="button" onClick={() => toggleAssignee(id)} className="opacity-50 hover:opacity-100"><X className="size-3" /></button>
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Jadwal */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Jadwal</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">Tanggal Mulai</Label>
+                    <Input type="date" className="h-9 text-sm" {...form.register("startDate")} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">Jatuh Tempo</Label>
+                    <Input type="date" className="h-9 text-sm" {...form.register("dueDate")} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Organisasi */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Organisasi</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">Sprint</Label>
+                    <Select
+                      value={form.watch("sprintId") || "__none__"}
+                      onValueChange={(v) => form.setValue("sprintId", v === "__none__" ? "" : (v ?? ""))}
+                      items={sprintSelectFormItems}
+                    >
+                      <SelectTrigger className="h-9 text-sm">
+                        <SelectValue placeholder="— Tidak ada —" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {sprintSelectFormItems.map((it) => (
+                          <SelectItem key={it.value} value={it.value}>
+                            {it.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {sprints.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400">Belum ada sprint</p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-medium text-zinc-500">Tags</Label>
+                    <Input placeholder="feature, urgent, api…" className="h-9 text-sm" {...form.register("tagsInput")} />
+                    <p className="text-[11px] text-zinc-400">Pisahkan dengan koma</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Relasi Task */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Relasi Task</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1">
+                      <Label className="text-xs font-medium text-zinc-500">Referensi Task</Label>
+                      <FieldTooltip text="Referensi Task adalah task induk. Task ini menjadi sub-task dari task tersebut. Bersifat informatif, tidak memblokir progres." />
+                    </div>
+                    <Select
+                      value={form.watch("parentTaskId") || "__none__"}
+                      onValueChange={(v) => form.setValue("parentTaskId", v === "__none__" ? "" : (v ?? ""))}
+                      items={parentTaskSelectFormItems}
+                    >
+                      <SelectTrigger className="h-9 text-sm">
+                        <SelectValue placeholder="— Tidak ada —" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {parentTaskSelectFormItems.map((it) => (
+                          <SelectItem key={it.value} value={it.value}>
+                            {it.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1">
+                      <Label className="text-xs font-medium text-zinc-500">Dependensi</Label>
+                      <FieldTooltip text="Task yang HARUS selesai sebelum task ini bisa maju ke In Progress. Memblokir progres secara otomatis." />
+                    </div>
+                    <Popover open={depOpen} onOpenChange={setDepOpen}>
+                      <PopoverTrigger
+                        type="button"
+                        render={<Button type="button" variant="outline" className="h-9 w-full justify-between font-normal text-sm" />}
+                      >
+                        <span className="truncate text-left text-zinc-600">{depTriggerLabel}</span>
+                        <ChevronDownIcon className="ml-2 size-3.5 shrink-0 text-zinc-400" />
+                      </PopoverTrigger>
+                      <PopoverContent className="w-72 p-2" align="start">
+                        <Input placeholder="Cari task…" value={depSearch} onChange={(e) => setDepSearch(e.target.value)} className="mb-2 h-8 text-xs" />
+                        <div className="max-h-44 overflow-y-auto">
+                          {filteredTasks.length === 0 ? (
+                            <p className="py-3 text-center text-xs text-zinc-400">Tidak ada task</p>
+                          ) : filteredTasks.map((t) => (
+                            <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50">
+                              <Checkbox checked={depIds.includes(t.id)} onCheckedChange={() => toggleDep(t.id)} className="size-3.5" />
+                              <span className="truncate text-sm">{getTaskLabel(t)}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+                </div>
+                {depIds.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {depIds.map((id) => {
+                      const t = allTasks.find((x) => x.id === id);
+                      if (!t) return null;
+                      return (
+                        <Badge key={id} variant="outline" className="max-w-[200px] gap-1 truncate text-xs text-amber-700">
+                          {getTaskLabel(t)}
+                          <button type="button" onClick={() => toggleDep(id)} className="shrink-0 opacity-50 hover:opacity-100"><X className="size-3" /></button>
+                        </Badge>
+                      );
+                    })}
+                    <p className="w-full text-[11px] text-amber-600/80">⚠ Memblokir progres jika dependensi belum selesai</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Lampiran */}
+              <div className="space-y-2 pb-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Lampiran</p>
+                  {pendingFiles.length > 0 && (
+                    <span className="text-xs text-zinc-400">{pendingFiles.length} file dipilih</span>
+                  )}
+                </div>
+                <FileDropZone
+                  busy={false}
+                  onFiles={(files) => setPendingFiles((prev) => [...prev, ...files])}
+                  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                  label="Klik atau seret file ke sini"
+                  hint="Gambar, PDF, dokumen, arsip — maks 10 MB per file"
+                />
+                {pendingFiles.length > 0 && (
+                  <div className="space-y-1">
+                    {pendingFiles.map((f, i) => (
+                      <div key={i} className="flex items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Paperclip className="size-3 shrink-0 text-zinc-400" />
+                          <span className="truncate text-sm text-zinc-700">{f.name}</span>
+                          <span className="shrink-0 text-[11px] text-zinc-400">{(f.size / 1024).toFixed(0)} KB</span>
+                        </div>
+                        <button type="button" onClick={() => setPendingFiles((prev) => prev.filter((_, j) => j !== i))} className="ml-2 shrink-0 rounded p-0.5 text-zinc-400 hover:bg-red-50 hover:text-red-500">
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+            </div>
+          </form>
+        </div>
+
+        {/* Footer — reset DialogFooter -mx/-mb so buttons are not flush with dialog edge */}
+        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 rounded-b-xl border-t border-zinc-100 bg-zinc-50/60 px-7 py-4 pb-5 sm:flex-row sm:justify-end">
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={busy}>
+              Batal
+            </Button>
+            <Button type="submit" form="task-form" size="sm" disabled={busy || isEditLoading} className="min-w-[120px]">
+              {busy ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                  Menyimpan…
+                </span>
+              ) : mode === "create" ? "Buat Tugas" : "Simpan Perubahan"}
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

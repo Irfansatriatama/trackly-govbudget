@@ -1,0 +1,727 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { uploadFile } from "@/lib/upload";
+import { FileDropZone } from "@/components/ui/file-drop-zone";
+import { format } from "date-fns";
+import {
+  BookOpen,
+  Bug,
+  CheckSquare,
+  CheckCircle2,
+  Circle,
+  Layers,
+  Pencil,
+  X,
+  Zap,
+  AlertTriangle,
+  PauseCircle,
+  XCircle,
+  ChevronRight,
+  Activity,
+  MessageSquare,
+  Paperclip,
+  CalendarDays,
+  User2,
+  RotateCcw,
+} from "lucide-react";
+import { api } from "@/lib/api/client";
+import { useSession } from "@/lib/auth-client";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { toast } from "sonner";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { cn } from "@/lib/utils";
+
+export type TaskDetailPayload = {
+  id: string;
+  taskNumber: number;
+  projectId: string;
+  title: string;
+  description: string | null;
+  type: string;
+  status: string;
+  priority: string;
+  storyPoints: number | null;
+  startDate: string | null;
+  dueDate: string | null;
+  timeLogged: number | null;
+  createdAt: string;
+  updatedAt?: string;
+  tags: string[];
+  clientUserId: string | null;
+  pmReporterId: string | null;
+  pmReporter: { id: string; name: string } | null;
+  clientUser: { id: string; name: string } | null;
+  project: { id: string; code: string };
+  assignees: { user: { id: string; name: string; image: string | null } }[];
+  attachments: {
+    id: string;
+    url: string;
+    name: string;
+    mimeType: string | null;
+    size: number | null;
+  }[];
+  checklists: { id: string; text: string; done: boolean; order: number }[];
+  dependsOn: {
+    id: string;
+    type: string;
+    dependsOn: { id: string; title: string; status: string };
+  }[];
+};
+
+type CommentRow = {
+  id: string;
+  content: string;
+  createdAt: string;
+  authorId: string;
+  author: { id: string; name: string; image: string | null };
+};
+
+type ActivityLogRow = {
+  id: string;
+  action: string;
+  actorName: string;
+  entityName: string | null;
+  changes: Record<string, unknown> | null;
+  createdAt: string;
+};
+
+type Props = {
+  taskId: string | null;
+  projectId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onUpdated?: () => void;
+  presentation?: "default" | "trackly";
+  onRequestEdit?: () => void;
+};
+
+const TASK_TYPE_ICONS: Record<string, typeof CheckSquare> = {
+  story: BookOpen,
+  bug: Bug,
+  enhancement: Zap,
+  epic: Layers,
+  task: CheckSquare,
+};
+
+const PIPELINE_STATUSES = [
+  { value: "backlog", label: "Backlog", short: "BL" },
+  { value: "todo", label: "To Do", short: "TD" },
+  { value: "in_progress", label: "In Progress", short: "IP" },
+  { value: "awaiting_approval", label: "Awaiting", short: "AA" },
+  { value: "on_check", label: "On Check", short: "OC" },
+  { value: "need_revision", label: "Revision", short: "NR" },
+  { value: "completed", label: "Completed", short: "CP" },
+];
+
+const STATUS_LABEL_MAP: Record<string, string> = {
+  backlog: "Backlog", todo: "To Do", in_progress: "In Progress",
+  awaiting_approval: "Awaiting Approval", on_check: "On Check",
+  need_revision: "Need Revision", completed: "Completed",
+  on_hold: "On Hold", cancelled: "Cancelled",
+};
+
+const PRIORITY_BADGE: Record<string, string> = {
+  low: "bg-blue-50 text-blue-700 border-blue-200",
+  medium: "bg-yellow-50 text-yellow-700 border-yellow-200",
+  high: "bg-orange-50 text-orange-700 border-orange-200",
+  critical: "bg-red-50 text-red-700 border-red-200",
+};
+
+function formatTaskCode(project: { code: string } | undefined, taskNumber: number) {
+  if (!project?.code || !taskNumber) return null;
+  return `${project.code}-${String(taskNumber).padStart(3, "0")}`;
+}
+
+function typeLabel(type: string) {
+  const map: Record<string, string> = { story: "Story", task: "Task", bug: "Bug", enhancement: "Enhancement", epic: "Epic" };
+  return map[type] ?? type;
+}
+
+function describeActivity(log: ActivityLogRow): string {
+  if (log.action === "created") return `Dibuat oleh ${log.actorName}`;
+  if (log.action === "deleted") return `Dihapus oleh ${log.actorName}`;
+  if (log.action === "updated" && log.changes) {
+    const ch = log.changes as Record<string, unknown>;
+    if (ch.status) return `Status → "${STATUS_LABEL_MAP[ch.status as string] ?? ch.status}" oleh ${log.actorName}`;
+    if (ch.priority) return `Prioritas → "${ch.priority}" oleh ${log.actorName}`;
+    if (ch.title) return `Judul diubah oleh ${log.actorName}`;
+    if (ch.assigneeIds) return `Assignee diperbarui oleh ${log.actorName}`;
+  }
+  return `Diperbarui oleh ${log.actorName}`;
+}
+
+export function TaskDetailSheet({
+  taskId, projectId, open, onOpenChange, onUpdated, onRequestEdit,
+}: Props) {
+  const qc = useQueryClient();
+  const { data: session } = useSession();
+  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const canComment = role !== "viewer" && role !== "client";
+  const canMutate = canComment;
+
+  const [commentText, setCommentText] = useState("");
+  const [checkText, setCheckText] = useState("");
+  const [attBusy, setAttBusy] = useState(false);
+
+  const taskQ = useQuery({
+    queryKey: ["task", taskId],
+    queryFn: async () => {
+      const res = await api.get<TaskDetailPayload>(`/api/tasks/${taskId}`);
+      return res.data;
+    },
+    enabled: open && Boolean(taskId),
+  });
+
+  const commentsQ = useQuery({
+    queryKey: ["task", taskId, "comments"],
+    queryFn: async () => {
+      const res = await api.get<CommentRow[]>(`/api/tasks/${taskId}/comments`);
+      return res.data;
+    },
+    enabled: open && Boolean(taskId),
+  });
+
+  const activityQ = useQuery({
+    queryKey: ["task", taskId, "activity"],
+    queryFn: async () => {
+      const res = await api.get<{ data: ActivityLogRow[] }>("/api/activity-log", {
+        params: { entityType: "task", entityId: taskId, projectId, take: "50" },
+      });
+      return res.data.data;
+    },
+    enabled: open && Boolean(taskId) && canComment,
+  });
+
+  function handleOpenChange(next: boolean) {
+    if (!next) { setCommentText(""); setCheckText(""); }
+    onOpenChange(next);
+  }
+
+  function invalidateTask() {
+    void qc.invalidateQueries({ queryKey: ["task", taskId] });
+    void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+    void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
+    onUpdated?.();
+  }
+
+  const updateStatus = useMutation({
+    mutationFn: async (newStatus: string) => {
+      await api.patch(`/api/tasks/${taskId}`, { status: newStatus });
+    },
+    onSuccess: () => { invalidateTask(); toast.success("Status diperbarui"); },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Gagal mengubah status";
+      toast.error(msg);
+    },
+  });
+
+  const addComment = useMutation({
+    mutationFn: async () => { await api.post(`/api/tasks/${taskId}/comments`, { content: commentText.trim() }); },
+    onSuccess: () => { setCommentText(""); void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] }); toast.success("Komentar ditambahkan"); },
+    onError: () => toast.error("Gagal menambah komentar"),
+  });
+
+  const toggleCheck = useMutation({
+    mutationFn: async ({ checklistId, done }: { checklistId: string; done: boolean }) => {
+      await api.patch(`/api/tasks/${taskId}/checklists/${checklistId}`, { done });
+    },
+    onSuccess: () => invalidateTask(),
+    onError: () => toast.error("Gagal update checklist"),
+  });
+
+  const addCheck = useMutation({
+    mutationFn: async () => { await api.post(`/api/tasks/${taskId}/checklists`, { text: checkText.trim() }); },
+    onSuccess: () => { setCheckText(""); invalidateTask(); toast.success("Item checklist ditambahkan"); },
+    onError: () => toast.error("Gagal menambah checklist"),
+  });
+
+  async function uploadAndAttach(files: File[]) {
+    if (!taskId || attBusy) return;
+    setAttBusy(true);
+    try {
+      for (const file of files) {
+        if (file.size > 10 * 1024 * 1024) { toast.warning(`"${file.name}" terlalu besar (maks 10 MB)`); continue; }
+        const { url, name } = await uploadFile(file, "tasks");
+        await api.post(`/api/tasks/${taskId}/attachments`, { url, name });
+      }
+      invalidateTask(); toast.success("Lampiran ditambahkan");
+    } catch { toast.error("Gagal mengunggah lampiran"); }
+    finally { setAttBusy(false); }
+  }
+
+  const delAtt = useMutation({
+    mutationFn: async (attachmentId: string) => { await api.delete(`/api/tasks/${taskId}/attachments/${attachmentId}`); },
+    onSuccess: () => { invalidateTask(); toast.success("Lampiran dihapus"); },
+    onError: () => toast.error("Gagal menghapus lampiran"),
+  });
+
+  const t = taskQ.data;
+  const TypeIcon = t ? (TASK_TYPE_ICONS[t.type] ?? CheckSquare) : CheckSquare;
+  const taskCode = t ? formatTaskCode(t.project, t.taskNumber) : null;
+  const isOverdue = t?.dueDate && new Date(t.dueDate) < new Date() && !["done", "completed", "cancelled"].includes(t.status);
+  const checkDone = t?.checklists.filter((c) => c.done).length ?? 0;
+  const checkTotal = t?.checklists.length ?? 0;
+  const checkPct = checkTotal > 0 ? Math.round((checkDone / checkTotal) * 100) : 0;
+  const currentPipelineIdx = t ? PIPELINE_STATUSES.findIndex((s) => s.value === t.status) : -1;
+  const nextStatus = currentPipelineIdx >= 0 && currentPipelineIdx < PIPELINE_STATUSES.length - 1 ? PIPELINE_STATUSES[currentPipelineIdx + 1] : null;
+  const isParked = t ? ["on_hold", "cancelled"].includes(t.status) : false;
+  const blockedDeps = (t?.dependsOn ?? []).filter((d) => !["completed", "done"].includes(d.dependsOn.status));
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="flex h-[92vh] w-full max-w-6xl flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl" showCloseButton={false}>
+        <DialogDescription className="sr-only">Detail tugas</DialogDescription>
+
+        {/* ── HEADER ── */}
+        {taskQ.isPending && !t ? (
+          <div className="flex h-24 items-center justify-center">
+            <p className="text-sm text-zinc-400">Memuat…</p>
+          </div>
+        ) : t ? (
+          <div className="shrink-0 border-b border-zinc-100 bg-white px-7 py-4">
+            {/* Top row: code + type + badges + close */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                {/* Meta row */}
+                <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                  {taskCode && (
+                    <span className="font-mono text-xs font-bold text-primary">{taskCode}</span>
+                  )}
+                  <span className="text-zinc-300">·</span>
+                  <span className="inline-flex items-center gap-1 text-xs text-zinc-500">
+                    <TypeIcon className="size-3 shrink-0" />
+                    {typeLabel(t.type)}
+                  </span>
+                  <span className={cn("rounded border px-1.5 py-0.5 text-[11px] font-medium capitalize", PRIORITY_BADGE[t.priority])}>
+                    {t.priority}
+                  </span>
+                  {(t.tags ?? []).slice(0, 3).map((tag) => (
+                    <Badge key={tag} variant="outline" className="text-[10px] font-normal py-0">{tag}</Badge>
+                  ))}
+                  {(t.tags ?? []).length > 3 && (
+                    <span className="text-[11px] text-zinc-400">+{t.tags.length - 3}</span>
+                  )}
+                </div>
+                <h2 className="text-base font-semibold leading-snug text-zinc-900">{t.title}</h2>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                {canMutate && onRequestEdit && (
+                  <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs" onClick={onRequestEdit}>
+                    <Pencil className="size-3" />
+                    Edit
+                  </Button>
+                )}
+                <Button type="button" variant="ghost" size="icon" className="size-7 text-zinc-400 hover:text-zinc-600" onClick={() => handleOpenChange(false)}>
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Status Stepper */}
+            <div className="mt-4">
+              <div className="flex items-center justify-center overflow-x-auto px-2 pb-1 pt-1">
+                {PIPELINE_STATUSES.map((step, idx) => {
+                  const isCurrent = t.status === step.value;
+                  const isPast = currentPipelineIdx > idx;
+                  const isFuture = currentPipelineIdx < idx || currentPipelineIdx === -1;
+                  return (
+                    <div key={step.value} className="flex items-center">
+                      <div className="flex min-w-0 flex-col items-center gap-1.5">
+                        <div className={cn(
+                          "flex size-10 items-center justify-center rounded-full border-[2.5px] text-[11px] font-bold transition-all",
+                          isCurrent && !isParked && "border-primary bg-primary text-white shadow-md shadow-primary/20",
+                          isPast && "border-emerald-500 bg-emerald-500 text-white",
+                          isFuture && "border-zinc-200 bg-zinc-50 text-zinc-400",
+                          isParked && isCurrent && "border-orange-300 bg-orange-50 text-orange-500",
+                        )}>
+                          {isPast ? <CheckCircle2 className="size-4" /> : step.short}
+                        </div>
+                        <span className={cn(
+                          "text-center text-[11px] leading-tight font-medium whitespace-nowrap",
+                          isCurrent && !isParked && "text-primary",
+                          isPast && "text-emerald-600",
+                          isFuture && "text-zinc-400",
+                        )}>
+                          {step.label}
+                        </span>
+                      </div>
+                      {idx < PIPELINE_STATUSES.length - 1 && (
+                        <div className={cn("mx-1.5 h-1 w-9 flex-shrink-0 rounded-full sm:mx-2 sm:w-12", isPast ? "bg-emerald-400" : "bg-zinc-200")} />
+                      )}
+                    </div>
+                  );
+                })}
+                {isParked && (
+                  <div className="ml-3 flex items-center gap-1.5">
+                    <ChevronRight className="size-4 text-zinc-300" />
+                    <span className={cn(
+                      "rounded-full px-2.5 py-1 text-xs font-semibold",
+                      t.status === "on_hold" ? "bg-orange-100 text-orange-700" : "bg-red-100 text-red-700"
+                    )}>
+                      {t.status === "on_hold" ? "On Hold" : "Cancelled"}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Action row */}
+              {canMutate && (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  {blockedDeps.length > 0 && nextStatus && (
+                    <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs text-amber-700">
+                      <AlertTriangle className="size-3 shrink-0" />
+                      Diblokir: {blockedDeps.map((d) => d.dependsOn.title).join(", ")}
+                    </div>
+                  )}
+                  {nextStatus && !isParked && t.status !== "completed" && (
+                    <Button
+                      size="sm"
+                      className="h-7 gap-1 px-3 text-xs"
+                      disabled={updateStatus.isPending || blockedDeps.length > 0}
+                      onClick={() => updateStatus.mutate(nextStatus.value)}
+                    >
+                      <CheckCircle2 className="size-3" />
+                      Mark as {nextStatus.label}
+                    </Button>
+                  )}
+                  {!["on_hold", "cancelled", "completed"].includes(t.status) && (
+                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-orange-600 hover:border-orange-200 hover:bg-orange-50" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("on_hold")}>
+                      <PauseCircle className="size-3" />
+                      On Hold
+                    </Button>
+                  )}
+                  {!["cancelled", "completed"].includes(t.status) && (
+                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-red-600 hover:border-red-200 hover:bg-red-50" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("cancelled")}>
+                      <XCircle className="size-3" />
+                      Cancel
+                    </Button>
+                  )}
+                  {isParked && (
+                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("backlog")}>
+                      <RotateCcw className="size-3" />
+                      Reopen
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {taskQ.isError && (
+          <div className="p-6 text-sm text-red-600">Gagal memuat tugas.</div>
+        )}
+
+        {/* ── BODY ── */}
+        {t && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="grid min-h-full grid-cols-1 lg:grid-cols-[1fr_280px]">
+
+              {/* LEFT: main content */}
+              <div className="flex flex-col gap-6 border-b border-zinc-100 px-7 py-6 lg:border-b-0 lg:border-r">
+
+                {/* Description */}
+                <div>
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Deskripsi</p>
+                  {t.description ? (
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700">{t.description}</p>
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-zinc-200 p-4 text-sm text-zinc-400">Tidak ada deskripsi.</p>
+                  )}
+                </div>
+
+                {/* Checklist */}
+                <div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Checklist</p>
+                    <span className="text-xs text-zinc-400">{checkDone}/{checkTotal}</span>
+                  </div>
+                  {checkTotal > 0 && (
+                    <div className="mb-3 flex items-center gap-2">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${checkPct}%` }} />
+                      </div>
+                      <span className="text-[11px] tabular-nums text-zinc-400">{checkPct}%</span>
+                    </div>
+                  )}
+                  {t.checklists.length > 0 && (
+                    <ul className="mb-3 space-y-2">
+                      {t.checklists.map((c) => (
+                        <li key={c.id} className="flex items-start gap-2.5">
+                          <Checkbox
+                            checked={c.done}
+                            disabled={!canComment || toggleCheck.isPending}
+                            onCheckedChange={(v) => { if (canComment) toggleCheck.mutate({ checklistId: c.id, done: Boolean(v) }); }}
+                            className="mt-0.5"
+                          />
+                          <span className={cn("text-sm leading-snug", c.done && "text-zinc-400 line-through")}>{c.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {canComment && (
+                    <div className="flex gap-2">
+                      <Input
+                        placeholder="Tambah item checklist…"
+                        value={checkText}
+                        onChange={(e) => setCheckText(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter" && checkText.trim()) addCheck.mutate(); }}
+                        className="h-8 text-sm"
+                      />
+                      <Button type="button" size="sm" variant="outline" disabled={!checkText.trim() || addCheck.isPending} onClick={() => addCheck.mutate()}>
+                        Tambah
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Attachments */}
+                <div>
+                  <div className="mb-2 flex items-center gap-1.5">
+                    <Paperclip className="size-3.5 text-zinc-400" />
+                    <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                      Lampiran {t.attachments.length > 0 && `(${t.attachments.length})`}
+                    </p>
+                  </div>
+                  {t.attachments.length > 0 && (
+                    <ul className="mb-3 divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-100">
+                      {t.attachments.map((a) => (
+                        <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                          <a href={a.url} target="_blank" rel="noreferrer" className="truncate text-sm text-primary underline-offset-2 hover:underline">
+                            {a.name}
+                          </a>
+                          {canComment && (
+                            <button type="button" className="shrink-0 rounded p-0.5 text-zinc-400 hover:bg-red-50 hover:text-red-500" onClick={() => delAtt.mutate(a.id)}>
+                              <X className="size-3.5" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {canComment && (
+                    <FileDropZone busy={attBusy} onFiles={uploadAndAttach} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip" label="Klik atau seret file" hint="Maks 10 MB per file" />
+                  )}
+                </div>
+
+                {/* Activity Log */}
+                {canComment && (
+                  <div>
+                    <div className="mb-3 flex items-center gap-1.5">
+                      <Activity className="size-3.5 text-zinc-400" />
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Riwayat Aktivitas</p>
+                    </div>
+                    <div className="max-h-52 overflow-y-auto rounded-lg border border-zinc-100 bg-zinc-50/50 px-4 py-3">
+                      {activityQ.isPending ? (
+                        <p className="text-xs text-zinc-400">Memuat…</p>
+                      ) : (activityQ.data ?? []).length === 0 ? (
+                        <p className="text-xs text-zinc-400">Belum ada aktivitas.</p>
+                      ) : (
+                        <div className="relative space-y-3 pl-4 before:absolute before:left-1.5 before:top-0 before:h-full before:w-px before:bg-zinc-200">
+                          {(activityQ.data ?? []).map((log) => (
+                            <div key={log.id} className="relative">
+                              <div className="absolute -left-[11px] top-1.5 size-2 rounded-full bg-zinc-300 ring-2 ring-zinc-50" />
+                              <p className="text-sm text-zinc-700">{describeActivity(log)}</p>
+                              <p className="mt-0.5 text-[11px] text-zinc-400">{format(new Date(log.createdAt), "PPp")}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Comments */}
+                <div>
+                  <div className="mb-3 flex items-center gap-1.5">
+                    <MessageSquare className="size-3.5 text-zinc-400" />
+                    <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                      Komentar {(commentsQ.data ?? []).length > 0 && `(${(commentsQ.data ?? []).length})`}
+                    </p>
+                  </div>
+                  {(commentsQ.data ?? []).length > 0 && (
+                    <ul className="mb-4 space-y-3">
+                      {(commentsQ.data ?? []).map((c) => (
+                        <li key={c.id} className="flex gap-2.5">
+                          <Avatar className="mt-0.5 size-7 shrink-0">
+                            {c.author.image && <AvatarImage src={c.author.image} />}
+                            <AvatarFallback className="text-[10px]">{c.author.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+                          </Avatar>
+                          <div className="flex-1 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+                            <div className="mb-1 flex items-baseline gap-2">
+                              <span className="text-xs font-semibold text-zinc-800">{c.author.name}</span>
+                              <span className="text-[11px] text-zinc-400">{format(new Date(c.createdAt), "PP · HH:mm")}</span>
+                            </div>
+                            <p className="whitespace-pre-wrap text-sm text-zinc-700">{c.content}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {canComment && (
+                    <div className="space-y-2">
+                      <Textarea
+                        placeholder="Tulis komentar…"
+                        value={commentText}
+                        onChange={(e) => setCommentText(e.target.value)}
+                        rows={3}
+                        className="resize-none text-sm"
+                      />
+                      <div className="flex justify-end">
+                        <Button type="button" size="sm" disabled={!commentText.trim() || addComment.isPending} onClick={() => addComment.mutate()}>
+                          Kirim Komentar
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* RIGHT: metadata sidebar */}
+              <div className="flex flex-col gap-0 divide-y divide-zinc-100 bg-zinc-50/60 px-5 py-6">
+
+                {/* Status */}
+                <div className="pb-4">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Status</p>
+                  <span className={cn(
+                    "inline-flex rounded-full px-3 py-1 text-xs font-semibold",
+                    isParked
+                      ? t.status === "on_hold" ? "bg-orange-100 text-orange-700" : "bg-red-100 text-red-700"
+                      : currentPipelineIdx >= 0 ? "bg-primary/10 text-primary" : "bg-zinc-100 text-zinc-600"
+                  )}>
+                    {STATUS_LABEL_MAP[t.status] ?? t.status}
+                  </span>
+                </div>
+
+                {/* Team */}
+                <div className="py-4">
+                  <p className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Tim</p>
+                  <div className="space-y-3">
+                    <div>
+                      <p className="mb-1.5 text-xs text-zinc-500">Dev Assignee</p>
+                      {t.assignees.length === 0 ? (
+                        <p className="text-sm text-zinc-400">—</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {t.assignees.map((a) => (
+                            <div key={a.user.id} className="flex items-center gap-2">
+                              <Avatar className="size-6">
+                                {a.user.image && <AvatarImage src={a.user.image} />}
+                                <AvatarFallback className="text-[9px]">{a.user.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+                              </Avatar>
+                              <span className="text-sm text-zinc-700">{a.user.name}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {t.pmReporter && (
+                      <div>
+                        <p className="mb-1.5 text-xs text-zinc-500">PM Reporter</p>
+                        <div className="flex items-center gap-2">
+                          <Avatar className="size-6">
+                            <AvatarFallback className="text-[9px]">{t.pmReporter.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+                          </Avatar>
+                          <span className="text-sm text-zinc-700">{t.pmReporter.name}</span>
+                        </div>
+                      </div>
+                    )}
+                    {t.clientUser && (
+                      <div>
+                        <p className="mb-1.5 text-xs text-zinc-500">Client Reporter</p>
+                        <div className="flex items-center gap-2">
+                          <Avatar className="size-6">
+                            <AvatarFallback className="text-[9px]">{t.clientUser.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+                          </Avatar>
+                          <span className="text-sm text-zinc-700">{t.clientUser.name}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Schedule */}
+                <div className="py-4">
+                  <div className="mb-3 flex items-center gap-1.5">
+                    <CalendarDays className="size-3 text-zinc-400" />
+                    <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Jadwal</p>
+                  </div>
+                  <div className="space-y-2 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-500">Mulai</span>
+                      <span className="font-medium text-zinc-800">{t.startDate ? format(new Date(t.startDate), "d MMM yyyy") : "—"}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-500">Tenggat</span>
+                      <span className={cn("font-medium", isOverdue ? "text-red-600" : "text-zinc-800")}>
+                        {t.dueDate ? format(new Date(t.dueDate), "d MMM yyyy") : "—"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-500">Dibuat</span>
+                      <span className="text-zinc-800">{format(new Date(t.createdAt), "d MMM yyyy")}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Dependencies */}
+                {t.dependsOn.length > 0 && (
+                  <div className="py-4">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Dependensi</p>
+                    <div className="space-y-1.5">
+                      {t.dependsOn.map((d) => {
+                        const done = ["completed", "done"].includes(d.dependsOn.status);
+                        return (
+                          <div key={d.id} className={cn(
+                            "flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs",
+                            done ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+                          )}>
+                            {done ? <CheckCircle2 className="size-3.5 shrink-0" /> : <AlertTriangle className="size-3.5 shrink-0" />}
+                            <span className="truncate">{d.dependsOn.title}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Story Points + Tags */}
+                {(t.storyPoints != null || (t.tags ?? []).length > 0) && (
+                  <div className="pt-4">
+                    {t.storyPoints != null && (
+                      <div className="mb-3">
+                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Story Points</p>
+                        <p className="text-sm font-semibold text-zinc-800">{t.storyPoints} pt</p>
+                      </div>
+                    )}
+                    {(t.tags ?? []).length > 0 && (
+                      <div>
+                        <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Tags</p>
+                        <div className="flex flex-wrap gap-1">
+                          {t.tags.map((tag) => (
+                            <Badge key={tag} variant="outline" className="text-xs font-normal">{tag}</Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

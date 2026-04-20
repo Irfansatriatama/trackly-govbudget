@@ -1,0 +1,106 @@
+/** Labels & styling aligned with Trackly reference (`_reference/js/modules/meetings.js`). */
+
+export const MEETING_TYPE_LABELS: Record<string, string> = {
+  internal: "Internal",
+  client_meeting: "Client Meeting",
+  sprint_review: "Sprint Review",
+  retrospective: "Retrospective",
+  other: "Lainnya",
+  client: "Client Meeting",
+  review: "Sprint Review",
+};
+
+export const MEETING_TYPE_OPTIONS = [
+  { value: "internal", label: "Internal" },
+  { value: "client_meeting", label: "Client Meeting" },
+  { value: "sprint_review", label: "Sprint Review" },
+  { value: "retrospective", label: "Retrospective" },
+  { value: "other", label: "Lainnya" },
+] as const;
+
+export const MEETING_TYPE_BAR_CLASS: Record<string, string> = {
+  internal: "bg-blue-600",
+  client_meeting: "bg-violet-600",
+  client: "bg-violet-600",
+  sprint_review: "bg-green-600",
+  review: "bg-green-600",
+  retrospective: "bg-amber-600",
+  other: "bg-slate-500",
+};
+
+export const MEETING_STATUS_OPTIONS = [
+  { value: "scheduled", label: "Scheduled" },
+  { value: "ongoing", label: "Ongoing" },
+  { value: "done", label: "Done" },
+  { value: "cancelled", label: "Cancelled" },
+] as const;
+
+export const MEETING_STATUS_BADGE: Record<
+  string,
+  { label: string; className: string }
+> = {
+  scheduled: {
+    label: "Scheduled",
+    className: "border-sky-200 bg-sky-50 text-sky-800",
+  },
+  ongoing: {
+    label: "Ongoing",
+    className: "border-amber-200 bg-amber-50 text-amber-900",
+  },
+  done: {
+    label: "Done",
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  },
+  completed: {
+    label: "Done",
+    className: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  },
+  cancelled: {
+    label: "Cancelled",
+    className: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+  canceled: {
+    label: "Cancelled",
+    className: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+};
+
+export function meetingTypeLabel(type: string) {
+  return MEETING_TYPE_LABELS[type] ?? type;
+}
+
+export function meetingTypeBarClass(type: string) {
+  return MEETING_TYPE_BAR_CLASS[type] ?? "bg-slate-400";
+}
+
+export function normalizeMeetingTypeForForm(type: string) {
+  const map: Record<string, string> = {
+    client: "client_meeting",
+    review: "sprint_review",
+  };
+  return map[type] ?? type;
+}
+
+/** Map stored status to Trackly-style canonical status for UI / PATCH. */
+export function canonicalMeetingStatus(status: string) {
+  if (status === "completed") return "done";
+  if (status === "canceled") return "cancelled";
+  return status;
+}
+
+export function meetingStatusBadge(status: string) {
+  const key = canonicalMeetingStatus(status);
+  return (
+    MEETING_STATUS_BADGE[key] ?? {
+      label: status,
+      className: "border-zinc-200 bg-zinc-50 text-zinc-700",
+    }
+  );
+}
+
+export function initialsFromName(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+}

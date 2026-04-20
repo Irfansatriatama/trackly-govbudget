@@ -1,0 +1,400 @@
+"use client";
+
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Gantt, ViewMode, type Task as GanttTask } from "gantt-task-react";
+import "gantt-task-react/dist/index.css";
+import { api } from "@/lib/api/client";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { RefreshCw } from "lucide-react";
+import {
+  ganttBarRange,
+  type GanttApiTask,
+} from "../gantt/gantt-export";
+import { narrowGanttTodayLine } from "../gantt/gantt-today-line";
+import type { AccessibleProject } from "./dashboard-widgets";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type ApiTask = GanttApiTask & {
+  sprintId: string | null;
+  dependsOn?: { dependsOnId: string }[];
+};
+
+type SprintRow = { id: string; name: string };
+
+// ─── Helpers (sama persis dengan ProjectGanttChart) ───────────────────────────
+
+function barStyles(t: ApiTask): GanttTask["styles"] {
+  const done = t.status === "done" || t.status === "completed";
+  const end = t.dueDate ? new Date(t.dueDate) : null;
+  const overdue = !done && end && end < new Date();
+  if (done)
+    return {
+      backgroundColor: "#22c55e",
+      backgroundSelectedColor: "#16a34a",
+      progressColor: "#15803d",
+      progressSelectedColor: "#14532d",
+    };
+  if (overdue)
+    return {
+      backgroundColor: "#ef4444",
+      backgroundSelectedColor: "#dc2626",
+      progressColor: "#b91c1c",
+      progressSelectedColor: "#991b1b",
+    };
+  return {
+    backgroundColor: "#3b82f6",
+    backgroundSelectedColor: "#2563eb",
+    progressColor: "#1d4ed8",
+    progressSelectedColor: "#1e40af",
+  };
+}
+
+function toGanttRows(tasks: ApiTask[]): GanttTask[] {
+  const taskIds = new Set(tasks.map((t) => t.id));
+  return tasks.map((t) => {
+    const { start, end } = ganttBarRange(t);
+    const progress = t.status === "done" || t.status === "completed" ? 100 : 0;
+    const dependencies = (t.dependsOn ?? [])
+      .map((d) => d.dependsOnId)
+      .filter((id) => taskIds.has(id));
+    return {
+      id: t.id,
+      type: "task",
+      name: t.title,
+      start,
+      end,
+      progress,
+      isDisabled: true,
+      dependencies: dependencies.length ? dependencies : undefined,
+      styles: barStyles(t),
+    };
+  });
+}
+
+function columnWidthFor(mode: ViewMode): number {
+  switch (mode) {
+    case ViewMode.Week:
+      return 250;
+    case ViewMode.Month:
+      return 280;
+    default:
+      return 60;
+  }
+}
+
+// ─── Error Boundary ───────────────────────────────────────────────────────────
+
+type EBState = { hasError: boolean };
+
+class GanttErrorBoundary extends Component<
+  { children: ReactNode; onReset: () => void },
+  EBState
+> {
+  constructor(props: { children: ReactNode; onReset: () => void }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError(): EBState {
+    return { hasError: true };
+  }
+  componentDidCatch(err: Error, info: ErrorInfo) {
+    console.error("[DashboardGantt]", err, info);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="space-y-3 rounded-lg border border-dashed border-amber-200 bg-amber-50/50 px-4 py-6">
+          <p className="text-sm text-amber-800">
+            Terjadi kesalahan saat merender Gantt chart. Coba reset atau pilih
+            proyek lain.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => this.props.onReset()}
+          >
+            <RefreshCw className="mr-1.5 size-3.5" />
+            Reset
+          </Button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// ─── Main Component ───────────────────────────────────────────────────────────
+
+export function DashboardGanttChart({
+  accessibleProjects,
+}: {
+  accessibleProjects: AccessibleProject[];
+}) {
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    () => accessibleProjects[0]?.id ?? "",
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.Day);
+  const [viewDate] = useState(() => new Date());
+  const [sprintFilter, setSprintFilter] = useState<string>("all");
+  const [ebKey, setEbKey] = useState(0);
+
+  const projectId = selectedProjectId || accessibleProjects[0]?.id || "";
+
+  // ── Tasks (endpoint sama dengan ProjectGanttChart) ──────────────────────
+  const tasksQ = useQuery({
+    queryKey: ["dashboard-gantt-tasks", projectId],
+    queryFn: async () => {
+      const res = await api.get<{ data: ApiTask[] }>("/api/tasks", {
+        params: { projectId, page: "1", take: "2000", forGantt: "1" },
+      });
+      return res.data.data;
+    },
+    enabled: !!projectId,
+  });
+
+  // ── Sprints (endpoint sama dengan ProjectGanttChart) ────────────────────
+  const sprintsQ = useQuery({
+    queryKey: ["dashboard-gantt-sprints", projectId],
+    queryFn: async () => {
+      const res = await api.get<SprintRow[]>("/api/sprints", {
+        params: { projectId },
+      });
+      return res.data;
+    },
+    enabled: !!projectId,
+  });
+
+  const sprints = sprintsQ.data ?? [];
+
+  const dashboardGanttProjectSelectItems = useMemo(
+    () => accessibleProjects.map((p) => ({ value: p.id, label: p.name })),
+    [accessibleProjects],
+  );
+
+  const dashboardGanttSprintFilterItems = useMemo(
+    () => [
+      { value: "all", label: "Semua sprint" },
+      { value: "none", label: "Tanpa sprint" },
+      ...sprints.map((s) => ({ value: s.id, label: s.name })),
+    ],
+    [sprints],
+  );
+
+  const filteredTasks = useMemo(() => {
+    const rows = tasksQ.data ?? [];
+    if (sprintFilter === "all") return rows;
+    if (sprintFilter === "none") return rows.filter((t) => !t.sprintId);
+    return rows.filter((t) => t.sprintId === sprintFilter);
+  }, [tasksQ.data, sprintFilter]);
+
+  const ganttTasks = useMemo(
+    () => (filteredTasks.length ? toGanttRows(filteredTasks) : []),
+    [filteredTasks],
+  );
+
+  const ganttScrollRef = useRef<HTMLDivElement>(null);
+  const [nowTick, setNowTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick((n) => n + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const columnWidth = columnWidthFor(viewMode);
+  useLayoutEffect(() => {
+    const id = requestAnimationFrame(() => {
+      narrowGanttTodayLine(ganttScrollRef.current, viewMode);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [ganttTasks, viewMode, viewDate, nowTick, columnWidth]);
+
+  // ── Tidak ada proyek yang bisa diakses ─────────────────────────────────
+  if (accessibleProjects.length === 0) {
+    return (
+      <p className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
+        Tidak ada proyek yang dapat Anda akses.
+      </p>
+    );
+  }
+
+  const modeButtons: { label: string; mode: ViewMode }[] = [
+    { label: "Hari", mode: ViewMode.Day },
+    { label: "Minggu", mode: ViewMode.Week },
+    { label: "Bulan", mode: ViewMode.Month },
+  ];
+
+  return (
+    <div className="space-y-3">
+      {/* ── Toolbar ────────────────────────────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Project selector — tidak ada opsi "all" */}
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-zinc-500">Proyek:</span>
+          <Select
+            value={projectId}
+            onValueChange={(v) => {
+              if (v) {
+                setSelectedProjectId(v);
+                setSprintFilter("all");
+                setEbKey((k) => k + 1);
+              }
+            }}
+            items={dashboardGanttProjectSelectItems}
+          >
+            <SelectTrigger className="h-9 w-[min(260px,100%)] text-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {dashboardGanttProjectSelectItems.map((p) => (
+                <SelectItem key={p.value} value={p.value}>
+                  {p.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {/* Sprint filter */}
+        {sprints.length > 0 && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-zinc-500">Sprint:</span>
+            <Select
+              value={sprintFilter}
+              onValueChange={(v) => v && setSprintFilter(v)}
+              items={dashboardGanttSprintFilterItems}
+            >
+              <SelectTrigger className="h-9 w-[min(200px,100%)] text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {dashboardGanttSprintFilterItems.map((it) => (
+                  <SelectItem key={it.value} value={it.value}>
+                    {it.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+
+        {/* Scale */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-medium text-zinc-500">Skala:</span>
+          {modeButtons.map(({ label, mode }) => (
+            <Button
+              key={mode}
+              type="button"
+              size="sm"
+              variant={viewMode === mode ? "default" : "outline"}
+              onClick={() => setViewMode(mode)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Legend ─────────────────────────────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-500">
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block size-2.5 rounded-sm bg-blue-500" />
+          Aktif
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block size-2.5 rounded-sm bg-red-500" />
+          Overdue
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block size-2.5 rounded-sm bg-green-500" />
+          Selesai
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span
+            className="inline-block h-4 w-px rounded-full bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.65)]"
+            aria-hidden
+          />
+          Sekarang
+        </span>
+      </div>
+
+      {/* ── Content ────────────────────────────────────────────────────── */}
+      {tasksQ.isPending ? (
+        <Skeleton className="h-[308px] w-full rounded-md" />
+      ) : tasksQ.isError ? (
+        <div className="space-y-3 rounded-lg border border-dashed border-red-200 bg-red-50/50 px-4 py-6">
+          <p className="text-sm text-red-800">
+            Gagal memuat data Gantt. Periksa koneksi atau coba lagi.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void tasksQ.refetch()}
+          >
+            Coba lagi
+          </Button>
+        </div>
+      ) : !tasksQ.data?.length ? (
+        <p className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
+          Belum ada tugas dengan jadwal di proyek ini.
+        </p>
+      ) : !ganttTasks.length ? (
+        <div className="space-y-2">
+          <p className="text-sm text-zinc-600">
+            Tidak ada tugas untuk filter sprint ini.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setSprintFilter("all")}
+          >
+            Tampilkan semua sprint
+          </Button>
+        </div>
+      ) : (
+        <GanttErrorBoundary
+          key={ebKey}
+          onReset={() => {
+            setSprintFilter("all");
+            setEbKey((k) => k + 1);
+          }}
+        >
+          <div
+            ref={ganttScrollRef}
+            className="gantt-simpro w-full overflow-x-auto rounded-md border border-zinc-200 bg-white p-2"
+          >
+            <Gantt
+              tasks={ganttTasks}
+              viewMode={viewMode}
+              viewDate={viewDate}
+              listCellWidth="200px"
+              columnWidth={columnWidth}
+              rowHeight={44}
+              ganttHeight={308}
+              todayColor="transparent"
+            />
+          </div>
+        </GanttErrorBoundary>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,1182 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { marked } from "marked";
+import { api } from "@/lib/api/client";
+import { useSession } from "@/lib/auth-client";
+import { formatRelativeTimeId } from "@/lib/format-relative-time";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Separator } from "@/components/ui/separator";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { toast } from "sonner";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
+import { cn } from "@/lib/utils";
+import {
+  ArrowLeft,
+  Download,
+  FileText,
+  Folder,
+  FolderPlus,
+  Pin,
+  Search,
+  Share2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  parseImportedMarkdown,
+  slugifyFilename,
+} from "@/lib/markdown-editor-helpers";
+import {
+  NoteEditor,
+  type NoteEditorHandle,
+} from "@/components/features/notes/NoteEditor";
+
+/** Convert markdown or HTML content to HTML for TipTap */
+function toHtml(content: string): string {
+  if (!content?.trim()) return "";
+  if (content.trimStart().startsWith("<")) return content;
+  return marked.parse(content, { async: false }) as string;
+}
+
+type FolderRow = { id: string; name: string; color: string | null };
+
+type NoteListItem = {
+  id: string;
+  ownerId: string;
+  title: string;
+  content?: string;
+  folderId: string | null;
+  pinned: boolean;
+  updatedAt: string;
+  color?: string | null;
+  tags?: string[];
+  shares: {
+    userId: string;
+    permission: string;
+    user: { id: string; name: string };
+  }[];
+};
+
+type NoteDetail = NoteListItem & {
+  content: string;
+  owner: { id: string; name: string };
+};
+
+type AuditRow = {
+  id: string;
+  action: string;
+  userName: string;
+  detail?: string | null;
+  createdAt: string;
+  diff: unknown;
+};
+
+type UserOpt = { id: string; name: string; email: string };
+
+type Filter = { kind: "all" } | { kind: "folder"; id: string };
+
+const NOTE_COLORS = [
+  { hex: "#ffffff", label: "Putih" },
+  { hex: "#fef9c3", label: "Kuning" },
+  { hex: "#dcfce7", label: "Hijau" },
+  { hex: "#dbeafe", label: "Biru" },
+  { hex: "#fce7f3", label: "Pink" },
+  { hex: "#ede9fe", label: "Ungu" },
+  { hex: "#ffedd5", label: "Oranye" },
+] as const;
+
+const NOTE_SHARE_PERM_ITEMS = [
+  { value: "VIEW", label: "Lihat saja" },
+  { value: "EDIT", label: "Lihat & edit" },
+];
+
+type AuditChange = { field?: string; label?: string; before?: string; after?: string };
+
+function AuditDiffPanel({ diff }: { diff: unknown }) {
+  if (diff && typeof diff === "object" && "changes" in diff) {
+    const changes = (diff as { changes?: unknown }).changes;
+    if (Array.isArray(changes) && changes.length > 0) {
+      return (
+        <div className="mt-2 space-y-3">
+          {(changes as AuditChange[]).map((c, i) => (
+            <div
+              key={i}
+              className="border-border bg-background/80 rounded-md border p-2 text-[11px]"
+            >
+              <p className="text-primary font-semibold">
+                {c.label ?? c.field ?? "Perubahan"}
+              </p>
+              <div className="mt-2 grid gap-2 md:grid-cols-2">
+                <div>
+                  <span className="text-muted-foreground font-medium">
+                    Sebelum
+                  </span>
+                  <pre className="border-border mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-mono text-[10px] leading-snug">
+                    {c.before ?? "—"}
+                  </pre>
+                </div>
+                <div>
+                  <span className="text-muted-foreground font-medium">
+                    Sesudah
+                  </span>
+                  <pre className="border-border mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-mono text-[10px] leading-snug">
+                    {c.after ?? "—"}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+  }
+  if (
+    diff &&
+    typeof diff === "object" &&
+    "prev" in diff &&
+    "next" in diff &&
+    !("changes" in diff)
+  ) {
+    const p = (diff as { prev: { title?: string; content?: string } }).prev;
+    const nx = (diff as { next: { title?: string; content?: string } }).next;
+    return (
+      <div className="mt-2 space-y-2 text-[11px]">
+        {p.title !== nx.title ? (
+          <div>
+            <span className="text-muted-foreground">Judul: </span>
+            <span className="line-through opacity-70">{p.title}</span>
+            <span className="mx-1">→</span>
+            <span>{nx.title}</span>
+          </div>
+        ) : null}
+        {p.content !== nx.content ? (
+          <div>
+            <span className="text-muted-foreground block">Isi diubah</span>
+            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2 font-mono text-[10px]">
+              {String(nx.content ?? "").slice(0, 2000)}
+              {(nx.content?.length ?? 0) > 2000 ? "…" : ""}
+            </pre>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+  return null;
+}
+
+function noteTitle(n: Pick<NoteListItem, "title" | "content">) {
+  const t = n.title?.trim();
+  if (t) return t;
+  const c = n.content?.trim();
+  if (c) return c.slice(0, 40) + (c.length > 40 ? "…" : "");
+  return "Tanpa judul";
+}
+
+export function NotesPageClient() {
+  const { data: session } = useSession();
+  const userId = (session?.user as { id?: string } | undefined)?.id;
+  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+
+  const qc = useQueryClient();
+  const [filter, setFilter] = useState<Filter>({ kind: "all" });
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"editor" | "audit">("editor");
+  const [search, setSearch] = useState("");
+  const [confirmDelNote, setConfirmDelNote] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [shareUserId, setShareUserId] = useState("");
+  const [sharePerm, setSharePerm] = useState<"VIEW" | "EDIT">("VIEW");
+
+  const noteEditorRef = useRef<NoteEditorHandle>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
+
+  const foldersQ = useQuery({
+    queryKey: ["note-folders"],
+    queryFn: async () => {
+      const res = await api.get<FolderRow[]>("/api/note-folders");
+      return res.data;
+    },
+  });
+
+  const notesQ = useQuery({
+    queryKey: ["notes"],
+    queryFn: async () => {
+      const res = await api.get<NoteListItem[]>("/api/notes");
+      return res.data;
+    },
+  });
+
+  const detailQ = useQuery({
+    queryKey: ["note", openId],
+    queryFn: async () => {
+      const res = await api.get<NoteDetail>(`/api/notes/${openId}`);
+      return res.data;
+    },
+    enabled: !!openId,
+  });
+
+  const auditQ = useQuery({
+    queryKey: ["note-audit", openId],
+    queryFn: async () => {
+      const res = await api.get<AuditRow[]>(`/api/notes/${openId}/audit`);
+      return res.data;
+    },
+    enabled: tab === "audit" && !!openId,
+  });
+
+  const usersQ = useQuery({
+    queryKey: ["users", "notes-share"],
+    queryFn: async () => {
+      const res = await api.get<UserOpt[]>("/api/users");
+      return res.data;
+    },
+    enabled: (role === "admin" || role === "pm") && shareOpen && !!openId,
+  });
+
+  const isSearch = search.trim().length > 0;
+  const qLower = search.trim().toLowerCase();
+
+  const { ownNotes, sharedNotes, folderCounts } = useMemo(() => {
+    const rows = notesQ.data ?? [];
+    const own = userId ? rows.filter((n) => n.ownerId === userId) : rows;
+    const shared = userId ? rows.filter((n) => n.ownerId !== userId) : [];
+    const counts: Record<string, number> = {};
+    for (const f of foldersQ.data ?? []) {
+      counts[f.id] = own.filter(
+        (n) => n.folderId === f.id && !n.pinned,
+      ).length;
+    }
+    return { ownNotes: own, sharedNotes: shared, folderCounts: counts };
+  }, [notesQ.data, foldersQ.data, userId]);
+
+  const searchHits = useMemo(() => {
+    if (!isSearch) return [];
+    const rows = notesQ.data ?? [];
+    return rows.filter((n) => {
+      const inTitle = noteTitle(n).toLowerCase().includes(qLower);
+      const inTags = (n.tags ?? []).some((t) =>
+        t.toLowerCase().includes(qLower),
+      );
+      const inContent = (n.content ?? "").toLowerCase().includes(qLower);
+      return inTitle || inTags || inContent;
+    });
+  }, [notesQ.data, isSearch, qLower]);
+
+  const folderNotes = useMemo(() => {
+    if (filter.kind !== "folder" || !userId) return [];
+    return ownNotes.filter(
+      (n) => n.folderId === filter.id && !n.pinned,
+    );
+  }, [filter, ownNotes, userId]);
+
+  const pinnedList = useMemo(
+    () => ownNotes.filter((n) => n.pinned),
+    [ownNotes],
+  );
+
+  const ungroupedList = useMemo(
+    () => ownNotes.filter((n) => !n.pinned && !n.folderId),
+    [ownNotes],
+  );
+
+  const createFolderM = useMutation({
+    mutationFn: async (name: string) => {
+      await api.post("/api/note-folders", { name });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["note-folders"] });
+      setNewFolderName("");
+      setNewFolderOpen(false);
+      toast.success("Folder dibuat");
+    },
+    onError: () => toast.error("Gagal membuat folder"),
+  });
+
+  const createNoteM = useMutation({
+    mutationFn: async () => {
+      let folderId: string | undefined;
+      if (filter.kind === "folder") folderId = filter.id;
+      const res = await api.post<NoteListItem>("/api/notes", {
+        title: "Catatan tanpa judul",
+        content: "",
+        folderId,
+      });
+      return res.data;
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      if (data?.id) setOpenId(data.id);
+      setTab("editor");
+      toast.success("Catatan baru");
+    },
+    onError: () => toast.error("Gagal membuat catatan"),
+  });
+
+  const importNoteFromFileM = useMutation({
+    mutationFn: async (payload: { file: File; folderId?: string }) => {
+      const { file, folderId } = payload;
+      const raw = await file.text();
+      const parsed = parseImportedMarkdown(raw);
+      const baseName = file.name
+        .replace(/\.(md|markdown|txt)$/i, "")
+        .trim();
+      const title =
+        parsed.title?.trim() ||
+        baseName ||
+        "Catatan dari impor";
+      const res = await api.post<NoteListItem>("/api/notes", {
+        title,
+        content: parsed.body,
+        tags: parsed.tags ?? [],
+        folderId,
+      });
+      return res.data;
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      if (data?.id) {
+        setOpenId(data.id);
+        setTab("editor");
+      }
+      toast.success("Berkas ditambahkan sebagai catatan baru");
+    },
+    onError: () => toast.error("Gagal mengimpor berkas"),
+  });
+
+  const saveNoteM = useMutation({
+    mutationFn: async (payload: {
+      title: string;
+      content: string;
+      folderId: string | null;
+      pinned: boolean;
+      color?: string | null;
+      tags?: string[];
+    }) => {
+      if (!openId) return;
+      await api.patch(`/api/notes/${openId}`, payload);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      qc.invalidateQueries({ queryKey: ["note", openId] });
+      toast.success("Disimpan");
+    },
+    onError: () => toast.error("Gagal menyimpan"),
+  });
+
+  const patchPinM = useMutation({
+    mutationFn: async ({ id, pinned }: { id: string; pinned: boolean }) => {
+      await api.patch(`/api/notes/${id}`, { pinned });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      qc.invalidateQueries({ queryKey: ["note", openId] });
+    },
+    onError: () => toast.error("Gagal mengubah sematan"),
+  });
+
+  const deleteNoteM = useMutation({
+    mutationFn: async () => {
+      if (!openId) return;
+      await api.delete(`/api/notes/${openId}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      setOpenId(null);
+      setConfirmDelNote(false);
+      toast.success("Catatan dihapus");
+    },
+    onError: () => toast.error("Gagal menghapus"),
+  });
+
+  const shareM = useMutation({
+    mutationFn: async () => {
+      if (!openId || !shareUserId.trim()) return;
+      await api.post(`/api/notes/${openId}/share`, {
+        userId: shareUserId.trim(),
+        permission: sharePerm,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["notes"] });
+      qc.invalidateQueries({ queryKey: ["note", openId] });
+      setShareUserId("");
+      setShareOpen(false);
+      toast.success("Dibagikan");
+    },
+    onError: () => toast.error("Gagal berbagi"),
+  });
+
+  const n = detailQ.data;
+  const isOwner = !!(n && userId && n.ownerId === userId);
+  const myShare = n?.shares.find((s) => s.userId === userId);
+  const canEdit = isOwner || myShare?.permission === "EDIT";
+
+  const [editTitle, setEditTitle] = useState("");
+  const [editFolderId, setEditFolderId] = useState<string | "">("");
+  const [editPinned, setEditPinned] = useState(false);
+  const [editColor, setEditColor] = useState<string>("");
+  const [editTags, setEditTags] = useState("");
+
+  useEffect(() => {
+    const row = detailQ.data;
+    if (!openId || !row || row.id !== openId) return;
+    queueMicrotask(() => {
+      setEditTitle(row.title);
+      setEditFolderId(row.folderId ?? "");
+      setEditPinned(row.pinned);
+      setEditColor(row.color ?? "#ffffff");
+      setEditTags((row.tags ?? []).join(", "));
+    });
+  }, [openId, detailQ.data]);
+
+  const editorInitialContent = useMemo(
+    () => toHtml(n?.content ?? ""),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [openId, n?.content],
+  );
+
+  function handleExportHtml() {
+    const title = editTitle.trim() || "catatan";
+    const html = noteEditorRef.current?.getHTML() ?? "";
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${slugifyFilename(title)}.html`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast.success("Berkas HTML diunduh");
+  }
+
+  function onHeaderImportFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const folderId = filter.kind === "folder" ? filter.id : undefined;
+    importNoteFromFileM.mutate({ file, folderId });
+  }
+
+  function renderNoteRow(note: NoteListItem) {
+    const active = note.id === openId;
+    const isSharedToMe = !!(userId && note.ownerId !== userId);
+
+    return (
+      <button
+        key={note.id}
+        type="button"
+        onClick={() => {
+          setOpenId(note.id);
+          setTab("editor");
+        }}
+        className={cn(
+          "hover:bg-muted/60 relative flex w-full flex-col border-l-[3px] border-transparent px-3 py-2 text-left transition-colors",
+          active && "bg-primary/10 border-primary",
+        )}
+      >
+        {note.pinned ? (
+          <Pin
+            className="absolute top-2 right-2 h-3 w-3 text-amber-500"
+            aria-hidden
+          />
+        ) : null}
+        <div className="text-foreground flex items-center gap-1.5 pr-5 text-[0.8125rem] font-medium">
+          {note.color && note.color !== "#ffffff" ? (
+            <span
+              className="h-2 w-2 shrink-0 rounded-full border border-black/10"
+              style={{ backgroundColor: note.color }}
+            />
+          ) : null}
+          <span className="truncate">{noteTitle(note)}</span>
+          {isSharedToMe ? (
+            <Badge variant="secondary" className="h-5 shrink-0 px-1 text-[10px]">
+              Shared
+            </Badge>
+          ) : null}
+          {!isSharedToMe && (note.shares?.length ?? 0) > 0 ? (
+            <Share2 className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
+          ) : null}
+        </div>
+        <div className="text-muted-foreground mt-0.5 text-[0.6875rem]">
+          {formatRelativeTimeId(note.updatedAt)}
+        </div>
+        {isSharedToMe ? (
+          <div className="text-muted-foreground mt-0.5 text-[0.65rem]">
+            Catatan dibagikan ke Anda
+          </div>
+        ) : null}
+      </button>
+    );
+  }
+
+  const activeFolder =
+    filter.kind === "folder"
+      ? foldersQ.data?.find((f) => f.id === filter.id)
+      : undefined;
+
+  const folderOptions = foldersQ.data ?? [];
+  const folderIdSet = useMemo(
+    () => new Set(folderOptions.map((f) => f.id)),
+    [folderOptions],
+  );
+  const folderUnknown =
+    isOwner &&
+    !!editFolderId &&
+    foldersQ.isFetched &&
+    !folderIdSet.has(editFolderId);
+
+  const noteFolderSelectItems = useMemo(() => {
+    const rows: {
+      value: string;
+      label: string;
+      itemClassName?: string;
+    }[] = [{ value: "__none__", label: "Tanpa folder" }];
+    if (folderUnknown && editFolderId) {
+      rows.push({
+        value: editFolderId,
+        label: "Folder tidak ada di daftar (pilih ulang)",
+        itemClassName: "text-amber-800 dark:text-amber-200",
+      });
+    }
+    for (const f of folderOptions) {
+      rows.push({ value: f.id, label: f.name });
+    }
+    return rows;
+  }, [folderUnknown, editFolderId, folderOptions]);
+
+  const shareUserSelectItems = useMemo(
+    () =>
+      (usersQ.data ?? [])
+        .filter((u) => u.id !== userId)
+        .map((u) => ({
+          value: u.id,
+          label: `${u.name} (${u.email})`,
+        })),
+    [usersQ.data, userId],
+  );
+
+  return (
+    <div className="border-border bg-card flex h-[calc(100dvh-3.5rem-4.5rem)] min-h-[420px] flex-col overflow-hidden rounded-lg border shadow-sm md:h-[calc(100dvh-3.5rem-2.5rem)]">
+      {/* Header — notes-page__header */}
+      <header className="border-border flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-3 md:px-6">
+        <div className="flex items-center gap-2">
+          <FileText className="text-primary h-5 w-5" aria-hidden />
+          <h2 className="text-foreground text-lg font-semibold tracking-tight">
+            Personal Notes
+          </h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={importFileRef}
+            type="file"
+            accept=".md,.markdown,.txt,text/markdown,text/plain"
+            className="hidden"
+            aria-hidden
+            onChange={onHeaderImportFile}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0 gap-1"
+            type="button"
+            disabled={importNoteFromFileM.isPending}
+            onClick={() => importFileRef.current?.click()}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Impor berkas
+          </Button>
+          <Button
+            size="sm"
+            className="shrink-0"
+            onClick={() => createNoteM.mutate()}
+            disabled={createNoteM.isPending}
+          >
+            + Catatan baru
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* Left — notes-panel-left */}
+        <aside className="bg-muted/40 border-border flex w-[260px] min-w-[260px] flex-col border-r">
+          <div className="border-border border-b p-3">
+            <div className="relative">
+              <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" />
+              <Input
+                placeholder="Cari catatan…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="border-border h-8 bg-background pl-8 text-[0.8125rem] shadow-none"
+              />
+            </div>
+          </div>
+
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="pb-4">
+              {isSearch ? (
+                <div>
+                  <div className="text-muted-foreground flex items-center justify-between px-3 py-2 text-[0.6875rem] font-semibold tracking-wide uppercase">
+                    Hasil pencarian
+                  </div>
+                  {searchHits.length === 0 ? (
+                    <p className="text-muted-foreground px-3 py-4 text-center text-sm">
+                      Tidak ada catatan
+                    </p>
+                  ) : (
+                    searchHits.map((note) => renderNoteRow(note))
+                  )}
+                </div>
+              ) : filter.kind === "folder" ? (
+                <div>
+                  <div className="border-border flex items-center gap-2 border-b px-2 py-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 gap-1 px-2 text-xs"
+                      onClick={() => setFilter({ kind: "all" })}
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Kembali
+                    </Button>
+                    <span className="text-muted-foreground flex items-center gap-1 truncate text-xs font-medium">
+                      <Folder className="h-3.5 w-3.5 shrink-0" />
+                      {activeFolder?.name ?? "Folder"}
+                    </span>
+                  </div>
+                  {folderNotes.length === 0 ? (
+                    <p className="text-muted-foreground px-3 py-6 text-center text-sm">
+                      Belum ada catatan di folder ini
+                    </p>
+                  ) : (
+                    folderNotes.map((note) => renderNoteRow(note))
+                  )}
+                </div>
+              ) : (
+                <>
+                  {pinnedList.length > 0 ? (
+                    <div className="mb-1">
+                      <div className="text-muted-foreground flex items-center gap-1 px-3 py-2 text-[0.6875rem] font-semibold tracking-wide uppercase">
+                        <Pin className="h-3 w-3" />
+                        Disematkan
+                      </div>
+                      {pinnedList.map((note) => renderNoteRow(note))}
+                    </div>
+                  ) : null}
+
+                  <div className="mb-1">
+                    <div className="text-muted-foreground flex items-center justify-between px-3 py-2 text-[0.6875rem] font-semibold tracking-wide uppercase">
+                      <span className="flex items-center gap-1">
+                        <Folder className="h-3 w-3" />
+                        Folder
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-primary hover:text-primary mx-2 mb-1 h-8 w-[calc(100%-1rem)] justify-start gap-2 text-xs"
+                      onClick={() => setNewFolderOpen(true)}
+                    >
+                      <FolderPlus className="h-3.5 w-3.5" />
+                      Folder baru
+                    </Button>
+                    {(foldersQ.data ?? []).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setFilter({ kind: "folder", id: f.id })}
+                        className="hover:bg-muted/60 flex w-full items-center gap-2 px-3 py-2 text-left text-[0.8125rem] text-foreground/90"
+                      >
+                        <Folder className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">
+                          {f.name}
+                        </span>
+                        <span className="text-muted-foreground text-[0.7rem] tabular-nums">
+                          {folderCounts[f.id] ?? 0}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <Separator className="my-1" />
+
+                  <div className="mb-1">
+                    <div className="text-muted-foreground flex items-center justify-between px-3 py-2 text-[0.6875rem] font-semibold tracking-wide uppercase">
+                      <span>Catatan tanpa folder</span>
+                      <span className="text-muted-foreground font-normal tabular-nums">
+                        {ungroupedList.length}
+                      </span>
+                    </div>
+                    {ungroupedList.length === 0 ? (
+                      <p className="text-muted-foreground px-3 py-2 text-sm">
+                        Belum ada catatan di luar folder
+                      </p>
+                    ) : (
+                      ungroupedList.map((note) => renderNoteRow(note))
+                    )}
+                  </div>
+
+                  {sharedNotes.length > 0 ? (
+                    <div className="mt-2">
+                      <div className="text-muted-foreground px-3 py-2 text-[0.6875rem] font-semibold tracking-wide uppercase">
+                        Dibagikan ke saya
+                      </div>
+                      {sharedNotes.map((note) => renderNoteRow(note))}
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </ScrollArea>
+        </aside>
+
+        {/* Right — editor */}
+        <section className="bg-background flex min-w-0 flex-1 flex-col">
+          {!openId ? (
+            <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <FileText className="h-12 w-12 opacity-30" />
+              <p className="max-w-sm text-sm">
+                Pilih catatan di daftar kiri, atau buat catatan baru untuk mulai
+                menulis dengan Markdown.
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => createNoteM.mutate()}
+                disabled={createNoteM.isPending}
+              >
+                Catatan baru
+              </Button>
+            </div>
+          ) : detailQ.isLoading ? (
+            <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">
+              Memuat…
+            </div>
+          ) : n ? (
+            <>
+              <div className="border-border flex flex-shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 md:px-5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap gap-1">
+                    <Button
+                      size="sm"
+                      variant={tab === "audit" ? "outline" : "default"}
+                      onClick={() => setTab("editor")}
+                    >
+                      Editor
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={tab === "audit" ? "default" : "outline"}
+                      onClick={() => setTab("audit")}
+                    >
+                      Audit
+                    </Button>
+                  </div>
+                </div>
+                {canEdit ? (
+                  <>
+                    <Separator orientation="vertical" className="mx-1 h-6" />
+                    <div className="flex items-center gap-1">
+                      {NOTE_COLORS.map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          title={c.label}
+                          onClick={() => setEditColor(c.hex)}
+                          className={cn(
+                            "h-6 w-6 rounded-full border-2 shadow-sm transition-transform hover:scale-110",
+                            editColor === c.hex
+                              ? "border-primary ring-primary ring-2 ring-offset-1"
+                              : "border-border",
+                          )}
+                          style={{
+                            backgroundColor: c.hex,
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1"
+                      onClick={() => {
+                        if (!openId) return;
+                        patchPinM.mutate({
+                          id: openId,
+                          pinned: !editPinned,
+                        });
+                        setEditPinned(!editPinned);
+                      }}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                      {editPinned ? "Lepas semat" : "Sematkan"}
+                    </Button>
+                    {isOwner ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1"
+                        onClick={() => setShareOpen(true)}
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        Bagikan
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        saveNoteM.mutate({
+                          title: editTitle.trim() || "Tanpa judul",
+                          content: noteEditorRef.current?.getHTML() ?? "",
+                          folderId: editFolderId ? editFolderId : null,
+                          pinned: editPinned,
+                          color: editColor || null,
+                          tags: editTags
+                            .split(",")
+                            .map((t) => t.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      disabled={saveNoteM.isPending}
+                    >
+                      Simpan
+                    </Button>
+                    {isOwner ? (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => setConfirmDelNote(true)}
+                      >
+                        Hapus
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null}
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="text-muted-foreground hover:text-foreground ml-auto shrink-0"
+                  title="Tutup catatan"
+                  aria-label="Tutup catatan"
+                  onClick={() => {
+                    setOpenId(null);
+                    setTab("editor");
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+
+              {tab === "audit" ? (
+                <ScrollArea className="min-h-0 flex-1">
+                  <div className="p-4 md:p-6">
+                    <div className="max-w-2xl space-y-2">
+                      {auditQ.isLoading ? (
+                        <p className="text-muted-foreground text-sm">
+                          Memuat riwayat…
+                        </p>
+                      ) : (
+                        auditQ.data?.map((a) => {
+                          const actionLabel =
+                            a.action === "note_updated"
+                              ? "Pembaruan catatan"
+                              : a.action === "update"
+                                ? "Pembaruan (format lama)"
+                                : a.action;
+                          return (
+                            <div
+                              key={a.id}
+                              className="border-border rounded-lg border bg-muted/20 p-3 text-xs"
+                            >
+                              <p className="font-medium">{actionLabel}</p>
+                              {a.detail ? (
+                                <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
+                                  {a.detail}
+                                </p>
+                              ) : null}
+                              <p className="text-muted-foreground mt-1.5 text-[11px]">
+                                <span className="font-medium text-foreground/90">
+                                  {a.userName}
+                                </span>
+                                {" · "}
+                                {new Date(a.createdAt).toLocaleString("id-ID")}
+                              </p>
+                              <AuditDiffPanel diff={a.diff} />
+                            </div>
+                          );
+                        })
+                      )}
+                      {!auditQ.data?.length && !auditQ.isLoading ? (
+                        <p className="text-muted-foreground text-sm">
+                          Belum ada entri audit.
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </ScrollArea>
+              ) : (
+                /* Editor tab — always shown when not in audit */
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  {canEdit && (
+                    <div className="bg-muted/20 border-border flex shrink-0 flex-wrap items-end gap-3 border-b px-3 py-2 md:px-4">
+                      <div className="min-w-0 flex-[2] basis-[200px] space-y-0.5">
+                        <Label className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+                          Judul
+                        </Label>
+                        <Input
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="border-border h-9 text-base font-semibold shadow-none"
+                          placeholder="Judul catatan"
+                        />
+                      </div>
+                      <div className="min-w-[120px] flex-1 basis-[140px] space-y-0.5 md:max-w-[220px]">
+                        <Label className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+                          Tag
+                        </Label>
+                        <Input
+                          value={editTags}
+                          onChange={(e) => setEditTags(e.target.value)}
+                          className="border-border h-9 shadow-none"
+                          placeholder="koma, pisahkan"
+                        />
+                      </div>
+                      {isOwner ? (
+                        <div className="min-w-[140px] flex-1 basis-[160px] space-y-0.5 md:max-w-[200px]">
+                          <Label className="text-muted-foreground text-[10px] font-semibold tracking-wide uppercase">
+                            Folder
+                          </Label>
+                          <Select
+                            value={
+                              !editFolderId || editFolderId === ""
+                                ? "__none__"
+                                : editFolderId
+                            }
+                            onValueChange={(v) =>
+                              setEditFolderId(
+                                !v || v === "__none__" ? "" : (v ?? ""),
+                              )
+                            }
+                            disabled={!foldersQ.isFetched}
+                            items={noteFolderSelectItems}
+                          >
+                            <SelectTrigger className="border-border h-9 w-full shadow-none">
+                              <SelectValue placeholder="Tanpa folder" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {noteFolderSelectItems.map((it) => (
+                                <SelectItem
+                                  key={it.value}
+                                  value={it.value}
+                                  className={it.itemClassName}
+                                >
+                                  {it.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      ) : null}
+                      <div className="flex shrink-0 pb-0.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-9 gap-1"
+                          onClick={handleExportHtml}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Ekspor
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  <NoteEditor
+                    ref={noteEditorRef}
+                    initialContent={editorInitialContent}
+                    editable={canEdit}
+                    ownerLine={
+                      <span className="text-muted-foreground">
+                        Pemilik: {n.owner.name}
+                        {!isOwner && myShare
+                          ? ` · Akses: ${myShare.permission}`
+                          : null}
+                      </span>
+                    }
+                  />
+                </div>
+              )}
+            </>
+          ) : null}
+        </section>
+      </div>
+
+      <AlertDialog open={confirmDelNote} onOpenChange={setConfirmDelNote}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus catatan?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tindakan ini tidak dapat dibatalkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive hover:bg-destructive"
+              onClick={() => deleteNoteM.mutate()}
+            >
+              Hapus
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog open={shareOpen} onOpenChange={setShareOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Bagikan catatan</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            {role === "admin" || role === "pm" ? (
+              usersQ.data ? (
+                <div className="space-y-1">
+                  <Label>Pengguna</Label>
+                  <Select
+                    value={shareUserId}
+                    onValueChange={(v) => setShareUserId(v ?? "")}
+                    items={shareUserSelectItems}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Pilih pengguna" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {shareUserSelectItems.map((u) => (
+                        <SelectItem key={u.value} value={u.value}>
+                          {u.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-sm">Memuat daftar…</p>
+              )
+            ) : (
+              <div className="space-y-1">
+                <Label>ID pengguna</Label>
+                <Input
+                  placeholder="Tempel ID pengguna"
+                  value={shareUserId}
+                  onChange={(e) => setShareUserId(e.target.value)}
+                />
+                <p className="text-muted-foreground text-xs">
+                  Admin/PM dapat memilih dari daftar.
+                </p>
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label>Izin</Label>
+              <Select
+                value={sharePerm}
+                onValueChange={(v) =>
+                  setSharePerm(v === "EDIT" || v === "VIEW" ? v : "VIEW")
+                }
+                items={NOTE_SHARE_PERM_ITEMS}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {NOTE_SHARE_PERM_ITEMS.map((it) => (
+                    <SelectItem key={it.value} value={it.value}>
+                      {it.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShareOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              onClick={() => shareM.mutate()}
+              disabled={!shareUserId.trim() || shareM.isPending}
+            >
+              Bagikan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={newFolderOpen} onOpenChange={setNewFolderOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Folder baru</DialogTitle>
+          </DialogHeader>
+          <Input
+            placeholder="Nama folder"
+            value={newFolderName}
+            onChange={(e) => setNewFolderName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newFolderName.trim()) {
+                createFolderM.mutate(newFolderName.trim());
+              }
+            }}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewFolderOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              onClick={() => {
+                const name = newFolderName.trim();
+                if (name) createFolderM.mutate(name);
+              }}
+              disabled={!newFolderName.trim() || createFolderM.isPending}
+            >
+              Buat
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,35 @@
+import { redirect } from "next/navigation";
+import { getServerSession } from "@/lib/server-session";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { Topbar } from "@/components/layout/Topbar";
+import { MobileNav } from "@/components/layout/MobileNav";
+
+export default async function MainLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { data: session } = await getServerSession();
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const user = session.user as {
+    name?: string;
+    role?: string;
+  };
+  const role = user.role || "developer";
+  const userName = user.name || "User";
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+      <Sidebar role={role} />
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-16 md:pb-0">
+        <Topbar userName={userName} />
+        <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-4 md:p-6">
+          {children}
+        </main>
+      </div>
+      <MobileNav />
+    </div>
+  );
+}
