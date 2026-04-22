@@ -42,7 +42,9 @@ let SprintsService = class SprintsService {
     }
     async create(session, dto) {
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, dto.projectId);
-        if (session.role === 'viewer' || session.role === 'client') {
+        if (session.role === 'viewer' ||
+            session.role === 'client' ||
+            session.role === 'developer') {
             throw new common_1.ForbiddenException();
         }
         return this.prisma.$transaction(async (tx) => {

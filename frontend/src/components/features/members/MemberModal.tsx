@@ -31,8 +31,6 @@ import { api } from "@/lib/api/client";
 import { uploadFile } from "@/lib/upload";
 import { ImageDropZone } from "@/components/ui/image-drop-zone";
 import { toast } from "sonner";
-import { MEMBER_TIMEZONE_OPTIONS } from "./member-form-shared";
-
 export type MemberRow = {
   id: string;
   name: string;
@@ -47,10 +45,14 @@ export type MemberRow = {
   company: string | null;
   department: string | null;
   position: string | null;
+  yearsOfExperience?: string | null;
+  campus?: string | null;
+  faculty?: string | null;
+  major?: string | null;
+  angkatan?: string | null;
   bio?: string | null;
   linkedin?: string | null;
   github?: string | null;
-  timezone?: string | null;
   lastLogin?: string | null;
 };
 
@@ -76,11 +78,6 @@ const STATUS_SELECT_ITEMS = STATUS_OPTIONS.map((s) => ({
   value: s.value,
   label: s.label,
 }));
-const MEMBER_TZ_SELECT_ITEMS = MEMBER_TIMEZONE_OPTIONS.map((tz) => ({
-  value: tz,
-  label: tz,
-}));
-
 function initials(name: string) {
   return (
     name
@@ -106,7 +103,11 @@ const empty = {
   company: "",
   department: "",
   position: "",
-  timezone: "Asia/Jakarta",
+  campus: "",
+  faculty: "",
+  major: "",
+  angkatan: "",
+  yearsOfExperience: "",
   bio: "",
   linkedin: "",
   github: "",
@@ -170,7 +171,11 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
           company: member.company ?? "",
           department: member.department ?? "",
           position: member.position ?? "",
-          timezone: member.timezone ?? "Asia/Jakarta",
+          campus: member.campus ?? "",
+          faculty: member.faculty ?? "",
+          major: member.major ?? "",
+          angkatan: member.angkatan ?? "",
+          yearsOfExperience: member.yearsOfExperience ?? "",
           bio: member.bio ?? "",
           linkedin: member.linkedin ?? "",
           github: member.github ?? "",
@@ -231,10 +236,14 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
               : form.company.trim() || undefined,
           department: form.department.trim() || undefined,
           position: form.position.trim() || undefined,
+          campus: form.campus.trim() || undefined,
+          faculty: form.faculty.trim() || undefined,
+          major: form.major.trim() || undefined,
+          angkatan: form.angkatan.trim() || undefined,
+          yearsOfExperience: form.yearsOfExperience.trim() || undefined,
           bio: form.bio.trim() || undefined,
           linkedin: form.linkedin.trim() || undefined,
           github: form.github.trim() || undefined,
-          timezone: form.timezone,
         });
         if (avatarFile && created?.id) {
           const { url } = await uploadFile(avatarFile, "avatars");
@@ -251,10 +260,14 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
               : form.company.trim() || undefined,
           department: form.department.trim() || undefined,
           position: form.position.trim() || undefined,
+          campus: form.campus.trim() || undefined,
+          faculty: form.faculty.trim() || undefined,
+          major: form.major.trim() || undefined,
+          angkatan: form.angkatan.trim() || undefined,
+          yearsOfExperience: form.yearsOfExperience.trim() || undefined,
           bio: form.bio.trim() || undefined,
           linkedin: form.linkedin.trim() || undefined,
           github: form.github.trim() || undefined,
-          timezone: form.timezone,
           role: form.role,
           status: form.status,
           ...(form.role === "client"
@@ -565,27 +578,68 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
               />
             </FormGroup>
             <FormGroup>
-              <Label>Timezone</Label>
-              <Select
-                value={form.timezone}
-                onValueChange={(v) =>
-                  v && setForm((f) => ({ ...f, timezone: v }))
+              <Label htmlFor="m-yoe">Years of experience (YoE)</Label>
+              <Input
+                id="m-yoe"
+                placeholder="e.g. 3 or 2.5"
+                value={form.yearsOfExperience}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, yearsOfExperience: e.target.value }))
                 }
-                items={MEMBER_TZ_SELECT_ITEMS}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MEMBER_TZ_SELECT_ITEMS.map((tz) => (
-                    <SelectItem key={tz.value} value={tz.value}>
-                      {tz.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             </FormGroup>
           </FormRow>
+
+          <FormSectionTitle>Akademik (opsional)</FormSectionTitle>
+          <FormRow>
+            <FormGroup>
+              <Label htmlFor="m-campus">Kampus</Label>
+              <Input
+                id="m-campus"
+                placeholder="e.g. Universitas …"
+                value={form.campus}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, campus: e.target.value }))
+                }
+              />
+            </FormGroup>
+            <FormGroup>
+              <Label htmlFor="m-faculty">Fakultas</Label>
+              <Input
+                id="m-faculty"
+                placeholder="e.g. Fakultas …"
+                value={form.faculty}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, faculty: e.target.value }))
+                }
+              />
+            </FormGroup>
+          </FormRow>
+          <FormRow className="mt-4">
+            <FormGroup>
+              <Label htmlFor="m-major">Jurusan</Label>
+              <Input
+                id="m-major"
+                placeholder="e.g. Teknik Informatika"
+                value={form.major}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, major: e.target.value }))
+                }
+              />
+            </FormGroup>
+            <FormGroup>
+              <Label htmlFor="m-angkatan">Angkatan</Label>
+              <Input
+                id="m-angkatan"
+                placeholder="e.g. 2022"
+                value={form.angkatan}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, angkatan: e.target.value }))
+                }
+              />
+            </FormGroup>
+          </FormRow>
+
           <FormGroup className="mt-4">
             <Label htmlFor="m-bio">Bio</Label>
             <Textarea

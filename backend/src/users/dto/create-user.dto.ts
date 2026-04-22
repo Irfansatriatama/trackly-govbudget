@@ -42,6 +42,26 @@ export class CreateUserDto {
 
   @IsOptional()
   @IsString()
+  yearsOfExperience?: string;
+
+  @IsOptional()
+  @IsString()
+  campus?: string;
+
+  @IsOptional()
+  @IsString()
+  faculty?: string;
+
+  @IsOptional()
+  @IsString()
+  major?: string;
+
+  @IsOptional()
+  @IsString()
+  angkatan?: string;
+
+  @IsOptional()
+  @IsString()
   bio?: string;
 
   @IsOptional()

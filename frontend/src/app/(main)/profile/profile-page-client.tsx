@@ -13,18 +13,10 @@ import {
   FormRow,
   FormSectionTitle,
 } from "@/components/features/crud/form-layout";
-import { MEMBER_TIMEZONE_OPTIONS } from "@/components/features/members/member-form-shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
@@ -41,10 +33,14 @@ type UserMe = {
   company: string | null;
   department: string | null;
   position: string | null;
+  campus?: string | null;
+  faculty?: string | null;
+  major?: string | null;
+  angkatan?: string | null;
+  yearsOfExperience?: string | null;
   bio?: string | null;
   linkedin?: string | null;
   github?: string | null;
-  timezone?: string | null;
   createdAt: string;
 };
 
@@ -59,11 +55,6 @@ function initials(name: string) {
   );
 }
 
-
-const PROFILE_TZ_SELECT_ITEMS = MEMBER_TIMEZONE_OPTIONS.map((tz) => ({
-  value: tz,
-  label: tz,
-}));
 
 export function ProfilePageClient() {
   const router = useRouter();
@@ -89,7 +80,11 @@ export function ProfilePageClient() {
   const [company, setCompany] = useState("");
   const [department, setDepartment] = useState("");
   const [position, setPosition] = useState("");
-  const [timezone, setTimezone] = useState("Asia/Jakarta");
+  const [campus, setCampus] = useState("");
+  const [faculty, setFaculty] = useState("");
+  const [major, setMajor] = useState("");
+  const [angkatan, setAngkatan] = useState("");
+  const [yearsOfExperience, setYearsOfExperience] = useState("");
   const [bio, setBio] = useState("");
   const [linkedin, setLinkedin] = useState("");
   const [github, setGithub] = useState("");
@@ -108,7 +103,11 @@ export function ProfilePageClient() {
     setCompany(u.company ?? "");
     setDepartment(u.department ?? "");
     setPosition(u.position ?? "");
-    setTimezone(u.timezone ?? "Asia/Jakarta");
+    setCampus(u.campus ?? "");
+    setFaculty(u.faculty ?? "");
+    setMajor(u.major ?? "");
+    setAngkatan(u.angkatan ?? "");
+    setYearsOfExperience(u.yearsOfExperience ?? "");
     setBio(u.bio ?? "");
     setLinkedin(u.linkedin ?? "");
     setGithub(u.github ?? "");
@@ -153,10 +152,14 @@ export function ProfilePageClient() {
         company: company.trim() || undefined,
         department: department.trim() || undefined,
         position: position.trim() || undefined,
+        campus: campus.trim() || undefined,
+        faculty: faculty.trim() || undefined,
+        major: major.trim() || undefined,
+        angkatan: angkatan.trim() || undefined,
+        yearsOfExperience: yearsOfExperience.trim() || undefined,
         bio: bio.trim() || undefined,
         linkedin: linkedin.trim() || undefined,
         github: github.trim() || undefined,
-        timezone,
       };
       if (avatarFile) {
         const { url } = await uploadFile(avatarFile, "avatars");
@@ -357,23 +360,54 @@ export function ProfilePageClient() {
                 />
               </FormGroup>
               <FormGroup>
-                <Label>Timezone</Label>
-                <Select
-                  value={timezone}
-                  onValueChange={(v) => v && setTimezone(v)}
-                  items={PROFILE_TZ_SELECT_ITEMS}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PROFILE_TZ_SELECT_ITEMS.map((tz) => (
-                      <SelectItem key={tz.value} value={tz.value}>
-                        {tz.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="pf-yoe">Years of experience (YoE)</Label>
+                <Input
+                  id="pf-yoe"
+                  placeholder="e.g. 3 or 2.5"
+                  value={yearsOfExperience}
+                  onChange={(e) => setYearsOfExperience(e.target.value)}
+                />
+              </FormGroup>
+            </FormRow>
+            <FormSectionTitle className="mt-6">Akademik (opsional)</FormSectionTitle>
+            <FormRow>
+              <FormGroup>
+                <Label htmlFor="pf-campus">Kampus</Label>
+                <Input
+                  id="pf-campus"
+                  placeholder="Nama kampus / universitas"
+                  value={campus}
+                  onChange={(e) => setCampus(e.target.value)}
+                />
+              </FormGroup>
+              <FormGroup>
+                <Label htmlFor="pf-faculty">Fakultas</Label>
+                <Input
+                  id="pf-faculty"
+                  placeholder="Nama fakultas"
+                  value={faculty}
+                  onChange={(e) => setFaculty(e.target.value)}
+                />
+              </FormGroup>
+            </FormRow>
+            <FormRow className="mt-4">
+              <FormGroup>
+                <Label htmlFor="pf-major">Jurusan</Label>
+                <Input
+                  id="pf-major"
+                  placeholder="Program studi / jurusan"
+                  value={major}
+                  onChange={(e) => setMajor(e.target.value)}
+                />
+              </FormGroup>
+              <FormGroup>
+                <Label htmlFor="pf-angkatan">Angkatan</Label>
+                <Input
+                  id="pf-angkatan"
+                  placeholder="mis. 2022"
+                  value={angkatan}
+                  onChange={(e) => setAngkatan(e.target.value)}
+                />
               </FormGroup>
             </FormRow>
             <FormGroup className="mt-4">

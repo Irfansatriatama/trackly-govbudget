@@ -55,6 +55,10 @@ import {
   SprintVelocityChart,
 } from "@/components/features/sprint/sprint-charts";
 import { toast } from "sonner";
+import {
+  canCreateSprintInProject,
+  isReadOnlyProjectRole,
+} from "@/lib/project-detail-permissions";
 
 type SprintRow = {
   id: string;
@@ -120,7 +124,8 @@ export function SprintPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "developer";
-  const readOnly = role === "viewer" || role === "client";
+  const readOnly = isReadOnlyProjectRole(role);
+  const canCreateSprint = canCreateSprintInProject(role);
 
   const [tab, setTab] = useState("list");
   const [planningSprintId, setPlanningSprintId] = useState<string | null>(null);
@@ -310,7 +315,7 @@ export function SprintPageClient() {
             {sprints.length} sprint{sprints.length !== 1 ? "s" : ""} — alur Trackly
           </p>
         </div>
-        {!readOnly ? (
+        {canCreateSprint ? (
           <Button type="button" onClick={() => setNewOpen(true)}>
             <Plus className="mr-1 h-4 w-4" />
             Sprint baru
@@ -398,7 +403,7 @@ export function SprintPageClient() {
                 <p className="text-center text-sm text-zinc-600">
                   Buat sprint pertama untuk planning dan board.
                 </p>
-                {!readOnly ? (
+                {canCreateSprint ? (
                   <Button type="button" onClick={() => setNewOpen(true)}>
                     Buat sprint
                   </Button>

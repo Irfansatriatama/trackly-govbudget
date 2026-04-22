@@ -20,7 +20,12 @@ const baseItems = [
   { href: "/dashboard", label: "Home", icon: LayoutDashboard },
   { href: "/projects", label: "Projects", icon: FolderKanban },
   { href: "/clients", label: "Clients", icon: Building2, managementOnly: true },
-  { href: "/members", label: "Members", icon: Users, managementOnly: true },
+  {
+    href: "/members",
+    label: "Members",
+    icon: Users,
+    adminOnly: true,
+  },
   /* { href: "/assets", label: "Assets", icon: Package, managementOnly: true }, */ // hidden — fitur belum diaktifkan
   { href: "/meetings", label: "Meetings", icon: CalendarDays },
   { href: "/notes", label: "Notes", icon: FileText },
@@ -36,6 +41,9 @@ export function MobileNav() {
   const isManagement = role === "admin" || role === "pm";
 
   const items = baseItems.filter((item) => {
+    if ("adminOnly" in item && item.adminOnly && role !== "admin") {
+      return false;
+    }
     if ("managementOnly" in item && item.managementOnly && !isManagement) {
       return false;
     }

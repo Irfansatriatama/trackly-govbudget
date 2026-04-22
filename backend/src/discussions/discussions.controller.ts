@@ -86,12 +86,16 @@ export class DiscussionsController {
   reply(
     @Session() session: UserSession<typeof auth>,
     @Param('id') id: string,
-    @Body() body: { content: string },
+    @Body()
+    body: {
+      content: string;
+      attachments?: { url: string; name: string; mimeType?: string; size?: number }[];
+    },
   ) {
     return this.discussions.addReply(
       { id: session.user.id, role: session.user.role as string },
       id,
-      body.content,
+      body,
     );
   }
 
@@ -136,7 +140,13 @@ export class DiscussionsController {
     @Session() session: UserSession<typeof auth>,
     @Param('id') id: string,
     @Body()
-    body: { url: string; name: string; mimeType?: string; size?: number },
+    body: {
+      url: string;
+      name: string;
+      mimeType?: string;
+      size?: number;
+      replyId?: string;
+    },
   ) {
     return this.discussions.addAttachment(
       { id: session.user.id, role: session.user.role as string },

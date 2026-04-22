@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { ChevronDownIcon } from "lucide-react";
 import { api } from "@/lib/api/client";
@@ -103,7 +103,7 @@ type TaskEditPayload = {
   clientUserId: string | null;
   pmReporter?: { id: string; name: string } | null;
   clientUser?: { id: string; name: string } | null;
-  assignees: { user: { id: string } }[];
+  assignees: { user: { id: string; name: string; image?: string | null } }[];
   dependsOn: { dependsOn: { id: string } }[];
 };
 
@@ -180,10 +180,8 @@ export function BoardTaskModal({
   const defaultStatus =
     mode === "create" ? (rest.defaultStatus ?? "backlog") : "todo";
 
-  const { data: session, isPending: sessionPending } = useSession();
-  const sessionRole = (
-    (session?.user as { role?: string } | undefined)?.role ?? "developer"
-  ).toLowerCase();
+  const { isPending: sessionPending } = useSession();
+  const qc = useQueryClient();
 
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
@@ -193,6 +191,7 @@ export function BoardTaskModal({
   const [depOpen, setDepOpen] = useState(false);
   const [depSearch, setDepSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const submitLockRef = useRef(false);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -227,12 +226,8 @@ export function BoardTaskModal({
   });
 
   const assigneeOptionsQ = useQuery({
-    queryKey: ["board-modal-assignees", projectId, sessionRole],
+    queryKey: ["board-modal-assignees", projectId],
     queryFn: async () => {
-      if (sessionRole === "admin" || sessionRole === "pm") {
-        const res = await api.get<unknown>("/api/users");
-        return normalizeAssigneeUsers(res.data);
-      }
       const res = await api.get<unknown>(
         `/api/projects/${encodeURIComponent(projectId)}/assignees`,
       );
@@ -320,6 +315,22 @@ export function BoardTaskModal({
   }, [clientMembers, mode, taskQ.data?.clientUserId, taskQ.data?.clientUser]);
 
   const allAssigneeUsers = assigneeOptionsQ.data ?? [];
+
+  const assigneeNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of allAssigneeUsers) {
+      map.set(u.id, u.name);
+    }
+    if (mode === "edit" && taskQ.data?.assignees?.length) {
+      for (const a of taskQ.data.assignees) {
+        const id = a.user.id;
+        if (!map.has(id)) {
+          map.set(id, a.user.name ?? id);
+        }
+      }
+    }
+    return map;
+  }, [allAssigneeUsers, mode, taskQ.data?.assignees]);
   const allTasks = useMemo(
     () => (tasksPickQ.data ?? []).filter((t) => t.id !== taskId),
     [tasksPickQ.data, taskId],
@@ -445,12 +456,12 @@ export function BoardTaskModal({
       return "Select assignees…";
     }
     const names = assigneeIds
-      .map((id) => allAssigneeUsers.find((u) => u.id === id)?.name)
+      .map((id) => assigneeNameById.get(id))
       .filter(Boolean) as string[];
     if (names.length === 1) return names[0];
     if (names.length === 2) return `${names[0]}, ${names[1]}`;
     return `${assigneeIds.length} people selected`;
-  }, [assigneeIds, allAssigneeUsers]);
+  }, [assigneeIds, assigneeNameById]);
 
   function toggleAssignee(id: string) {
     setAssigneeIds((prev) =>
@@ -459,6 +470,8 @@ export function BoardTaskModal({
   }
 
   async function onSubmit(values: FormValues) {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     const tags = parseTags(values.tagsInput ?? "");
 
     try {
@@ -513,6 +526,10 @@ export function BoardTaskModal({
           }
         }
       }
+      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      if (savedTaskId) {
+        void qc.invalidateQueries({ queryKey: ["task", savedTaskId] });
+      }
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
@@ -521,6 +538,8 @@ export function BoardTaskModal({
           ?.message ??
         (mode === "create" ? "Failed to create task" : "Failed to update task");
       toast.error(msg);
+    } finally {
+      submitLockRef.current = false;
     }
   }
 
@@ -670,7 +689,7 @@ export function BoardTaskModal({
                             : assigneeOptionsQ.isError
                               ? "Failed to load users"
                               : allAssigneeUsers.length === 0
-                                ? "No users"
+                                ? "No project members"
                                 : assigneeTriggerLabel}
                         </span>
                         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -701,7 +720,7 @@ export function BoardTaskModal({
                           ) : filteredAssigneeUsers.length === 0 ? (
                             <p className="px-2 py-3 text-center text-xs text-muted-foreground">
                               {allAssigneeUsers.length === 0
-                                ? "No users."
+                                ? "No project members."
                                 : "No matches."}
                             </p>
                           ) : (

@@ -33,6 +33,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { canAccessGlobalMembersAdmin } from "@/lib/project-detail-permissions";
 import {
   COVER_COLORS,
   PROJECT_PHASE_OPTIONS,
@@ -198,6 +199,9 @@ export function ProjectFormModal({
 }: Props) {
   const { data: session } = useSession();
   const sessionUserId = session?.user?.id ?? "";
+  const appRole =
+    (session?.user as { role?: string } | undefined)?.role ?? "developer";
+  const canEditProjectMembers = canAccessGlobalMembersAdmin(appRole);
 
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [selectedClientMemberIds, setSelectedClientMemberIds] = useState<string[]>([]);
@@ -258,7 +262,7 @@ export function ProjectFormModal({
       const res = await api.get<UserRow[]>("/api/users");
       return res.data;
     },
-    enabled: open,
+    enabled: open && canEditProjectMembers,
     retry: false,
   });
 
@@ -271,7 +275,8 @@ export function ProjectFormModal({
     enabled: open && mode === "edit" && Boolean(projectId),
   });
 
-  const canPickMembers = Boolean(usersQ.data?.length) && !usersQ.isError;
+  const canPickMembers =
+    canEditProjectMembers && Boolean(usersQ.data?.length) && !usersQ.isError;
 
   const clientIdWatch = form.watch("clientId");
 
@@ -462,7 +467,7 @@ export function ProjectFormModal({
       : [];
 
     const membersPayload =
-      canPickMembers && usersQ.data
+      canEditProjectMembers && canPickMembers && usersQ.data
         ? [...new Set([...selectedMemberIds, ...selectedClientMemberIds])].map(
             (userId) => {
               const u = usersQ.data.find((x) => x.id === userId);
@@ -913,10 +918,16 @@ export function ProjectFormModal({
                   <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Team Members
                   </p>
-                  {!canPickMembers ? (
+                  {!canEditProjectMembers ? (
+                    <p className="text-sm text-muted-foreground">
+                      Hanya administrator yang dapat menambah atau mengubah anggota
+                      proyek. Penggunaan menu Anggota (global) dan tim proyek
+                      dikelola oleh admin.
+                    </p>
+                  ) : !canPickMembers ? (
                     <p className="text-sm text-muted-foreground">
                       {usersQ.isError
-                        ? "Member directory is available to PM/Admin. The project creator is added automatically; you can manage members later from the project team settings."
+                        ? "Direktori anggota tidak dimuat. Pembuat proyek tetap ditambahkan otomatis."
                         : "No members found. Add users in the Members section first."}
                     </p>
                   ) : (
@@ -961,7 +972,9 @@ export function ProjectFormModal({
                   )}
                 </section>
 
-                {projectClientId && clientMemberChoices.length > 0 && (
+                {canEditProjectMembers &&
+                  projectClientId &&
+                  clientMemberChoices.length > 0 && (
                   <section className="space-y-3">
                     <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                       Client Members

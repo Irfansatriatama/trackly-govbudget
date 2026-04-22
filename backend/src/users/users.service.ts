@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,6 +12,15 @@ import { hashPassword } from 'better-auth/crypto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UpdateStatusDto } from './dto/update-status.dto';
+import {
+  buildValidatedImportRow,
+  buildUserImportTemplateXlsx,
+  DEFAULT_IMPORT_PASSWORD,
+  mapHeaderToKeys,
+  parseXlsxToTable,
+  rowToObject,
+  type ImportUserRow,
+} from './user-import.util';
 
 const userSelect = {
   id: true,
@@ -24,6 +34,11 @@ const userSelect = {
   company: true,
   department: true,
   position: true,
+  yearsOfExperience: true,
+  campus: true,
+  faculty: true,
+  major: true,
+  angkatan: true,
   createdAt: true,
   updatedAt: true,
   bio: true,
@@ -138,6 +153,11 @@ export class UsersService {
         clientId: linkedClientId,
         department: dto.department,
         position: dto.position,
+        yearsOfExperience: dto.yearsOfExperience,
+        campus: dto.campus,
+        faculty: dto.faculty,
+        major: dto.major,
+        angkatan: dto.angkatan,
         bio: dto.bio,
         linkedin: dto.linkedin,
         github: dto.github,
@@ -153,6 +173,11 @@ export class UsersService {
       data: {
         department: dto.department,
         position: dto.position,
+        yearsOfExperience: dto.yearsOfExperience,
+        campus: dto.campus,
+        faculty: dto.faculty,
+        major: dto.major,
+        angkatan: dto.angkatan,
         bio: dto.bio,
         linkedin: dto.linkedin,
         github: dto.github,
@@ -252,6 +277,11 @@ export class UsersService {
               : undefined,
         department: dto.department,
         position: dto.position,
+        yearsOfExperience: dto.yearsOfExperience,
+        campus: dto.campus,
+        faculty: dto.faculty,
+        major: dto.major,
+        angkatan: dto.angkatan,
         bio: dto.bio,
         linkedin: dto.linkedin,
         github: dto.github,
@@ -309,5 +339,89 @@ export class UsersService {
     this.assertAdmin(actorRole);
     await this.prisma.user.delete({ where: { id } });
     return { ok: true };
+  }
+
+  getImportTemplateXlsx(): Buffer {
+    return buildUserImportTemplateXlsx();
+  }
+
+  async importFromXlsx(
+    actorRole: string,
+    file: Buffer,
+  ): Promise<{
+    created: number;
+    failed: { line: number; email?: string; error: string }[];
+  }> {
+    this.assertAdmin(actorRole);
+    const table = parseXlsxToTable(file);
+    if (table.length < 2) {
+      throw new BadRequestException(
+        'Berkas Excel (.xlsx) wajib memuat baris header dan minimal satu baris data (sheet pertama).',
+      );
+    }
+    const headers = table[0] ?? [];
+    const colMap = mapHeaderToKeys(headers);
+    if (colMap.size === 0) {
+      throw new BadRequestException(
+        'Header lembar tidak dikenali. Gunakan baris header seperti template: Full_Name, Email, … (sheet pertama).',
+      );
+    }
+    const failed: { line: number; email?: string; error: string }[] = [];
+    let created = 0;
+    for (let i = 1; i < table.length; i += 1) {
+      const lineNo = i + 1;
+      const cells = table[i] ?? [];
+      const o = rowToObject(cells, colMap) as ImportUserRow;
+      const built = buildValidatedImportRow(o, lineNo);
+      if (built.type === 'skip') {
+        continue;
+      }
+      if (built.type === 'error') {
+        failed.push({ line: lineNo, email: o.email, error: built.error });
+        continue;
+      }
+      const row = built.row;
+      try {
+        await this.create(actorRole, {
+          name: row.name,
+          email: row.email,
+          username: row.username,
+          password: DEFAULT_IMPORT_PASSWORD,
+          role: row.role,
+          status: row.status,
+          phoneNumber: row.phoneNumber,
+          company: row.company,
+          department: row.department,
+          position: row.position,
+          yearsOfExperience: row.yearsOfExperience,
+          campus: row.campus,
+          faculty: row.faculty,
+          major: row.major,
+          angkatan: row.angkatan,
+        });
+        created += 1;
+      } catch (e) {
+        let msg = 'Gagal membuat user';
+        if (e instanceof HttpException) {
+          const res = e.getResponse();
+          if (typeof res === 'string') {
+            msg = res;
+          } else if (res && typeof res === 'object' && 'message' in res) {
+            const m = (res as { message: string | string[] }).message;
+            msg = Array.isArray(m) ? m.join(', ') : String(m);
+          } else {
+            msg = e.message;
+          }
+        } else if (e instanceof Error) {
+          msg = e.message;
+        }
+        failed.push({
+          line: lineNo,
+          email: row.email,
+          error: msg,
+        });
+      }
+    }
+    return { created, failed };
   }
 }

@@ -84,8 +84,8 @@ const NAV_SECTIONS: NavSection[] = [
         href: "/members",
         label: "Members",
         icon: Users,
-        tooltip: "Anggota tim, peran, dan akun",
-        roles: ["admin", "pm"],
+        tooltip: "Anggota tim, peran, dan akun (admin)",
+        roles: ["admin"],
       },
       /* assets — hidden, fitur belum diaktifkan */
     ],

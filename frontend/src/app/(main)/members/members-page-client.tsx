@@ -2,13 +2,15 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Download,
   Pencil,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   UserX,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
 import { ResourceListToolbar } from "@/components/features/crud/resource-list-toolbar";
@@ -128,6 +130,7 @@ export function MembersPageClient() {
   const [deactivateTarget, setDeactivateTarget] = useState<MemberRow | null>(
     null,
   );
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   const q = useQuery({
     queryKey: ["users", "admin-list"],
@@ -149,7 +152,11 @@ export function MembersPageClient() {
           u.email.toLowerCase().includes(s) ||
           (u.username?.toLowerCase().includes(s) ?? false) ||
           (u.department?.toLowerCase().includes(s) ?? false) ||
-          (u.position?.toLowerCase().includes(s) ?? false),
+          (u.position?.toLowerCase().includes(s) ?? false) ||
+          (u.campus?.toLowerCase().includes(s) ?? false) ||
+          (u.faculty?.toLowerCase().includes(s) ?? false) ||
+          (u.major?.toLowerCase().includes(s) ?? false) ||
+          (u.angkatan?.toLowerCase().includes(s) ?? false),
       );
     }
     if (appliedRole) {
@@ -212,6 +219,37 @@ export function MembersPageClient() {
     onError: () => toast.error("Could not update status"),
   });
 
+  const importM = useMutation({
+    mutationFn: async (file: File) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post<{
+        created: number;
+        failed: { line: number; email?: string; error: string }[];
+      }>("/api/users/import", fd);
+      return res.data;
+    },
+    onSuccess: (data) => {
+      void qc.invalidateQueries({ queryKey: ["users", "admin-list"] });
+      void qc.invalidateQueries({ queryKey: ["users", "for-assets"] });
+      if (data.failed.length === 0) {
+        toast.success(
+          `Berhasil mengimpor ${data.created} pengguna. Password default: 123123123. Status bawaan inactive jika kolom status kosong.`,
+        );
+        return;
+      }
+      const sample = data.failed
+        .slice(0, 6)
+        .map((e) => `Baris ${e.line}${e.email ? ` (${e.email})` : ""}: ${e.error}`)
+        .join("\n");
+      toast.message(
+        `Impor: ${data.created} berhasil, ${data.failed.length} gagal`,
+        { description: sample, duration: 12_000 },
+      );
+    },
+    onError: () => toast.error("Gagal mengimpor Excel (.xlsx)"),
+  });
+
   const delM = useMutation({
     mutationFn: async (id: string) => {
       await api.delete(`/api/users/${id}`);
@@ -236,16 +274,58 @@ export function MembersPageClient() {
             Manage team member accounts, roles, and access
           </p>
         </div>
-        <Button
-          onClick={() => {
-            setModalMember(null);
-            setModalOpen(true);
-          }}
-          className="shrink-0 gap-2"
-        >
-          <UserPlus className="size-4" />
-          Add Member
-        </Button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <input
+            ref={importFileRef}
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) importM.mutate(f);
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            className="shrink-0 gap-2"
+            onClick={async () => {
+              const res = await api.get("/api/users/import/template", {
+                responseType: "blob",
+              });
+              const url = URL.createObjectURL(res.data);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = "simpro-users-import-template.xlsx";
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            <Download className="size-4" />
+            Template XLSX
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="shrink-0 gap-2"
+            disabled={importM.isPending}
+            onClick={() => importFileRef.current?.click()}
+          >
+            <Upload className="size-4" />
+            Import XLSX
+          </Button>
+          <Button
+            onClick={() => {
+              setModalMember(null);
+              setModalOpen(true);
+            }}
+            className="shrink-0 gap-2"
+          >
+            <UserPlus className="size-4" />
+            Add Member
+          </Button>
+        </div>
       </div>
 
       <ResourceListToolbar

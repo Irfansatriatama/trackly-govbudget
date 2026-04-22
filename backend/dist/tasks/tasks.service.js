@@ -63,6 +63,17 @@ let TasksService = class TasksService {
     actor(s) {
         return { id: s.id, name: s.name };
     }
+    async assertAssigneesInProject(tx, projectId, assigneeIds) {
+        if (!assigneeIds?.length)
+            return;
+        const unique = [...new Set(assigneeIds)];
+        const count = await tx.projectMember.count({
+            where: { projectId, userId: { in: unique } },
+        });
+        if (count !== unique.length) {
+            throw new common_1.BadRequestException('Assignee harus merupakan anggota proyek yang terdaftar.');
+        }
+    }
     buildTaskWhere(q) {
         const where = { projectId: q.projectId };
         if (q.sprintId)
@@ -223,10 +234,13 @@ let TasksService = class TasksService {
     }
     async create(session, dto) {
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, dto.projectId);
-        if (session.role === 'viewer' || session.role === 'client') {
+        if (session.role === 'viewer' ||
+            session.role === 'client' ||
+            session.role === 'developer') {
             throw new common_1.ForbiddenException();
         }
         return this.prisma.$transaction(async (tx) => {
+            await this.assertAssigneesInProject(tx, dto.projectId, dto.assigneeIds);
             const taskCount = await tx.task.count({ where: { projectId: dto.projectId } });
             const taskNumber = taskCount + 1;
             const t = await tx.task.create({
@@ -391,6 +405,7 @@ let TasksService = class TasksService {
         }
         return this.prisma.$transaction(async (tx) => {
             if (dto.assigneeIds !== undefined) {
+                await this.assertAssigneesInProject(tx, existing.projectId, dto.assigneeIds);
                 await tx.taskAssignee.deleteMany({ where: { taskId: id } });
                 if (dto.assigneeIds.length) {
                     await tx.taskAssignee.createMany({
@@ -709,9 +724,46 @@ let TasksService = class TasksService {
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
         await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+        const text = (dto.content ?? '').trim();
+        const attIn = dto.attachments ?? [];
+        if (!text && attIn.length === 0) {
+            throw new common_1.BadRequestException('Komentar harus berisi teks atau setidaknya satu lampiran');
+        }
         return this.prisma.taskComment.create({
-            data: { taskId, authorId: session.id, content: dto.content },
-            select: { id: true, content: true, createdAt: true, authorId: true },
+            data: {
+                taskId,
+                authorId: session.id,
+                content: text,
+                ...(attIn.length > 0
+                    ? {
+                        attachments: {
+                            create: attIn.map((a) => ({
+                                url: a.url,
+                                name: a.name,
+                                mimeType: a.mimeType ?? null,
+                                size: a.size ?? null,
+                            })),
+                        },
+                    }
+                    : {}),
+            },
+            select: {
+                id: true,
+                content: true,
+                createdAt: true,
+                authorId: true,
+                attachments: {
+                    orderBy: { createdAt: 'asc' },
+                    select: {
+                        id: true,
+                        url: true,
+                        name: true,
+                        mimeType: true,
+                        size: true,
+                        createdAt: true,
+                    },
+                },
+            },
         });
     }
     async listComments(userId, role, taskId) {
@@ -726,7 +778,22 @@ let TasksService = class TasksService {
         const comments = await this.prisma.taskComment.findMany({
             where: { taskId },
             orderBy: { createdAt: 'asc' },
-            select: { id: true, content: true, createdAt: true, authorId: true },
+            select: {
+                id: true,
+                content: true,
+                createdAt: true,
+                authorId: true,
+                attachments: {
+                    orderBy: { createdAt: 'asc' },
+                    select: {
+                        id: true,
+                        url: true,
+                        name: true,
+                        mimeType: true,
+                        size: true,
+                    },
+                },
+            },
         });
         if (comments.length === 0)
             return [];

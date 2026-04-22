@@ -174,7 +174,10 @@ export class ProjectsService {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {
-      const memberCreates = this.buildMemberCreates(session, dto.members);
+      const memberCreates = this.buildMemberCreates(
+        session,
+        session.role === 'admin' ? dto.members : undefined,
+      );
       const code = await this.uniqueProjectCodeInTx(tx, dto.name);
       const p = await tx.project.create({
         data: {
@@ -301,6 +304,9 @@ export class ProjectsService {
       },
     });
     if (!prev) throw new NotFoundException();
+    if (dto.members !== undefined && session.role !== 'admin') {
+      throw new ForbiddenException();
+    }
     const prevMemberCount =
       dto.members !== undefined
         ? await this.prisma.projectMember.count({ where: { projectId: id } })
@@ -405,17 +411,23 @@ export class ProjectsService {
     return { ok: true };
   }
 
-  /** Semua user (semua role, tanpa filter status) untuk pemilih assignee task. */
+  /** Anggota proyek saja (bisa dipilih sebagai assignee task). */
   async listUsersForTaskAssignees(
     userId: string,
     role: string,
     projectId: string,
   ) {
     await assertProjectAccess(this.prisma, userId, role, projectId);
-    return this.prisma.user.findMany({
-      select: { id: true, name: true, image: true, role: true },
-      orderBy: { name: 'asc' },
+    const rows = await this.prisma.projectMember.findMany({
+      where: { projectId },
+      select: {
+        user: {
+          select: { id: true, name: true, image: true, role: true },
+        },
+      },
+      orderBy: { user: { name: 'asc' } },
     });
+    return rows.map((r) => r.user);
   }
 
   async listMembers(userId: string, role: string, projectId: string) {
@@ -444,7 +456,7 @@ export class ProjectsService {
     dto: AddProjectMemberDto,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, projectId);
-    if (session.role !== 'admin' && session.role !== 'pm') {
+    if (session.role !== 'admin') {
       throw new ForbiddenException();
     }
     return this.prisma.projectMember.create({
@@ -469,7 +481,7 @@ export class ProjectsService {
     dto: UpdateProjectMemberDto,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, projectId);
-    if (session.role !== 'admin' && session.role !== 'pm') {
+    if (session.role !== 'admin') {
       throw new ForbiddenException();
     }
     return this.prisma.projectMember.update({
@@ -488,7 +500,7 @@ export class ProjectsService {
     userId: string,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, projectId);
-    if (session.role !== 'admin' && session.role !== 'pm') {
+    if (session.role !== 'admin') {
       throw new ForbiddenException();
     }
     await this.prisma.projectMember.delete({

@@ -17,7 +17,7 @@ import { TasksService } from './tasks.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { BulkUpdateDto } from './dto/bulk-update.dto';
-import { TaskCommentDto } from './dto/comment.dto';
+import { CreateTaskCommentDto, TaskCommentDto } from './dto/comment.dto';
 import { CreateChecklistDto, UpdateChecklistDto } from './dto/checklist.dto';
 import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
@@ -157,7 +157,7 @@ export class TasksController {
   addComment(
     @Session() session: UserSession<typeof auth>,
     @Param('id') id: string,
-    @Body() dto: TaskCommentDto,
+    @Body() dto: CreateTaskCommentDto,
   ) {
     return this.tasks.addComment(
       {

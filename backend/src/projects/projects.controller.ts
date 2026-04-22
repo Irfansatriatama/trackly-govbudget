@@ -71,7 +71,7 @@ export class ProjectsController {
     );
   }
 
-  /** Semua user workspace untuk pemilih assignee task (perlu akses proyek). */
+  /** Anggota proyek untuk pemilih assignee task (perlu akses proyek). */
   @Get(':id/task-assignee-options')
   taskAssigneeOptions(
     @Session() session: UserSession<typeof auth>,

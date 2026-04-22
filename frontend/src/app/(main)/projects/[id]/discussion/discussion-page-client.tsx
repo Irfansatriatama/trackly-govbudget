@@ -65,6 +65,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import {
+  canParticipateInDiscussion,
+  canStartDiscussionThread,
+  isReadOnlyProjectRole,
+} from "@/lib/project-detail-permissions";
 
 const PAGE_SIZE = 20;
 const REPLY_PREVIEW = 3;
@@ -143,20 +148,21 @@ function mimeIcon(mime: string | null) {
   return Paperclip;
 }
 
-type Reply = {
-  id: string;
-  content: string;
-  createdAt: string;
-  authorId: string;
-  author: { id: string; name: string; image: string | null };
-};
-
 type Attachment = {
   id: string;
   url: string;
   name: string;
   mimeType: string | null;
   size: number | null;
+};
+
+type Reply = {
+  id: string;
+  content: string;
+  createdAt: string;
+  authorId: string;
+  author: { id: string; name: string; image: string | null };
+  attachments: Attachment[];
 };
 
 type FeedPost = {
@@ -192,6 +198,8 @@ export function DiscussionPageClient() {
     role === "viewer" ||
     role === "client";
   const canPin = role === "admin" || role === "pm";
+  const canStartThread = canStartDiscussionThread(role);
+  const canReplyInThread = canParticipateInDiscussion(role);
   const qc = useQueryClient();
 
   const [listPage, setListPage] = useState(1);
@@ -215,6 +223,9 @@ export function DiscussionPageClient() {
     {},
   );
   const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
+  const [replyPendingFiles, setReplyPendingFiles] = useState<
+    Record<string, File[]>
+  >({});
 
 
   const [confirmDelThreadId, setConfirmDelThreadId] = useState<string | null>(
@@ -390,12 +401,55 @@ export function DiscussionPageClient() {
   });
 
   const replyM = useMutation({
-    mutationFn: async ({ id, content }: { id: string; content: string }) => {
-      await api.post(`/api/discussions/${id}/replies`, { content });
+    mutationFn: async ({
+      id,
+      content,
+      files,
+    }: {
+      id: string;
+      content: string;
+      files: File[];
+    }) => {
+      const atts: {
+        url: string;
+        name: string;
+        mimeType: string;
+        size: number;
+      }[] = [];
+      for (const file of files) {
+        if (file.size > MAX_UPLOAD_BYTES) {
+          toast.warning(`"${file.name}" exceeds 5MB. Skipped.`);
+          continue;
+        }
+        const fd = new FormData();
+        fd.append("file", file);
+        const up = await api.post<{
+          url: string;
+          name: string;
+          mimeType: string;
+          size: number;
+        }>("/api/upload?category=discussion", fd);
+        atts.push({
+          url: up.data.url,
+          name: up.data.name,
+          mimeType: up.data.mimeType,
+          size: up.data.size,
+        });
+      }
+      const text = content.trim();
+      await api.post(`/api/discussions/${id}/replies`, {
+        content: text,
+        attachments: atts.length ? atts : undefined,
+      });
     },
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: feedKey(projectId) });
       setReplyDraft((d) => ({ ...d, [id]: "" }));
+      setReplyPendingFiles((d) => {
+        const n = { ...d };
+        delete n[id];
+        return n;
+      });
       toast.success("Reply posted");
     },
     onError: () => toast.error("Could not post reply"),
@@ -465,21 +519,25 @@ export function DiscussionPageClient() {
   }
 
   function canDeletePost(p: FeedPost) {
+    if (isReadOnlyProjectRole(role)) return false;
     if (!userId) return false;
     return p.authorId === userId || role === "admin" || role === "pm";
   }
 
   function canEditPost(p: FeedPost) {
+    if (isReadOnlyProjectRole(role)) return false;
     if (!userId) return false;
     return p.authorId === userId;
   }
 
   function canDeleteReply(r: Reply) {
+    if (!canReplyInThread) return false;
     if (!userId) return false;
     return r.authorId === userId || role === "admin" || role === "pm";
   }
 
   function canManageAttachments(p: FeedPost) {
+    if (isReadOnlyProjectRole(role)) return false;
     if (!userId) return false;
     return p.authorId === userId || role === "admin" || role === "pm";
   }
@@ -766,54 +824,130 @@ export function DiscussionPageClient() {
                           {r.content}
                         </ReactMarkdown>
                       </div>
+                      {(r.attachments ?? []).length > 0 ? (
+                        <ul className="space-y-1.5 rounded-md border border-zinc-100 bg-zinc-50/60 p-2">
+                          {(r.attachments ?? []).map((a) => {
+                            const Icon = mimeIcon(a.mimeType);
+                            return (
+                              <li
+                                key={a.id}
+                                className="flex items-center gap-2 text-sm"
+                              >
+                                <Icon className="size-3.5 shrink-0 text-zinc-400" />
+                                <a
+                                  href={a.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="min-w-0 flex-1 truncate font-medium text-blue-600 underline decoration-blue-600/30 underline-offset-2 hover:decoration-blue-600"
+                                >
+                                  {a.name}
+                                </a>
+                                <span className="shrink-0 text-xs text-zinc-500">
+                                  {formatBytes(a.size ?? 0)}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : null}
                     </div>
                   </div>
                 ))}
               </div>
 
-              <div className="flex gap-3 rounded-lg border border-dashed border-zinc-300/90 bg-white/90 p-3 shadow-sm sm:p-4">
-                <Avatar className="size-7 shrink-0 ring-1 ring-zinc-100">
-                  {session?.user?.image ? (
-                    <AvatarImage src={session.user.image} alt="" />
-                  ) : null}
-                  <AvatarFallback className="text-[10px]">
-                    {session?.user?.name
-                      ? initials(session.user.name)
-                      : "?"}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Textarea
-                    placeholder="Write a reply…"
-                    rows={2}
-                    className="resize-y border-zinc-200 bg-white shadow-inner shadow-zinc-950/[0.02] transition-shadow focus-visible:ring-zinc-300"
-                    value={replyDraft[p.id] ?? ""}
-                    onChange={(e) =>
-                      setReplyDraft((d) => ({
-                        ...d,
-                        [p.id]: e.target.value,
-                      }))
-                    }
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="gap-1.5 shadow-sm"
-                    disabled={
-                      !(replyDraft[p.id] ?? "").trim() || replyM.isPending
-                    }
-                    onClick={() =>
-                      replyM.mutate({
-                        id: p.id,
-                        content: (replyDraft[p.id] ?? "").trim(),
-                      })
-                    }
-                  >
-                    <Send className="size-3.5" />
-                    Reply
-                  </Button>
+              {canReplyInThread ? (
+                <div className="flex gap-3 rounded-lg border border-dashed border-zinc-300/90 bg-white/90 p-3 shadow-sm sm:p-4">
+                  <Avatar className="size-7 shrink-0 ring-1 ring-zinc-100">
+                    {session?.user?.image ? (
+                      <AvatarImage src={session.user.image} alt="" />
+                    ) : null}
+                    <AvatarFallback className="text-[10px]">
+                      {session?.user?.name
+                        ? initials(session.user.name)
+                        : "?"}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Textarea
+                      placeholder="Write a reply…"
+                      rows={2}
+                      className="resize-y border-zinc-200 bg-white shadow-inner shadow-zinc-950/[0.02] transition-shadow focus-visible:ring-zinc-300"
+                      value={replyDraft[p.id] ?? ""}
+                      onChange={(e) =>
+                        setReplyDraft((d) => ({
+                          ...d,
+                          [p.id]: e.target.value,
+                        }))
+                      }
+                    />
+                    <div>
+                      <p className="mb-1 text-[11px] font-medium text-zinc-500">
+                        Attachments{" "}
+                        <span className="font-normal text-zinc-400">
+                          (max 5 MB per file, multiple allowed)
+                        </span>
+                      </p>
+                      <FileDropZone
+                        busy={replyM.isPending}
+                        onFiles={(files) =>
+                          setReplyPendingFiles((d) => ({
+                            ...d,
+                            [p.id]: [...(d[p.id] ?? []), ...files],
+                          }))
+                        }
+                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                        hint="Select or drop several files at once"
+                      />
+                      {(replyPendingFiles[p.id] ?? []).length > 0 ? (
+                        <ul className="mt-2 space-y-1 text-xs text-zinc-600">
+                          {(replyPendingFiles[p.id] ?? []).map((f, i) => (
+                            <li
+                              key={`${f.name}-${i}`}
+                              className="flex justify-between gap-2"
+                            >
+                              <span className="truncate">{f.name}</span>
+                              <button
+                                type="button"
+                                className="text-red-600 hover:underline"
+                                onClick={() =>
+                                  setReplyPendingFiles((d) => ({
+                                    ...d,
+                                    [p.id]: (d[p.id] ?? []).filter(
+                                      (_, j) => j !== i,
+                                    ),
+                                  }))
+                                }
+                              >
+                                Remove
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="gap-1.5 shadow-sm"
+                      disabled={
+                        (!(replyDraft[p.id] ?? "").trim() &&
+                          (replyPendingFiles[p.id] ?? []).length === 0) ||
+                        replyM.isPending
+                      }
+                      onClick={() =>
+                        replyM.mutate({
+                          id: p.id,
+                          content: (replyDraft[p.id] ?? "").trim(),
+                          files: replyPendingFiles[p.id] ?? [],
+                        })
+                      }
+                    >
+                      <Send className="size-3.5" />
+                      Reply
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </div>
           ) : null}
         </CardContent>
@@ -830,14 +964,16 @@ export function DiscussionPageClient() {
             {project.name} — Project updates, questions, decisions, and blockers
           </p>
         </div>
-        <Button
-          type="button"
-          className="shrink-0 gap-2 self-start"
-          onClick={() => setCreateOpen(true)}
-        >
-          <Plus className="size-4" />
-          New post
-        </Button>
+        {canStartThread ? (
+          <Button
+            type="button"
+            className="shrink-0 gap-2 self-start"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus className="size-4" />
+            New post
+          </Button>
+        ) : null}
       </div>
 
       <Dialog
@@ -1166,14 +1302,16 @@ export function DiscussionPageClient() {
           <p className="mt-1 max-w-sm text-xs text-zinc-500">
             Start the conversation — post a project update, question, or decision.
           </p>
-          <Button
-            type="button"
-            className="mt-4 gap-2"
-            onClick={() => setCreateOpen(true)}
-          >
-            <Plus className="size-4" />
-            Create first post
-          </Button>
+          {canStartThread ? (
+            <Button
+              type="button"
+              className="mt-4 gap-2"
+              onClick={() => setCreateOpen(true)}
+            >
+              <Plus className="size-4" />
+              Create first post
+            </Button>
+          ) : null}
         </div>
       ) : (
         <div className="space-y-8">

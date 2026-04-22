@@ -45,7 +45,13 @@ model User {
   company         String?
   department      String?
   position        String?
+  yearsOfExperience String?
   bio             String?
+  // Akademik (opsional): kampus, fakultas, jurusan, angkatan
+  campus          String?
+  faculty         String?
+  major           String?
+  angkatan        String?
   linkedin        String?
   github          String?
   timezone        String?   @default("Asia/Jakarta")
@@ -309,9 +315,24 @@ model TaskComment {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task         Task                    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  attachments  TaskCommentAttachment[]
 
   @@index([taskId])
+}
+
+model TaskCommentAttachment {
+  id        String   @id @default(cuid())
+  commentId String
+  url       String
+  name      String
+  mimeType  String?
+  size      Int?
+  createdAt DateTime @default(now())
+
+  comment TaskComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([commentId])
 }
 
 model TaskChecklist {
@@ -543,8 +564,9 @@ model DiscussionReply {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
-  author     User       @relation(fields: [authorId], references: [id])
+  discussion  Discussion            @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  author      User                  @relation(fields: [authorId], references: [id])
+  attachments DiscussionAttachment[]
 
   @@index([discussionId])
 }
@@ -552,15 +574,18 @@ model DiscussionReply {
 model DiscussionAttachment {
   id           String   @id @default(cuid())
   discussionId String
+  replyId      String?
   url          String
   name         String
   mimeType     String?
   size         Int?
   createdAt    DateTime @default(now())
 
-  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  discussion Discussion      @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  reply      DiscussionReply? @relation(fields: [replyId], references: [id], onDelete: Cascade)
 
   @@index([discussionId])
+  @@index([replyId])
 }
 
 model Asset {

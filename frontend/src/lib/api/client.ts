@@ -1,4 +1,5 @@
 import axios from "axios";
+import { requestAppLayoutRevalidation } from "@/lib/revalidate-app-layout";
 
 const baseURL =
   typeof window !== "undefined"
@@ -18,3 +19,18 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+const MUTATION_METHODS = new Set(["post", "put", "patch", "delete"]);
+
+api.interceptors.response.use(
+  (response) => {
+    if (typeof window === "undefined") return response;
+    const m = (response.config.method || "").toLowerCase();
+    if (!MUTATION_METHODS.has(m)) return response;
+    const u = response.config.url || "";
+    if (u.includes("/api/revalidate/")) return response;
+    requestAppLayoutRevalidation();
+    return response;
+  },
+  (err) => Promise.reject(err),
+);
