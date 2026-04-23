@@ -14,6 +14,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.UsersController = void 0;
 const common_1 = require("@nestjs/common");
+const platform_express_1 = require("@nestjs/platform-express");
 const nestjs_better_auth_1 = require("@thallesp/nestjs-better-auth");
 const users_service_1 = require("./users.service");
 const create_user_dto_1 = require("./dto/create-user.dto");
@@ -27,6 +28,27 @@ let UsersController = class UsersController {
     }
     list(session) {
         return this.users.list(session.user.role);
+    }
+    importTemplate(res) {
+        const buf = this.users.getImportTemplateXlsx();
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', 'attachment; filename="simpro-users-import-template.xlsx"');
+        return res.send(buf);
+    }
+    importXlsx(session, file) {
+        if (!file?.buffer?.length) {
+            throw new common_1.BadRequestException('Unggah berkas Excel (.xlsx).');
+        }
+        const name = (file.originalname ?? '').toLowerCase();
+        const mime = file.mimetype ?? '';
+        const isXlsx = name.endsWith('.xlsx') ||
+            mime ===
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+            mime === 'application/octet-stream';
+        if (!isXlsx) {
+            throw new common_1.BadRequestException('Gunakan file Excel .xlsx (bukan .csv).');
+        }
+        return this.users.importFromXlsx(session.user.role, file.buffer);
     }
     create(session, dto) {
         return this.users.create(session.user.role, dto);
@@ -55,6 +77,22 @@ __decorate([
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", void 0)
 ], UsersController.prototype, "list", null);
+__decorate([
+    (0, common_1.Get)('import/template'),
+    __param(0, (0, common_1.Res)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], UsersController.prototype, "importTemplate", null);
+__decorate([
+    (0, common_1.Post)('import'),
+    (0, common_1.UseInterceptors)((0, platform_express_1.FileInterceptor)('file')),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.UploadedFile)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:returntype", void 0)
+], UsersController.prototype, "importXlsx", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),

@@ -46,6 +46,10 @@ import {
 } from "@/components/features/tasks/TaskTable";
 import { toast } from "sonner";
 import {
+  canCreateInProjectContext,
+  canRunFullTaskListOpsInProject,
+} from "@/lib/project-detail-permissions";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -120,9 +124,8 @@ export default function BacklogPage() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const canCreateTask = role !== "viewer" && role !== "client";
-  const canMutateTasksFully =
-    role !== "viewer" && role !== "client" && role !== "developer";
+  const canCreateTask = canCreateInProjectContext(role);
+  const canMutateTasksFully = canRunFullTaskListOpsInProject(role);
   const canExportTasks = canMutateTasksFully;
 
   const [page, setPage] = useState(1);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -166,7 +166,7 @@ type TaskDetail = {
   clientUserId: string | null;
   pmReporter?: { id: string; name: string } | null;
   clientUser?: { id: string; name: string } | null;
-  assignees: { user: { id: string } }[];
+  assignees: { user: { id: string; name: string; image?: string | null } }[];
   tags: string[];
   dependsOn: { dependsOn: { id: string } }[];
 };
@@ -215,10 +215,7 @@ export function TaskFormSheet({
   onSuccess,
 }: Props) {
   const qc = useQueryClient();
-  const { data: session, isPending: sessionPending } = useSession();
-  const sessionRole = (
-    (session?.user as { role?: string } | undefined)?.role ?? "developer"
-  ).toLowerCase();
+  const { isPending: sessionPending } = useSession();
 
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
@@ -228,6 +225,7 @@ export function TaskFormSheet({
   const [depSearch, setDepSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const submitLockRef = useRef(false);
 
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -253,12 +251,8 @@ export function TaskFormSheet({
   });
 
   const assigneeOptionsQ = useQuery({
-    queryKey: ["task-form-assignees", projectId, sessionRole],
+    queryKey: ["task-form-assignees", projectId],
     queryFn: async () => {
-      if (sessionRole === "admin" || sessionRole === "pm") {
-        const res = await api.get<unknown>("/api/users");
-        return normalizeAssigneeUsers(res.data);
-      }
       const res = await api.get<unknown>(
         `/api/projects/${encodeURIComponent(projectId)}/assignees`,
       );
@@ -303,6 +297,23 @@ export function TaskFormSheet({
   /** Client reporter: anggota dengan peran CLIENT pada proyek ini */
   const clientMembers = members.filter((m) => memberProjectRoleIs(m, "CLIENT"));
   const allAssigneeUsers = assigneeOptionsQ.data ?? [];
+
+  const assigneeNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of allAssigneeUsers) {
+      map.set(u.id, u.name);
+    }
+    if (mode === "edit" && taskDetail?.assignees?.length) {
+      for (const a of taskDetail.assignees) {
+        const id = a.user.id;
+        if (!map.has(id)) {
+          map.set(id, a.user.name ?? id);
+        }
+      }
+    }
+    return map;
+  }, [allAssigneeUsers, mode, taskDetail?.assignees]);
+
   const sprints = sprintsQ.data ?? [];
   const allTasks = useMemo(() => (tasksPickQ.data ?? []).filter((t) => t.id !== taskId), [tasksPickQ.data, taskId]);
 
@@ -421,15 +432,18 @@ export function TaskFormSheet({
   const assigneeTriggerLabel = useMemo(() => {
     if (!assigneeIds.length) return "Pilih assignee…";
     const names = assigneeIds
-      .map((id) => allAssigneeUsers.find((u) => u.id === id)?.name)
+      .map((id) => assigneeNameById.get(id))
       .filter(Boolean) as string[];
     return names.length <= 2 ? names.join(", ") : `${assigneeIds.length} dipilih`;
-  }, [assigneeIds, allAssigneeUsers]);
+  }, [assigneeIds, assigneeNameById]);
 
   const depTriggerLabel = useMemo(() => depIds.length ? `${depIds.length} task dipilih` : "Pilih dependensi…", [depIds]);
 
   async function onSubmit(values: Values) {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setBusy(true);
+    let savedTaskId: string | undefined;
     try {
       const tags = (values.tagsInput ?? "").split(",").map((t) => t.trim()).filter(Boolean);
       const payload: Record<string, unknown> = {
@@ -445,34 +459,37 @@ export function TaskFormSheet({
         dependsOnIds: depIds.length ? depIds : undefined,
       };
 
-      let createdTaskId: string | undefined;
       if (mode === "create") {
         const res = await api.post<{ id: string }>("/api/tasks", payload);
-        createdTaskId = res.data.id;
+        savedTaskId = res.data.id;
         toast.success("Tugas berhasil dibuat");
       } else if (taskId) {
         const { projectId: _p, dependsOnIds: _deps, ...patch } = payload;
         await api.patch(`/api/tasks/${taskId}`, patch);
-        createdTaskId = taskId;
+        savedTaskId = taskId;
         toast.success("Tugas berhasil diperbarui");
       }
 
-      if (pendingFiles.length > 0 && createdTaskId) {
+      if (pendingFiles.length > 0 && savedTaskId) {
         for (const file of pendingFiles) {
           try {
             const { url, name } = await uploadFile(file, "tasks");
-            await api.post(`/api/tasks/${createdTaskId}/attachments`, { url, name });
+            await api.post(`/api/tasks/${savedTaskId}/attachments`, { url, name });
           } catch { toast.warning(`Gagal unggah "${file.name}"`); }
         }
       }
 
       void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      if (savedTaskId) {
+        void qc.invalidateQueries({ queryKey: ["task", savedTaskId] });
+      }
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Gagal menyimpan tugas";
       toast.error(msg);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
     }
   }
@@ -682,7 +699,11 @@ export function TaskFormSheet({
                               Gagal memuat daftar user
                             </p>
                           ) : filteredAssigneeUsers.length === 0 ? (
-                            <p className="py-3 text-center text-xs text-zinc-400">Tidak ada user</p>
+                            <p className="py-3 text-center text-xs text-zinc-400">
+                              {allAssigneeUsers.length === 0
+                                ? "Belum ada anggota proyek"
+                                : "Tidak ada yang cocok"}
+                            </p>
                           ) : (
                             filteredAssigneeUsers.map((u) => (
                               <label
@@ -709,9 +730,8 @@ export function TaskFormSheet({
                 {assigneeIds.length > 0 && (
                   <div className="flex flex-wrap gap-1 pt-1">
                     {assigneeIds.map((id) => {
-                      const u = allAssigneeUsers.find((x) => x.id === id);
                       const label =
-                        u?.name ??
+                        assigneeNameById.get(id) ??
                         (id.length > 10 ? `${id.slice(0, 8)}…` : id);
                       return (
                         <Badge key={id} variant="secondary" className="gap-1 text-xs">

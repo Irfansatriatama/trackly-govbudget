@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -6,7 +7,12 @@ import {
   Param,
   Patch,
   Post,
+  Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
 import { auth } from '../auth/auth';
@@ -23,6 +29,45 @@ export class UsersController {
   @Get()
   list(@Session() session: UserSession<typeof auth>) {
     return this.users.list(session.user.role as string);
+  }
+
+  @Get('import/template')
+  importTemplate(@Res() res: Response) {
+    const buf = this.users.getImportTemplateXlsx();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="simpro-users-import-template.xlsx"',
+    );
+    return res.send(buf);
+  }
+
+  @Post('import')
+  @UseInterceptors(FileInterceptor('file'))
+  importXlsx(
+    @Session() session: UserSession<typeof auth>,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Unggah berkas Excel (.xlsx).');
+    }
+    const name = (file.originalname ?? '').toLowerCase();
+    const mime = file.mimetype ?? '';
+    const isXlsx =
+      name.endsWith('.xlsx') ||
+      mime ===
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      mime === 'application/octet-stream';
+    if (!isXlsx) {
+      throw new BadRequestException('Gunakan file Excel .xlsx (bukan .csv).');
+    }
+    return this.users.importFromXlsx(
+      session.user.role as string,
+      file.buffer,
+    );
   }
 
   @Post()

@@ -40,7 +40,7 @@ let DiscussionsController = class DiscussionsController {
         return this.discussions.remove({ id: session.user.id, role: session.user.role }, id);
     }
     reply(session, id, body) {
-        return this.discussions.addReply({ id: session.user.id, role: session.user.role }, id, body.content);
+        return this.discussions.addReply({ id: session.user.id, role: session.user.role }, id, body);
     }
     patchReply(session, id, replyId, body) {
         return this.discussions.patchReply({ id: session.user.id, role: session.user.role }, id, replyId, body.content);

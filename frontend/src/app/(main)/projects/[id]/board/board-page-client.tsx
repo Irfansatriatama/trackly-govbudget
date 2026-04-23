@@ -52,6 +52,11 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
+import {
+  canCreateInProjectContext,
+  canOpenTaskFormEditor,
+  isReadOnlyProjectRole,
+} from "@/lib/project-detail-permissions";
 
 type MemberRow = {
   user: { id: string; name: string; role: string };
@@ -97,9 +102,9 @@ export function BoardPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const readOnly = role === "viewer" || role === "client";
-  const canOpenTaskEditor =
-    role !== "viewer" && role !== "client" && role !== "developer";
+  const readOnly = isReadOnlyProjectRole(role);
+  const canCreateTask = canCreateInProjectContext(role);
+  const canOpenTaskEditor = canOpenTaskFormEditor(role);
 
   const [search, setSearch] = useState("");
   const [boardView, setBoardView] = useState<"board" | "list">("board");
@@ -417,7 +422,7 @@ export function BoardPageClient() {
               Swimlane
             </Button>
           ) : null}
-          {!readOnly ? (
+          {canCreateTask ? (
             <Button
               type="button"
               size="sm"
@@ -693,7 +698,7 @@ export function BoardPageClient() {
             Adjust filters or create a task. Parking-lot statuses (on hold,
             cancelled) appear in the lower section.
           </p>
-          {!readOnly ? (
+          {canCreateTask ? (
             <Button
               type="button"
               size="sm"

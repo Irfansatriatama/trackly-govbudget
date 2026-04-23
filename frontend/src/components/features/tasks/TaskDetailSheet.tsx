@@ -41,6 +41,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { isReadOnlyProjectRole } from "@/lib/project-detail-permissions";
 
 export type TaskDetailPayload = {
   id: string;
@@ -85,6 +86,13 @@ type CommentRow = {
   createdAt: string;
   authorId: string;
   author: { id: string; name: string; image: string | null };
+  attachments: {
+    id: string;
+    url: string;
+    name: string;
+    mimeType: string | null;
+    size: number | null;
+  }[];
 };
 
 type ActivityLogRow = {
@@ -167,12 +175,15 @@ export function TaskDetailSheet({
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const canComment = role !== "viewer" && role !== "client";
+  const canComment = !isReadOnlyProjectRole(role);
   const canMutate = canComment;
 
   const [commentText, setCommentText] = useState("");
+  const [commentPendingFiles, setCommentPendingFiles] = useState<File[]>([]);
   const [checkText, setCheckText] = useState("");
   const [attBusy, setAttBusy] = useState(false);
+
+  const MAX_COMMENT_FILE_BYTES = 10 * 1024 * 1024;
 
   const taskQ = useQuery({
     queryKey: ["task", taskId],
@@ -200,11 +211,15 @@ export function TaskDetailSheet({
       });
       return res.data.data;
     },
-    enabled: open && Boolean(taskId) && canComment,
+    enabled: open && Boolean(taskId),
   });
 
   function handleOpenChange(next: boolean) {
-    if (!next) { setCommentText(""); setCheckText(""); }
+    if (!next) {
+      setCommentText("");
+      setCommentPendingFiles([]);
+      setCheckText("");
+    }
     onOpenChange(next);
   }
 
@@ -227,9 +242,37 @@ export function TaskDetailSheet({
   });
 
   const addComment = useMutation({
-    mutationFn: async () => { await api.post(`/api/tasks/${taskId}/comments`, { content: commentText.trim() }); },
-    onSuccess: () => { setCommentText(""); void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] }); toast.success("Komentar ditambahkan"); },
-    onError: () => toast.error("Gagal menambah komentar"),
+    mutationFn: async () => {
+      if (!taskId) return;
+      const text = commentText.trim();
+      const atts: { url: string; name: string; mimeType: string; size: number }[] = [];
+      for (const file of commentPendingFiles) {
+        if (file.size > MAX_COMMENT_FILE_BYTES) {
+          toast.warning(`"${file.name}" terlalu besar (maks 10 MB)`);
+          continue;
+        }
+        const r = await uploadFile(file, "task-comments");
+        atts.push({ url: r.url, name: r.name, mimeType: r.mimeType, size: r.size });
+      }
+      if (!text && atts.length === 0) {
+        const err = new Error("empty");
+        throw err;
+      }
+      await api.post(`/api/tasks/${taskId}/comments`, { content: text, attachments: atts.length ? atts : undefined });
+    },
+    onSuccess: () => {
+      setCommentText("");
+      setCommentPendingFiles([]);
+      void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] });
+      toast.success("Komentar ditambahkan");
+    },
+    onError: (e: unknown) => {
+      if (e instanceof Error && e.message === "empty") {
+        toast.error("Tulis komentar atau lampirkan setidaknya satu file");
+        return;
+      }
+      toast.error("Gagal menambah komentar");
+    },
   });
 
   const toggleCheck = useMutation({
@@ -249,15 +292,26 @@ export function TaskDetailSheet({
   async function uploadAndAttach(files: File[]) {
     if (!taskId || attBusy) return;
     setAttBusy(true);
+    let completed = 0;
     try {
       for (const file of files) {
         if (file.size > 10 * 1024 * 1024) { toast.warning(`"${file.name}" terlalu besar (maks 10 MB)`); continue; }
         const { url, name } = await uploadFile(file, "tasks");
         await api.post(`/api/tasks/${taskId}/attachments`, { url, name });
+        completed++;
       }
-      invalidateTask(); toast.success("Lampiran ditambahkan");
-    } catch { toast.error("Gagal mengunggah lampiran"); }
-    finally { setAttBusy(false); }
+      invalidateTask();
+      toast.success("Lampiran ditambahkan");
+    } catch {
+      if (completed > 0) {
+        invalidateTask();
+        toast.error(
+          "Unggahan terhenti di tengah. Lampiran yang sudah berhasil tersimpan; unggah ulang hanya file yang belum masuk bila perlu.",
+        );
+      } else {
+        toast.error("Gagal mengunggah lampiran");
+      }
+    } finally { setAttBusy(false); }
   }
 
   const delAtt = useMutation({
@@ -511,13 +565,18 @@ export function TaskDetailSheet({
                     </ul>
                   )}
                   {canComment && (
-                    <FileDropZone busy={attBusy} onFiles={uploadAndAttach} accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip" label="Klik atau seret file" hint="Maks 10 MB per file" />
+                    <FileDropZone
+                      busy={attBusy}
+                      onFiles={uploadAndAttach}
+                      accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                      label="Klik atau seret file"
+                      hint="Bisa beberapa file sekaligus — maks 10 MB per file"
+                    />
                   )}
                 </div>
 
                 {/* Activity Log */}
-                {canComment && (
-                  <div>
+                <div>
                     <div className="mb-3 flex items-center gap-1.5">
                       <Activity className="size-3.5 text-zinc-400" />
                       <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Riwayat Aktivitas</p>
@@ -539,8 +598,7 @@ export function TaskDetailSheet({
                         </div>
                       )}
                     </div>
-                  </div>
-                )}
+                </div>
 
                 {/* Comments */}
                 <div>
@@ -564,6 +622,23 @@ export function TaskDetailSheet({
                               <span className="text-[11px] text-zinc-400">{format(new Date(c.createdAt), "PP · HH:mm")}</span>
                             </div>
                             <p className="whitespace-pre-wrap text-sm text-zinc-700">{c.content}</p>
+                            {(c.attachments ?? []).length > 0 ? (
+                              <ul className="mt-2 space-y-1 border-t border-zinc-100 pt-2">
+                                {(c.attachments ?? []).map((a) => (
+                                  <li key={a.id}>
+                                    <a
+                                      href={a.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex max-w-full items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
+                                    >
+                                      <Paperclip className="size-3.5 shrink-0" />
+                                      <span className="truncate">{a.name}</span>
+                                    </a>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
                           </div>
                         </li>
                       ))}
@@ -578,8 +653,41 @@ export function TaskDetailSheet({
                         rows={3}
                         className="resize-none text-sm"
                       />
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-medium text-zinc-500">Lampiran komentar</p>
+                        <FileDropZone
+                          busy={addComment.isPending}
+                          onFiles={(files) => setCommentPendingFiles((prev) => [...prev, ...files])}
+                          accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                          label="Klik atau seret file"
+                          hint="Bisa beberapa file sekaligus — maks 10 MB per file"
+                        />
+                        {commentPendingFiles.length > 0 ? (
+                          <ul className="mt-2 space-y-1 text-xs text-zinc-600">
+                            {commentPendingFiles.map((f, i) => (
+                              <li key={`${f.name}-${i}`} className="flex justify-between gap-2">
+                                <span className="truncate">{f.name}</span>
+                                <button
+                                  type="button"
+                                  className="shrink-0 text-red-600 hover:underline"
+                                  onClick={() => setCommentPendingFiles((p) => p.filter((_, j) => j !== i))}
+                                >
+                                  Hapus
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
                       <div className="flex justify-end">
-                        <Button type="button" size="sm" disabled={!commentText.trim() || addComment.isPending} onClick={() => addComment.mutate()}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            (!commentText.trim() && commentPendingFiles.length === 0) || addComment.isPending
+                          }
+                          onClick={() => addComment.mutate()}
+                        >
                           Kirim Komentar
                         </Button>
                       </div>

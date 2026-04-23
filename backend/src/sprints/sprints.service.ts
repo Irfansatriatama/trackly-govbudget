@@ -36,7 +36,11 @@ export class SprintsService {
     dto: CreateSprintDto,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, dto.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
+    if (
+      session.role === 'viewer' ||
+      session.role === 'client' ||
+      session.role === 'developer'
+    ) {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {

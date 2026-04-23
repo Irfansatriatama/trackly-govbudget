@@ -13,7 +13,7 @@ import { recalcProjectProgress } from '../lib/project-progress';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { BulkUpdateDto } from './dto/bulk-update.dto';
-import { TaskCommentDto } from './dto/comment.dto';
+import { CreateTaskCommentDto, TaskCommentDto } from './dto/comment.dto';
 import { CreateChecklistDto, UpdateChecklistDto } from './dto/checklist.dto';
 import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
@@ -70,6 +70,23 @@ export class TasksService {
 
   private actor(s: { id: string; name: string }) {
     return { id: s.id, name: s.name };
+  }
+
+  private async assertAssigneesInProject(
+    tx: Prisma.TransactionClient,
+    projectId: string,
+    assigneeIds: string[] | undefined,
+  ) {
+    if (!assigneeIds?.length) return;
+    const unique = [...new Set(assigneeIds)];
+    const count = await tx.projectMember.count({
+      where: { projectId, userId: { in: unique } },
+    });
+    if (count !== unique.length) {
+      throw new BadRequestException(
+        'Assignee harus merupakan anggota proyek yang terdaftar.',
+      );
+    }
   }
 
   private buildTaskWhere(q: {
@@ -279,10 +296,15 @@ export class TasksService {
     dto: CreateTaskDto,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, dto.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
+    if (
+      session.role === 'viewer' ||
+      session.role === 'client' ||
+      session.role === 'developer'
+    ) {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {
+      await this.assertAssigneesInProject(tx, dto.projectId, dto.assigneeIds);
       const taskCount = await tx.task.count({ where: { projectId: dto.projectId } });
       const taskNumber = taskCount + 1;
       const t = await tx.task.create({
@@ -461,6 +483,11 @@ export class TasksService {
     }
     return this.prisma.$transaction(async (tx) => {
       if (dto.assigneeIds !== undefined) {
+        await this.assertAssigneesInProject(
+          tx,
+          existing.projectId,
+          dto.assigneeIds,
+        );
         await tx.taskAssignee.deleteMany({ where: { taskId: id } });
         if (dto.assigneeIds.length) {
           await tx.taskAssignee.createMany({
@@ -796,7 +823,7 @@ export class TasksService {
   async addComment(
     session: { id: string; name: string; role: string },
     taskId: string,
-    dto: TaskCommentDto,
+    dto: CreateTaskCommentDto,
   ) {
     const t = await this.prisma.task.findUnique({
       where: { id: taskId },
@@ -805,9 +832,46 @@ export class TasksService {
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
     await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    const text = (dto.content ?? '').trim();
+    const attIn = dto.attachments ?? [];
+    if (!text && attIn.length === 0) {
+      throw new BadRequestException('Komentar harus berisi teks atau setidaknya satu lampiran');
+    }
     return this.prisma.taskComment.create({
-      data: { taskId, authorId: session.id, content: dto.content },
-      select: { id: true, content: true, createdAt: true, authorId: true },
+      data: {
+        taskId,
+        authorId: session.id,
+        content: text,
+        ...(attIn.length > 0
+          ? {
+              attachments: {
+                create: attIn.map((a) => ({
+                  url: a.url,
+                  name: a.name,
+                  mimeType: a.mimeType ?? null,
+                  size: a.size ?? null,
+                })),
+              },
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        authorId: true,
+        attachments: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            url: true,
+            name: true,
+            mimeType: true,
+            size: true,
+            createdAt: true,
+          },
+        },
+      },
     });
   }
 
@@ -822,7 +886,22 @@ export class TasksService {
     const comments = await this.prisma.taskComment.findMany({
       where: { taskId },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, content: true, createdAt: true, authorId: true },
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        authorId: true,
+        attachments: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            url: true,
+            name: true,
+            mimeType: true,
+            size: true,
+          },
+        },
+      },
     });
     if (comments.length === 0) return [];
     const authorIds = [...new Set(comments.map((c) => c.authorId))];

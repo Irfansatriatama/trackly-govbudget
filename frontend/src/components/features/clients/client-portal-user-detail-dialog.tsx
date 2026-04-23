@@ -194,10 +194,12 @@ export function ClientPortalUserDetailDialog({
                       {user.position?.trim() || "—"}
                     </p>
                   </FormGroup>
-                  <FormGroup className="sm:col-span-2">
-                    <Label className="text-foreground/90">Timezone</Label>
+                  <FormGroup>
+                    <Label className="text-foreground/90">
+                      Years of experience (YoE)
+                    </Label>
                     <p className="text-sm leading-relaxed">
-                      {user.timezone?.trim() || "—"}
+                      {user.yearsOfExperience?.trim() || "—"}
                     </p>
                   </FormGroup>
                 </FormRow>

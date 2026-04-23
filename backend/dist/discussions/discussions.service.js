@@ -34,9 +34,12 @@ let DiscussionsService = class DiscussionsService {
                     author: { select: { id: true, name: true, image: true } },
                     replies: {
                         orderBy: { createdAt: 'asc' },
-                        include: { author: { select: { id: true, name: true, image: true } } },
+                        include: {
+                            author: { select: { id: true, name: true, image: true } },
+                            attachments: { orderBy: { createdAt: 'asc' } },
+                        },
                     },
-                    attachments: true,
+                    attachments: { where: { replyId: null }, orderBy: { createdAt: 'asc' } },
                 },
             });
         }
@@ -56,6 +59,9 @@ let DiscussionsService = class DiscussionsService {
     }
     async create(session, body) {
         assertDiscussionRole(session.role);
+        if (session.role !== 'admin' && session.role !== 'pm') {
+            throw new common_1.ForbiddenException();
+        }
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, body.projectId);
         return this.prisma.discussion.create({
             data: {
@@ -75,9 +81,12 @@ let DiscussionsService = class DiscussionsService {
                 author: { select: { id: true, name: true, image: true } },
                 replies: {
                     orderBy: { createdAt: 'asc' },
-                    include: { author: { select: { id: true, name: true, image: true } } },
+                    include: {
+                        author: { select: { id: true, name: true, image: true } },
+                        attachments: { orderBy: { createdAt: 'asc' } },
+                    },
                 },
-                attachments: true,
+                attachments: { where: { replyId: null }, orderBy: { createdAt: 'asc' } },
             },
         });
         if (!d)
@@ -87,6 +96,9 @@ let DiscussionsService = class DiscussionsService {
     }
     async update(session, id, body) {
         assertDiscussionRole(session.role);
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
         const d = await this.prisma.discussion.findUnique({
             where: { id },
             select: { projectId: true, authorId: true },
@@ -101,6 +113,9 @@ let DiscussionsService = class DiscussionsService {
     }
     async remove(session, id) {
         assertDiscussionRole(session.role);
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
         const d = await this.prisma.discussion.findUnique({
             where: { id },
             select: { projectId: true, authorId: true },
@@ -114,15 +129,47 @@ let DiscussionsService = class DiscussionsService {
         await this.prisma.discussion.delete({ where: { id } });
         return { ok: true };
     }
-    async addReply(session, id, content) {
+    async addReply(session, id, body) {
         assertDiscussionRole(session.role);
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
         await this.getById(session.id, session.role, id);
-        return this.prisma.discussionReply.create({
-            data: { discussionId: id, authorId: session.id, content },
+        const text = (body.content ?? '').trim();
+        const attIn = body.attachments ?? [];
+        if (!text && attIn.length === 0) {
+            throw new common_1.BadRequestException('Reply must include text or at least one attachment');
+        }
+        return this.prisma.$transaction(async (tx) => {
+            const reply = await tx.discussionReply.create({
+                data: { discussionId: id, authorId: session.id, content: text },
+            });
+            if (attIn.length > 0) {
+                await tx.discussionAttachment.createMany({
+                    data: attIn.map((a) => ({
+                        discussionId: id,
+                        replyId: reply.id,
+                        url: a.url,
+                        name: a.name,
+                        mimeType: a.mimeType ?? null,
+                        size: a.size ?? null,
+                    })),
+                });
+            }
+            return tx.discussionReply.findUniqueOrThrow({
+                where: { id: reply.id },
+                include: {
+                    author: { select: { id: true, name: true, image: true } },
+                    attachments: { orderBy: { createdAt: 'asc' } },
+                },
+            });
         });
     }
     async patchReply(session, discussionId, replyId, content) {
         assertDiscussionRole(session.role);
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
         const r = await this.prisma.discussionReply.findUnique({
             where: { id: replyId },
             select: { discussionId: true, authorId: true },
@@ -143,6 +190,9 @@ let DiscussionsService = class DiscussionsService {
     }
     async removeReply(session, discussionId, replyId) {
         assertDiscussionRole(session.role);
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
         const d = await this.prisma.discussion.findUnique({
             where: { id: discussionId },
             select: { projectId: true },
@@ -181,10 +231,25 @@ let DiscussionsService = class DiscussionsService {
     }
     async addAttachment(session, discussionId, body) {
         assertDiscussionRole(session.role);
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
         await this.getById(session.id, session.role, discussionId);
+        if (body.replyId) {
+            const r = await this.prisma.discussionReply.findFirst({
+                where: { id: body.replyId, discussionId },
+                select: { id: true, authorId: true },
+            });
+            if (!r)
+                throw new common_1.NotFoundException();
+            if (r.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
+                throw new common_1.ForbiddenException();
+            }
+        }
         return this.prisma.discussionAttachment.create({
             data: {
                 discussionId,
+                replyId: body.replyId ?? null,
                 url: body.url,
                 name: body.name,
                 mimeType: body.mimeType,
@@ -198,17 +263,24 @@ let DiscussionsService = class DiscussionsService {
             where: { id: attachmentId },
             include: {
                 discussion: { select: { projectId: true, authorId: true } },
+                reply: { select: { authorId: true } },
             },
         });
         if (!att || att.discussionId !== discussionId) {
             throw new common_1.NotFoundException();
         }
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, att.discussion.projectId);
-        const can = att.discussion.authorId === session.id ||
-            session.role === 'admin' ||
-            session.role === 'pm';
-        if (!can) {
-            throw new common_1.ForbiddenException();
+        if (att.replyId && att.reply) {
+            const canReply = att.reply.authorId === session.id || session.role === 'admin' || session.role === 'pm';
+            if (!canReply) {
+                throw new common_1.ForbiddenException();
+            }
+        }
+        else {
+            const can = att.discussion.authorId === session.id || session.role === 'admin' || session.role === 'pm';
+            if (!can) {
+                throw new common_1.ForbiddenException();
+            }
         }
         await this.prisma.discussionAttachment.delete({
             where: { id: attachmentId },
