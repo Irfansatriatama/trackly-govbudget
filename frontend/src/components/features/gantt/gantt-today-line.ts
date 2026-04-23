@@ -2,9 +2,11 @@ import { ViewMode } from "gantt-task-react";
 import {
   addDays,
   endOfMonth,
+  endOfYear,
   startOfDay,
   startOfMonth,
   startOfWeek,
+  startOfYear,
 } from "date-fns";
 
 const LINE_PX = 2;
@@ -20,11 +22,6 @@ export function getNowFractionInTimelineColumn(viewMode: ViewMode): number {
   const now = new Date();
   switch (viewMode) {
     case ViewMode.Day:
-      return Math.min(
-        1,
-        Math.max(0, (now.getTime() - startOfDay(now).getTime()) / 86_400_000),
-      );
-    case ViewMode.TwoDays:
       return Math.min(
         1,
         Math.max(0, (now.getTime() - startOfDay(now).getTime()) / 86_400_000),
@@ -68,6 +65,12 @@ export function getNowFractionInTimelineColumn(viewMode: ViewMode): number {
       const eom = endOfMonth(now);
       const span = eom.getTime() - som.getTime() + 86_400_000;
       return Math.min(1, Math.max(0, (now.getTime() - som.getTime()) / span));
+    }
+    case ViewMode.Year: {
+      const soy = startOfYear(now);
+      const eoy = endOfYear(now);
+      const span = eoy.getTime() - soy.getTime() + 86_400_000;
+      return Math.min(1, Math.max(0, (now.getTime() - soy.getTime()) / span));
     }
     default:
       return 0;

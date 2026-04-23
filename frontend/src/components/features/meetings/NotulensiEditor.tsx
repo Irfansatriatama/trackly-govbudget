@@ -124,7 +124,7 @@ export function NotulensiEditor({
     if (!editor) return;
     const current = editor.getHTML();
     if (current !== initialContent) {
-      editor.commands.setContent(initialContent || "", false);
+      editor.commands.setContent(initialContent || "", { emitUpdate: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialContent]);
@@ -135,7 +135,7 @@ export function NotulensiEditor({
     const url = window.prompt("URL tautan:", prev ?? "https://");
     if (url === null) return;
     if (url === "") {
-      editor.chain().focus().extendMarkToLink({ href: "" }).unsetMark("link").run();
+      editor.chain().focus().extendMarkRange("link").unsetLink().run();
       return;
     }
     editor.chain().focus().setLink({ href: url }).run();

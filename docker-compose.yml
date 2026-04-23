@@ -1,0 +1,28 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3010:3000" # Next.js
+      - "3011:3001" # Nest.js
+    environment:
+      # --- REQUIRED (point to Postgres outside container) ---
+      DATABASE_URL: ${DATABASE_URL}
+      DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-${DATABASE_URL}}
+
+      # --- Recommended ---
+      FRONTEND_PORT: "3000"
+      BACKEND_PORT: "3001"
+      BACKEND_ORIGIN: "http://127.0.0.1:3001"
+      FRONTEND_URL: "http://localhost:3000"
+
+      # If you use better-auth, set these too:
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+
+      # uploads
+      UPLOAD_DIR: "/data/uploads"
+    volumes:
+      - uploads:/data/uploads
+
+volumes:
+  uploads:
