@@ -1,11 +1,11 @@
 {
-  "name": "frontend",
+  "name": "frontend-simpro-v2",
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node --env-file=.env ./node_modules/next/dist/bin/next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node --env-file=.env ./node_modules/next/dist/bin/next start",
     "lint": "eslint"
   },
   "dependencies": {
@@ -30,9 +30,9 @@
     "marked": "^18.0.2",
     "next": "16.2.3",
     "next-themes": "^0.4.6",
-    "react": "19.2.4",
+    "react": "^18.2.0",
     "react-day-picker": "^9.14.0",
-    "react-dom": "19.2.4",
+    "react-dom": "^18.2.0",
     "react-hook-form": "^7.72.1",
     "react-is": "^19.2.0",
     "react-markdown": "^10.1.0",
