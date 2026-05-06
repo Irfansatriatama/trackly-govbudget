@@ -2,11 +2,13 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsDateString,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
   MinLength,
 } from 'class-validator';
+import { TASK_TYPES } from '../task-types';
 
 export class CreateTaskDto {
   @IsString()
@@ -21,7 +23,7 @@ export class CreateTaskDto {
   description?: string;
 
   @IsOptional()
-  @IsString()
+  @IsIn([...TASK_TYPES])
   type?: string;
 
   @IsOptional()

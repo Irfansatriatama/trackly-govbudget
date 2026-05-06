@@ -70,6 +70,16 @@ type ApiTask = GanttApiTask & {
 
 type SprintRow = { id: string; name: string };
 
+type ProjectMemberApiRow = {
+  projectRole: string;
+  user: {
+    id: string;
+    name: string;
+    email?: string | null;
+    image?: string | null;
+  };
+};
+
 function barStyles(t: ApiTask): GanttTask["styles"] {
   const done = t.status === "done" || t.status === "completed";
   const end = t.dueDate ? new Date(t.dueDate) : null;
@@ -156,8 +166,35 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   const [draftSprintFilter, setDraftSprintFilter] =
     useState<SprintFilter>("all");
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>("read");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
 
   const barsLocked = readOnlyRole || scheduleMode === "read";
+
+  const membersQ = useQuery({
+    queryKey: ["project-members", projectId, "gantt-assignees"],
+    queryFn: async () => {
+      const res = await api.get<ProjectMemberApiRow[]>(
+        `/api/projects/${projectId}/members`,
+      );
+      return res.data;
+    },
+    enabled: !!projectId,
+  });
+
+  const assigneeSelectItems = useMemo(() => {
+    const rows = membersQ.data ?? [];
+    return [
+      { value: "all", label: "All members" },
+      ...rows.map((r) => ({ value: r.user.id, label: r.user.name })),
+    ];
+  }, [membersQ.data]);
+
+  const assigneeChipLabel = useMemo(() => {
+    if (assigneeFilter === "all") return "";
+    return (
+      assigneeSelectItems.find((i) => i.value === assigneeFilter)?.label ?? ""
+    );
+  }, [assigneeFilter, assigneeSelectItems]);
 
   const sprintsQ = useQuery({
     queryKey: ["sprints", projectId, "gantt"],
@@ -170,15 +207,19 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   });
 
   const q = useQuery({
-    queryKey: ["tasks", projectId, "gantt"],
+    queryKey: ["tasks", projectId, "gantt", assigneeFilter],
     queryFn: async () => {
+      const params: Record<string, string> = {
+        projectId,
+        page: "1",
+        take: "2000",
+        forGantt: "1",
+      };
+      if (assigneeFilter !== "all") {
+        params.assigneeId = assigneeFilter;
+      }
       const res = await api.get<{ data: ApiTask[] }>("/api/tasks", {
-        params: {
-          projectId,
-          page: "1",
-          take: "2000",
-          forGantt: "1",
-        },
+        params,
       });
       return res.data.data;
     },
@@ -239,7 +280,8 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
     [sprintsQ.data],
   );
 
-  const ganttFilterCount = sprintFilter !== "all" ? 1 : 0;
+  const ganttFilterCount =
+    (sprintFilter !== "all" ? 1 : 0) + (assigneeFilter !== "all" ? 1 : 0);
 
   const patchDates = useMutation({
     mutationFn: async (input: {
@@ -281,6 +323,10 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
       ["Kode proyek", project.code],
       ["Skala tampilan", viewModeLabelId(viewMode)],
       ["Filter sprint", sprintChipLabel || "Semua sprint"],
+      [
+        "Filter assignee",
+        assigneeFilter === "all" ? "Semua anggota" : assigneeChipLabel || "—",
+      ],
       ["Diekspor (UTC lokal)", format(new Date(), "yyyy-MM-dd HH:mm:ss")],
       [],
       ["Nama", "Mulai", "Selesai", "Status"],
@@ -344,16 +390,31 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
     return <Skeleton className="h-[480px] w-full rounded-lg" />;
   }
 
-  if (!q.data?.length) {
+  if (!q.isPending && (!q.data || q.data.length === 0)) {
     return (
       <div className="space-y-2 text-sm text-zinc-600">
-        <p>Belum ada tugas untuk ditampilkan di Gantt.</p>
-        <Link
-          href={`/projects/${projectId}/backlog`}
-          className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-        >
-          Buka backlog
-        </Link>
+        <p>
+          {assigneeFilter !== "all"
+            ? "No tasks for this assignee on the timeline."
+            : "Belum ada tugas untuk ditampilkan di Gantt."}
+        </p>
+        {assigneeFilter !== "all" ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setAssigneeFilter("all")}
+          >
+            Show all members
+          </Button>
+        ) : (
+          <Link
+            href={`/projects/${projectId}/backlog`}
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+          >
+            Buka backlog
+          </Link>
+        )}
       </div>
     );
   }
@@ -361,15 +422,27 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   if (!ganttTasks.length) {
     return (
       <div className="space-y-3 text-sm text-zinc-600">
-        <p>Tidak ada tugas untuk filter sprint ini.</p>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setSprintFilter("all")}
-        >
-          Tampilkan semua sprint
-        </Button>
+        <p>Tidak ada tugas untuk kombinasi filter sprint / pencarian ini.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setSprintFilter("all")}
+          >
+            Tampilkan semua sprint
+          </Button>
+          {assigneeFilter !== "all" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAssigneeFilter("all")}
+            >
+              Semua assignee
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -393,13 +466,17 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
         />
 
         <ActiveFilterChips
-          items={
-            sprintFilter !== "all"
+          items={[
+            ...(sprintFilter !== "all"
               ? [{ id: "sprint", label: `Sprint: ${sprintChipLabel}` }]
-              : []
-          }
+              : []),
+            ...(assigneeFilter !== "all" && assigneeChipLabel
+              ? [{ id: "assignee", label: `Assignee: ${assigneeChipLabel}` }]
+              : []),
+          ]}
           onRemove={(id) => {
             if (id === "sprint") setSprintFilter("all");
+            if (id === "assignee") setAssigneeFilter("all");
           }}
         />
 
@@ -460,6 +537,31 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
             </SheetFooter>
           </SheetContent>
         </Sheet>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-zinc-500">Assignee:</span>
+          <Select
+            value={assigneeFilter}
+            onValueChange={(v) => v && setAssigneeFilter(v)}
+            items={assigneeSelectItems}
+          >
+            <SelectTrigger
+              className="h-9 w-[min(240px,100%)] text-sm"
+              disabled={
+                membersQ.isPending || assigneeSelectItems.length <= 1
+              }
+            >
+              <SelectValue placeholder="Project members" />
+            </SelectTrigger>
+            <SelectContent>
+              {assigneeSelectItems.map((it) => (
+                <SelectItem key={it.value} value={it.value}>
+                  {it.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-zinc-500">Scale:</span>

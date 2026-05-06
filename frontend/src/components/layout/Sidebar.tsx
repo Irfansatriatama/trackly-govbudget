@@ -16,11 +16,11 @@ import { authClient } from "@/lib/auth-client";
 import {
   LayoutDashboard,
   FolderKanban,
+  ListTodo,
   CalendarDays,
   FileText,
   Building2,
   Users,
-  Settings,
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
@@ -56,6 +56,13 @@ const NAV_SECTIONS: NavSection[] = [
         icon: FolderKanban,
         tooltip: "Semua proyek — board, sprint, Gantt, dan lainnya",
       },
+      {
+        href: "/my-tasks",
+        label: "My tasks",
+        icon: ListTodo,
+        tooltip:
+          "Task Anda lintas proyek — board / list, sinkron dengan board proyek",
+      },
     ],
   },
   {
@@ -88,18 +95,6 @@ const NAV_SECTIONS: NavSection[] = [
         roles: ["admin"],
       },
       /* assets — hidden, fitur belum diaktifkan */
-    ],
-  },
-  {
-    section: "System",
-    items: [
-      {
-        href: "/settings",
-        label: "Settings",
-        icon: Settings,
-        tooltip: "Preferensi sistem",
-        roles: ["admin", "pm"],
-      },
     ],
   },
 ];

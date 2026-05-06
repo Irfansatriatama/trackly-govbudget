@@ -10,7 +10,7 @@ import {
   UserPlus,
   UserX,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
 import { ResourceListToolbar } from "@/components/features/crud/resource-list-toolbar";
@@ -18,6 +18,7 @@ import {
   MemberModal,
   type MemberRow,
 } from "@/components/features/members/MemberModal";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -68,6 +69,10 @@ import {
 } from "@/lib/user-status-badge";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 
 const ROLES = ["admin", "pm", "developer", "viewer", "client"] as const;
 const STATUSES = ["active", "inactive", "invited"] as const;
@@ -132,41 +137,50 @@ export function MembersPageClient() {
   );
   const importFileRef = useRef<HTMLInputElement>(null);
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
+
   const q = useQuery({
-    queryKey: ["users", "admin-list"],
+    queryKey: [
+      "users",
+      "admin-list",
+      page,
+      pageSize,
+      search,
+      appliedRole,
+      appliedStatus,
+    ],
     queryFn: async () => {
-      const res = await api.get<MemberRow[]>("/api/users");
+      const res = await api.get<{
+        data: MemberRow[];
+        meta: { total: number; page: number; take: number; pages: number };
+      }>("/api/users", {
+        params: {
+          page: String(page),
+          take: String(pageSize),
+          ...(search.trim() ? { search: search.trim() } : {}),
+          ...(appliedRole ? { role: appliedRole } : {}),
+          ...(appliedStatus ? { status: appliedStatus } : {}),
+        },
+      });
       return res.data;
     },
   });
 
-  const filterCount = (appliedRole ? 1 : 0) + (appliedStatus ? 1 : 0);
+  useEffect(() => {
+    setPage(1);
+  }, [search, appliedRole, appliedStatus, pageSize]);
 
-  const filtered = useMemo(() => {
-    let rows = q.data ?? [];
-    const s = search.trim().toLowerCase();
-    if (s) {
-      rows = rows.filter(
-        (u) =>
-          u.name.toLowerCase().includes(s) ||
-          u.email.toLowerCase().includes(s) ||
-          (u.username?.toLowerCase().includes(s) ?? false) ||
-          (u.department?.toLowerCase().includes(s) ?? false) ||
-          (u.position?.toLowerCase().includes(s) ?? false) ||
-          (u.campus?.toLowerCase().includes(s) ?? false) ||
-          (u.faculty?.toLowerCase().includes(s) ?? false) ||
-          (u.major?.toLowerCase().includes(s) ?? false) ||
-          (u.angkatan?.toLowerCase().includes(s) ?? false),
-      );
-    }
-    if (appliedRole) {
-      rows = rows.filter((u) => u.role === appliedRole);
-    }
-    if (appliedStatus) {
-      rows = rows.filter((u) => u.status === appliedStatus);
-    }
-    return rows;
-  }, [q.data, search, appliedRole, appliedStatus]);
+  const meta = q.data?.meta;
+  const rows = q.data?.data ?? [];
+  const total = meta?.total ?? 0;
+
+  useEffect(() => {
+    const p = meta?.pages ?? 1;
+    setPage((cur) => (cur > p ? Math.max(1, p) : cur));
+  }, [meta?.pages]);
 
   const chipItems = useMemo(() => {
     const items: { id: string; label: string }[] = [];
@@ -184,6 +198,8 @@ export function MembersPageClient() {
     }
     return items;
   }, [appliedRole, appliedStatus]);
+
+  const filterCount = (appliedRole ? 1 : 0) + (appliedStatus ? 1 : 0);
 
   function openFilterSheet() {
     setDraftRole(appliedRole);
@@ -339,9 +355,9 @@ export function MembersPageClient() {
 
       <ActiveFilterChips items={chipItems} onRemove={removeChip} />
 
-      {filtered.length === 0 ? (
+      {total === 0 && !q.isFetching ? (
         <div className="text-muted-foreground rounded-xl border border-dashed py-16 text-center text-sm">
-          {q.data?.length ? (
+          {search.trim() || appliedRole || appliedStatus ? (
             "No members match your filters"
           ) : (
             <div className="space-y-4">
@@ -384,7 +400,7 @@ export function MembersPageClient() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((u) => (
+                {rows.map((u) => (
                   <tr
                     key={u.id}
                     className="group border-b border-border/80 transition-colors hover:bg-muted/30"
@@ -503,6 +519,14 @@ export function MembersPageClient() {
               </tbody>
             </table>
           </div>
+          <ListPaginationBar
+            total={total}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            disabled={q.isFetching}
+          />
         </div>
       )}
 

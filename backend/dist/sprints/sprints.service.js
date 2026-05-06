@@ -25,7 +25,7 @@ let SprintsService = class SprintsService {
     async list(userId, role, projectId) {
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
         return this.prisma.sprint.findMany({
-            where: { projectId },
+            where: { projectId, deletedAt: null },
             select: {
                 id: true,
                 name: true,
@@ -35,7 +35,9 @@ let SprintsService = class SprintsService {
                 status: true,
                 retroNotes: true,
                 createdAt: true,
-                _count: { select: { tasks: true } },
+                _count: {
+                    select: { tasks: { where: { deletedAt: null } } },
+                },
             },
             orderBy: { createdAt: 'desc' },
         });
@@ -69,17 +71,18 @@ let SprintsService = class SprintsService {
         });
     }
     async getById(userId, role, id) {
-        const s = await this.prisma.sprint.findUnique({
-            where: { id },
+        const s = await this.prisma.sprint.findFirst({
+            where: { id, deletedAt: null },
             select: { id: true, projectId: true, name: true, goal: true, status: true },
         });
         if (!s)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, s.projectId);
-        return this.prisma.sprint.findUnique({
-            where: { id },
+        return this.prisma.sprint.findFirst({
+            where: { id, deletedAt: null },
             include: {
                 tasks: {
+                    where: { deletedAt: null },
                     select: {
                         id: true,
                         title: true,
@@ -91,9 +94,16 @@ let SprintsService = class SprintsService {
         });
     }
     async update(session, id, dto) {
-        const s = await this.prisma.sprint.findUnique({
-            where: { id },
-            select: { projectId: true, name: true, goal: true, startDate: true, endDate: true, status: true },
+        const s = await this.prisma.sprint.findFirst({
+            where: { id, deletedAt: null },
+            select: {
+                projectId: true,
+                name: true,
+                goal: true,
+                startDate: true,
+                endDate: true,
+                status: true,
+            },
         });
         if (!s)
             throw new common_1.NotFoundException();
@@ -139,8 +149,8 @@ let SprintsService = class SprintsService {
         });
     }
     async remove(session, id) {
-        const s = await this.prisma.sprint.findUnique({
-            where: { id },
+        const s = await this.prisma.sprint.findFirst({
+            where: { id, deletedAt: null },
             select: { projectId: true, name: true },
         });
         if (!s)
@@ -151,10 +161,13 @@ let SprintsService = class SprintsService {
         }
         await this.prisma.$transaction(async (tx) => {
             await tx.task.updateMany({
-                where: { sprintId: id },
+                where: { sprintId: id, deletedAt: null },
                 data: { sprintId: null },
             });
-            await tx.sprint.delete({ where: { id } });
+            await tx.sprint.update({
+                where: { id },
+                data: { deletedAt: new Date() },
+            });
             await this.activityLog.log(tx, {
                 projectId: s.projectId,
                 entityType: 'sprint',
@@ -162,13 +175,14 @@ let SprintsService = class SprintsService {
                 entityName: s.name,
                 action: 'deleted',
                 actor: { id: session.id, name: session.name },
+                metadata: { softDelete: true },
             });
         });
         return { ok: true };
     }
     async activate(session, id) {
-        const s = await this.prisma.sprint.findUnique({
-            where: { id },
+        const s = await this.prisma.sprint.findFirst({
+            where: { id, deletedAt: null },
             select: { projectId: true, name: true },
         });
         if (!s)
@@ -179,7 +193,7 @@ let SprintsService = class SprintsService {
         }
         return this.prisma.$transaction(async (tx) => {
             await tx.sprint.updateMany({
-                where: { projectId: s.projectId, status: client_1.SprintStatus.ACTIVE },
+                where: { projectId: s.projectId, status: client_1.SprintStatus.ACTIVE, deletedAt: null },
                 data: { status: client_1.SprintStatus.PLANNING },
             });
             const active = await tx.sprint.update({
@@ -198,8 +212,8 @@ let SprintsService = class SprintsService {
         });
     }
     async complete(session, id, body) {
-        const s = await this.prisma.sprint.findUnique({
-            where: { id },
+        const s = await this.prisma.sprint.findFirst({
+            where: { id, deletedAt: null },
             select: { projectId: true, name: true },
         });
         if (!s)
@@ -212,6 +226,7 @@ let SprintsService = class SprintsService {
             const unfinished = await tx.task.findMany({
                 where: {
                     sprintId: id,
+                    deletedAt: null,
                     status: { notIn: ['done', 'completed'] },
                 },
                 select: { id: true },

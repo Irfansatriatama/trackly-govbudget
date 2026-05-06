@@ -75,7 +75,11 @@ export class MeetingsController {
     @Param('attachmentId') attachmentId: string,
   ) {
     return this.meetings.removeNotulensiAttachment(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       attachmentId,
     );
@@ -116,7 +120,11 @@ export class MeetingsController {
     @Param('id') id: string,
   ) {
     return this.meetings.remove(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
     );
   }
@@ -169,7 +177,11 @@ export class MeetingsController {
     @Param('itemId') itemId: string,
   ) {
     return this.meetings.deleteAgendaItem(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       itemId,
     );

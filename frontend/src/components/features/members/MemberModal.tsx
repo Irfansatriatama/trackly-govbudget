@@ -251,6 +251,7 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
         }
       } else {
         const patchBody: Record<string, unknown> = {
+          username,
           name,
           email,
           phoneNumber: form.phoneNumber.trim() || undefined,

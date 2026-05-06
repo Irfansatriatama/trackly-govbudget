@@ -533,7 +533,7 @@ export function DiscussionPageClient() {
   function canDeleteReply(r: Reply) {
     if (!canReplyInThread) return false;
     if (!userId) return false;
-    return r.authorId === userId || role === "admin" || role === "pm";
+    return r.authorId === userId;
   }
 
   function canManageAttachments(p: FeedPost) {

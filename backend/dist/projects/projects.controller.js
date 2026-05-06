@@ -24,7 +24,22 @@ let ProjectsController = class ProjectsController {
     constructor(projects) {
         this.projects = projects;
     }
-    list(session) {
+    list(session, page, take, search, status, phase, clientId) {
+        if (page !== undefined ||
+            take !== undefined ||
+            (search ?? '').trim() !== '' ||
+            (status ?? '').trim() !== '' ||
+            (phase ?? '').trim() !== '' ||
+            (clientId ?? '').trim() !== '') {
+            return this.projects.listPaged(session.user.id, session.user.role, {
+                page,
+                take,
+                search,
+                status,
+                phase,
+                clientId,
+            });
+        }
         return this.projects.list(session.user.id, session.user.role);
     }
     create(session, dto) {
@@ -34,7 +49,10 @@ let ProjectsController = class ProjectsController {
             role: session.user.role,
         }, dto);
     }
-    members(session, id) {
+    members(session, id, page, take) {
+        if (page !== undefined || take !== undefined) {
+            return this.projects.listMembersPaged(session.user.id, session.user.role, id, { page, take });
+        }
         return this.projects.listMembers(session.user.id, session.user.role, id);
     }
     assignees(session, id) {
@@ -78,8 +96,14 @@ exports.ProjectsController = ProjectsController;
 __decorate([
     (0, common_1.Get)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Query)('page')),
+    __param(2, (0, common_1.Query)('take')),
+    __param(3, (0, common_1.Query)('search')),
+    __param(4, (0, common_1.Query)('status')),
+    __param(5, (0, common_1.Query)('phase')),
+    __param(6, (0, common_1.Query)('clientId')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], ProjectsController.prototype, "list", null);
 __decorate([
@@ -94,8 +118,10 @@ __decorate([
     (0, common_1.Get)(':id/members'),
     __param(0, (0, nestjs_better_auth_1.Session)()),
     __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Query)('page')),
+    __param(3, (0, common_1.Query)('take')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:paramtypes", [Object, String, String, String]),
     __metadata("design:returntype", void 0)
 ], ProjectsController.prototype, "members", null);
 __decorate([

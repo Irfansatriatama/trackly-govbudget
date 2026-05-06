@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useCallback, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, formatDistanceToNow, isToday, isYesterday, startOfDay } from "date-fns";
@@ -60,12 +61,14 @@ type AuditLog = {
   metadata: Record<string, unknown> | null;
   createdAt: string;
   actor: { id: string; name: string; image: string | null } | null;
+  project: { id: string; name: string; code: string } | null;
 };
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  projectId: string;
+  /** Diisi untuk membatasi log ke satu project; kosong = semua project yang dapat diakses user (anggota tim / admin global). */
+  projectId?: string | null;
   /** Ditampilkan di judul modal agar jelas konteks project */
   projectName?: string | null;
   /**
@@ -419,7 +422,13 @@ function changeTeaserLine(
   return labels.length <= 3 ? labels.join(", ") : `${labels.slice(0, 3).join(", ")}…`;
 }
 
-function AuditEntry({ log }: { log: AuditLog }) {
+function AuditEntry({
+  log,
+  showProjectLink,
+}: {
+  log: AuditLog;
+  showProjectLink: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const actionMeta = ACTION_META[log.action] ?? { label: log.action, color: "text-zinc-700", bg: "bg-zinc-100", icon: Pencil };
   const entityMeta = ENTITY_META[log.entityType] ?? { label: log.entityType, color: "text-zinc-500" };
@@ -461,6 +470,18 @@ function AuditEntry({ log }: { log: AuditLog }) {
             {isBulk && log.entityName && (
               <p className="mt-0.5 text-xs text-zinc-500">{log.entityName}</p>
             )}
+            {showProjectLink && log.projectId && log.project?.name ? (
+              <p className="mt-1">
+                <Link
+                  href={`/projects/${log.projectId}`}
+                  className="text-[11px] font-medium text-primary hover:underline"
+                >
+                  <span className="font-mono text-zinc-500">{log.project.code}</span>
+                  <span className="text-zinc-400"> · </span>
+                  <span>{log.project.name}</span>
+                </Link>
+              </p>
+            ) : null}
           </div>
           <span className="shrink-0 text-[11px] text-zinc-400" title={format(new Date(log.createdAt), "PPpp", { locale: idLocale })}>
             {formatDistanceToNow(new Date(log.createdAt), { addSuffix: true, locale: idLocale })}
@@ -530,6 +551,7 @@ export function AuditTrailPanel({
   projectName,
   featureScope,
 }: Props) {
+  const workspaceMode = !projectId?.trim();
   const scopeNarrow = isAuditScopeNarrow(featureScope);
   const [entityType, setEntityType] = useState(ENTITY_FILTER_ALL);
   const [action, setAction] = useState(ACTION_FILTER_ALL);
@@ -548,11 +570,12 @@ export function AuditTrailPanel({
   }, [projectId, featureScope]);
 
   const scopedTypesParam = entityTypesQueryForScope(featureScope);
+  const queryProjectKey = workspaceMode ? "__workspace__" : projectId!.trim();
 
   const logQ = useQuery({
     queryKey: [
       "audit-trail",
-      projectId,
+      queryProjectKey,
       featureScope,
       scopedTypesParam,
       scopeNarrow,
@@ -564,7 +587,10 @@ export function AuditTrailPanel({
       page,
     ],
     queryFn: async () => {
-      const params = new URLSearchParams({ projectId, take: "50" });
+      const params = new URLSearchParams({ take: "50" });
+      if (!workspaceMode) {
+        params.set("projectId", projectId!.trim());
+      }
       if (scopeNarrow && scopedTypesParam) {
         params.set("entityTypes", scopedTypesParam);
       } else if (entityType && entityType !== ENTITY_FILTER_ALL) {
@@ -584,7 +610,7 @@ export function AuditTrailPanel({
       );
       return res.data;
     },
-    enabled: open && Boolean(projectId?.trim()),
+    enabled: open && (workspaceMode || Boolean(projectId?.trim())),
     refetchOnWindowFocus: false,
   });
 
@@ -619,7 +645,9 @@ export function AuditTrailPanel({
               <div className="min-w-0">
                 <DialogTitle className="truncate text-sm font-semibold text-zinc-900">
                   Audit Trail
-                  {projectName?.trim() ? (
+                  {workspaceMode ? (
+                    <span className="font-normal text-zinc-500"> — Semua proyek</span>
+                  ) : projectName?.trim() ? (
                     <span className="font-normal text-zinc-500"> — {projectName.trim()}</span>
                   ) : null}
                 </DialogTitle>
@@ -631,8 +659,12 @@ export function AuditTrailPanel({
                   ) : null}
                   <span className={scopeNarrow ? "mt-0.5 block" : undefined}>
                     {meta
-                      ? `${meta.total} aktivitas untuk project ini`
-                      : "Riwayat perubahan pada project ini saja"}
+                      ? workspaceMode
+                        ? `${meta.total} aktivitas di semua proyek yang Anda akses`
+                        : `${meta.total} aktivitas untuk project ini`
+                      : workspaceMode
+                        ? "Riwayat perubahan di semua proyek Anda"
+                        : "Riwayat perubahan pada project ini saja"}
                   </span>
                 </DialogDescription>
               </div>
@@ -641,7 +673,7 @@ export function AuditTrailPanel({
               <button
                 type="button"
                 onClick={handleRefresh}
-                disabled={logQ.isFetching || !projectId?.trim()}
+                disabled={logQ.isFetching || (!workspaceMode && !projectId?.trim())}
                 className="flex size-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 disabled:opacity-50"
               >
                 <RefreshCw className={cn("size-3.5", logQ.isFetching && "animate-spin")} />
@@ -820,7 +852,7 @@ export function AuditTrailPanel({
                     {/* Entries with timeline line */}
                     <div className="relative ml-3.5 border-l border-zinc-100 pl-3">
                       {group.logs.map((log) => (
-                        <AuditEntry key={log.id} log={log} />
+                        <AuditEntry key={log.id} log={log} showProjectLink={workspaceMode} />
                       ))}
                     </div>
                   </div>

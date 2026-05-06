@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 /** Folder app Next (bukan monorepo root), supaya .env/PORT & tracing konsisten. */
 const appDir = path.dirname(fileURLToPath(import.meta.url));
 
-// Satu sumber: BACKEND_ORIGIN di frontend/.env (dipasang sebelum `next` lewat `node --env-file=.env`).
+// BACKEND_ORIGIN: tetapkan di frontend/.env atau .env.local (dimuat oleh Next saat bootstrap).
 // Fallback: sama dengan default Nest (backend/src/main.ts) bila belum diset.
 const backendOrigin = (
   process.env.BACKEND_ORIGIN?.replace(/\/$/, "") || "http://127.0.0.1:3001"

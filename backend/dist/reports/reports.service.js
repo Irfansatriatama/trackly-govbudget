@@ -8,11 +8,15 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ReportsService = void 0;
 const common_1 = require("@nestjs/common");
-const nestjs_pdf_1 = require("@gboutte/nestjs-pdf");
+const pdfkit_1 = __importDefault(require("pdfkit"));
 const client_1 = require("@prisma/client");
+const task_types_1 = require("../tasks/task-types");
 const prisma_service_1 = require("../prisma/prisma.service");
 const project_access_1 = require("../lib/project-access");
 const project_task_counts_1 = require("../lib/project-task-counts");
@@ -51,19 +55,41 @@ function eachDayInclusive(start, end, maxDays = 90) {
     return out;
 }
 const NON_TERMINAL_PROJECT_STATUSES = ['completed', 'cancelled', 'archived'];
+function taskDashboardScopeParts(where) {
+    if (!('AND' in where) || !Array.isArray(where.AND)) {
+        return { blocked: false, projectIds: [] };
+    }
+    for (const part of where.AND) {
+        if (!part || typeof part !== 'object' || !('projectId' in part))
+            continue;
+        const pid = part.projectId;
+        if (pid === '__no_access__')
+            return { blocked: true, projectIds: [] };
+        if (typeof pid === 'string')
+            return { blocked: false, projectIds: [pid] };
+        if (pid &&
+            typeof pid === 'object' &&
+            'in' in pid &&
+            Array.isArray(pid.in)) {
+            return { blocked: false, projectIds: pid.in };
+        }
+    }
+    return { blocked: false, projectIds: [] };
+}
 let ReportsService = class ReportsService {
     prisma;
-    pdf;
-    constructor(prisma, pdf) {
+    constructor(prisma) {
         this.prisma = prisma;
-        this.pdf = pdf;
     }
     activeProjectWhere() {
-        return { status: { notIn: [...NON_TERMINAL_PROJECT_STATUSES] } };
+        return {
+            status: { notIn: [...NON_TERMINAL_PROJECT_STATUSES] },
+            deletedAt: null,
+        };
     }
     projectWhereForDashboard(userId, role) {
         const active = this.activeProjectWhere();
-        if (role === 'admin' || role === 'pm') {
+        if (role === 'admin') {
             return active;
         }
         return {
@@ -80,31 +106,20 @@ let ReportsService = class ReportsService {
     async assertDashboardProjectRead(userId, role, projectId) {
         if (role === 'admin')
             return;
-        if (role === 'pm') {
-            const p = await this.prisma.project.findFirst({
-                where: {
-                    id: projectId,
-                    status: { notIn: [...NON_TERMINAL_PROJECT_STATUSES] },
-                },
-                select: { id: true },
-            });
-            if (!p)
-                throw new common_1.NotFoundException();
-            return;
-        }
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
     }
     async taskWhereForDashboardScope(userId, role, projectIdParam) {
+        const activeTask = { deletedAt: null };
         const all = !projectIdParam || projectIdParam === 'all';
         if (!all) {
             await this.assertDashboardProjectRead(userId, role, projectIdParam);
-            return { projectId: projectIdParam };
+            return { AND: [{ projectId: projectIdParam }, activeTask] };
         }
         const ids = await this.accessibleProjectIds(userId, role);
         if (ids.length === 0) {
-            return { projectId: '__no_access__' };
+            return { AND: [{ projectId: '__no_access__' }, activeTask] };
         }
-        return { projectId: { in: ids } };
+        return { AND: [{ projectId: { in: ids } }, activeTask] };
     }
     async dashboardTaskDistribution(userId, role, projectIdParam) {
         const base = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
@@ -249,7 +264,7 @@ let ReportsService = class ReportsService {
             throw new common_1.ForbiddenException();
         const byStatus = await this.prisma.task.groupBy({
             by: ['status'],
-            where: { projectId },
+            where: { projectId, deletedAt: null },
             _count: { id: true },
         });
         return { byStatus };
@@ -260,7 +275,7 @@ let ReportsService = class ReportsService {
             throw new common_1.ForbiddenException();
         const rows = await this.prisma.taskAssignee.groupBy({
             by: ['userId'],
-            where: { task: { projectId } },
+            where: { task: { projectId, deletedAt: null } },
             _count: { taskId: true },
         });
         const users = await this.prisma.user.findMany({
@@ -279,7 +294,7 @@ let ReportsService = class ReportsService {
         if (role !== 'admin' && role !== 'pm')
             throw new common_1.ForbiddenException();
         const sprint = await this.prisma.sprint.findFirst({
-            where: { id: sprintId, projectId },
+            where: { id: sprintId, projectId, deletedAt: null },
             select: {
                 id: true,
                 name: true,
@@ -291,7 +306,7 @@ let ReportsService = class ReportsService {
         if (!sprint)
             throw new common_1.NotFoundException();
         const tasks = await this.prisma.task.findMany({
-            where: { projectId, sprintId },
+            where: { projectId, sprintId, deletedAt: null },
             select: {
                 id: true,
                 status: true,
@@ -374,7 +389,10 @@ let ReportsService = class ReportsService {
         if (role !== 'admin' && role !== 'pm')
             throw new common_1.ForbiddenException();
         return this.prisma.asset.findMany({
-            where: { OR: [{ projectId }, { projectId: null }] },
+            where: {
+                deletedAt: null,
+                OR: [{ projectId }, { projectId: null }],
+            },
             select: {
                 id: true,
                 name: true,
@@ -396,8 +414,8 @@ let ReportsService = class ReportsService {
         const ids = await this.accessibleProjectIds(userId, role);
         const noAccess = ids.length === 0;
         const taskInScope = noAccess
-            ? { projectId: '__no_access__' }
-            : { projectId: { in: ids } };
+            ? { AND: [{ projectId: '__no_access__' }, { deletedAt: null }] }
+            : { AND: [{ projectId: { in: ids } }, { deletedAt: null }] };
         const notDone = { notIn: [...DONE_STATUSES, ...CANCEL_STATUSES] };
         if (r === 'admin') {
             const [projects, clients, users, totalTasks] = await this.prisma.$transaction([
@@ -481,6 +499,7 @@ let ReportsService = class ReportsService {
         if (r === 'client' || r === 'viewer') {
             const memberScope = {
                 members: { some: { userId } },
+                deletedAt: null,
             };
             const [totalProjects, activeProjects, memberProjectRows, totalTasks, inProgress] = await this.prisma.$transaction([
                 this.prisma.project.count({ where: memberScope }),
@@ -593,6 +612,7 @@ let ReportsService = class ReportsService {
         const openTaskWhere = {
             status: notDone,
             project: projectFilter,
+            deletedAt: null,
         };
         const [projectCount, clientCount, userCount, openTasksCount, myTasks, accessibleProjects, recentProjects, assigneeRows,] = await this.prisma.$transaction([
             this.prisma.project.count({ where: projectFilter }),
@@ -604,6 +624,7 @@ let ReportsService = class ReportsService {
             this.prisma.task.findMany({
                 where: {
                     project: projectFilter,
+                    deletedAt: null,
                     status: notDone,
                     assignees: { some: { userId } },
                 },
@@ -692,19 +713,16 @@ let ReportsService = class ReportsService {
     }
     async dashboardGanttBundle(userId, role, projectIdParam) {
         const base = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
-        if ('projectId' in base &&
-            base.projectId === '__no_access__') {
-            return { tasks: [], sprints: [] };
+        const { blocked, projectIds: scopeProjectIds } = taskDashboardScopeParts(base);
+        if (blocked) {
+            return {
+                tasks: [],
+                sprints: [],
+            };
         }
-        let projectIds = [];
-        if ('projectId' in base && typeof base.projectId === 'string') {
-            projectIds = [base.projectId];
-        }
-        else if (base.projectId &&
-            typeof base.projectId === 'object' &&
-            'in' in base.projectId) {
-            projectIds = base.projectId.in;
-        }
+        const projectIds = scopeProjectIds.length > 0
+            ? [...scopeProjectIds]
+            : [];
         const sprintProjectFilter = projectIds.length > 0 ? projectIds : ['__no_sprint_match__'];
         const [tasks, sprintRows] = await this.prisma.$transaction([
             this.prisma.task.findMany({
@@ -717,7 +735,10 @@ let ReportsService = class ReportsService {
                     dueDate: true,
                     createdAt: true,
                     sprintId: true,
-                    dependsOn: { select: { dependsOnId: true } },
+                    dependsOn: {
+                        where: { deletedAt: null },
+                        select: { dependsOnId: true },
+                    },
                     project: { select: { id: true, name: true, code: true } },
                     sprint: { select: { id: true, name: true } },
                 },
@@ -725,7 +746,7 @@ let ReportsService = class ReportsService {
                 take: 2000,
             }),
             this.prisma.sprint.findMany({
-                where: { projectId: { in: sprintProjectFilter } },
+                where: { projectId: { in: sprintProjectFilter }, deletedAt: null },
                 select: {
                     id: true,
                     name: true,
@@ -752,7 +773,10 @@ let ReportsService = class ReportsService {
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
         if (role !== 'admin' && role !== 'pm')
             throw new common_1.ForbiddenException();
-        const where = { projectId };
+        const where = {
+            projectId,
+            deletedAt: null,
+        };
         if (filters.status && filters.status !== '__all__') {
             where.status = filters.status;
         }
@@ -780,6 +804,7 @@ let ReportsService = class ReportsService {
                 clientUserId: true,
                 project: { select: { code: true, name: true } },
                 parentTask: {
+                    where: { deletedAt: null },
                     select: {
                         taskNumber: true,
                         title: true,
@@ -789,7 +814,10 @@ let ReportsService = class ReportsService {
                 assignees: {
                     select: { user: { select: { name: true } } },
                 },
-                sprint: { select: { name: true } },
+                sprint: {
+                    where: { deletedAt: null },
+                    select: { name: true },
+                },
             },
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
             take: 2000,
@@ -811,105 +839,170 @@ let ReportsService = class ReportsService {
                 where: { id: projectId },
                 select: { code: true, name: true },
             }));
-        const projectName = escapeHtml(projectMeta?.name ?? 'Proyek');
-        const projectCode = escapeHtml(projectMeta?.code ?? '');
-        const now = new Date();
-        const printedAt = fmtDateTimeDdMmYyyy(now);
+        const printedAt = fmtDateTimeDdMmYyyy(new Date());
         const fmtDate = fmtDateDdMmYyyy;
+        const pdfPlain = (s, max) => {
+            if (s == null || s === '')
+                return '—';
+            const t = String(s).replace(/\s+/g, ' ').trim();
+            if (t.length <= max)
+                return t;
+            return `${t.slice(0, Math.max(0, max - 1))}…`;
+        };
         const formatTaskPublicId = (code, taskNumber) => `${code}-${String(taskNumber).padStart(4, '0')}`;
-        const parentRefLabel = (p) => {
+        const parentRefPlain = (p) => {
             if (!p?.project?.code || !p.taskNumber)
                 return '—';
             const id = formatTaskPublicId(p.project.code, p.taskNumber);
-            return p.title ? `${id} — ${escapeHtml(p.title)}` : id;
+            return p.title ? `${id} — ${pdfPlain(p.title, 90)}` : id;
         };
-        const tableBody = rows
-            .map((t) => {
+        const headers = [
+            'ID',
+            'Referensi',
+            'Judul',
+            'Deskripsi',
+            'Status',
+            'Prioritas',
+            'Tipe',
+            'Assignees',
+            'Sprint',
+            'Mulai',
+            'Tenggat',
+            'PM reporter',
+            'Client reporter',
+        ];
+        const dataRows = rows.map((t) => {
             const code = t.project.code;
             const idStr = t.taskNumber > 0 ? formatTaskPublicId(code, t.taskNumber) : '—';
             const pm = t.pmReporterId
-                ? escapeHtml(userMap.get(t.pmReporterId) ?? '—')
+                ? pdfPlain(userMap.get(t.pmReporterId), 48)
                 : '—';
             const clientR = t.clientUserId
-                ? escapeHtml(userMap.get(t.clientUserId) ?? '—')
+                ? pdfPlain(userMap.get(t.clientUserId), 48)
                 : '—';
-            const assignees = escapeHtml(t.assignees.map((a) => a.user.name).join(', ') || '—');
-            return `<tr>
-  <td>${idStr}</td>
-  <td>${parentRefLabel(t.parentTask)}</td>
-  <td>${escapeHtml(t.title)}</td>
-  <td class="desc">${escapeHtml(t.description)}</td>
-  <td>${escapeHtml(t.status)}</td>
-  <td>${escapeHtml(t.priority)}</td>
-  <td>${escapeHtml(t.type)}</td>
-  <td>${assignees}</td>
-  <td>${escapeHtml(t.sprint?.name)}</td>
-  <td>${fmtDate(t.startDate)}</td>
-  <td>${fmtDate(t.dueDate)}</td>
-  <td>${pm}</td>
-  <td>${clientR}</td>
-</tr>`;
-        })
-            .join('\n');
-        const html = `<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="utf-8" />
-  <style>
-    body { font-family: DejaVu Sans, Arial, Helvetica, sans-serif; font-size: 8px; color: #111; }
-    h1 { font-size: 14px; margin: 0 0 4px 0; }
-    .meta { font-size: 9px; color: #444; margin-bottom: 10px; }
-    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-    th, td { border: 1px solid #bbb; padding: 3px 4px; vertical-align: top; word-wrap: break-word; }
-    th { background: #eee; font-size: 7px; text-align: left; }
-    td.desc { white-space: pre-wrap; font-size: 7px; }
-    tr:nth-child(even) td { background: #fafafa; }
-  </style>
-</head>
-<body>
-  <h1>Laporan task</h1>
-  <div class="meta"><strong>${projectName}</strong> (${projectCode}) · ${rows.length} task · dicetak: ${printedAt}</div>
-  <table>
-    <thead>
-      <tr>
-        <th style="width:6%">ID</th>
-        <th style="width:9%">Referensi</th>
-        <th style="width:11%">Judul</th>
-        <th style="width:14%">Deskripsi</th>
-        <th style="width:6%">Status</th>
-        <th style="width:5%">Prioritas</th>
-        <th style="width:5%">Tipe</th>
-        <th style="width:8%">Assignees</th>
-        <th style="width:7%">Sprint</th>
-        <th style="width:6%">Mulai</th>
-        <th style="width:6%">Tenggat</th>
-        <th style="width:7%">PM reporter</th>
-        <th style="width:8%">Client reporter</th>
-      </tr>
-    </thead>
-    <tbody>
-${tableBody || '<tr><td colspan="13">Tidak ada task.</td></tr>'}
-    </tbody>
-  </table>
-</body>
-</html>`;
-        return this.pdf.generatePdfFromHtml(html);
+            const assignees = pdfPlain(t.assignees.map((a) => a.user.name).join(', ') || '', 70);
+            return [
+                idStr,
+                parentRefPlain(t.parentTask),
+                pdfPlain(t.title, 70),
+                pdfPlain(t.description, 260),
+                pdfPlain(t.status, 22),
+                pdfPlain(t.priority, 18),
+                pdfPlain((0, task_types_1.formatTaskTypeLabel)(t.type), 16),
+                assignees,
+                pdfPlain(t.sprint?.name, 28),
+                fmtDate(t.startDate),
+                fmtDate(t.dueDate),
+                pm,
+                clientR,
+            ];
+        });
+        const metaProjectName = pdfPlain(projectMeta?.name ?? 'Proyek', 200);
+        const metaProjectCode = pdfPlain(projectMeta?.code ?? '', 80);
+        return renderTasksPdfWithPdfKit({
+            headers,
+            dataRows,
+            title: 'Laporan task',
+            subtitle: `${metaProjectName} (${metaProjectCode}) · ${rows.length} task · dicetak: ${printedAt}`,
+        });
     }
 };
 exports.ReportsService = ReportsService;
 exports.ReportsService = ReportsService = __decorate([
     (0, common_1.Injectable)(),
-    __metadata("design:paramtypes", [prisma_service_1.PrismaService,
-        nestjs_pdf_1.PdfService])
+    __metadata("design:paramtypes", [prisma_service_1.PrismaService])
 ], ReportsService);
-function escapeHtml(s) {
-    if (s == null || s === '')
-        return '—';
-    return s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+function renderTasksPdfWithPdfKit(opts) {
+    const { title, subtitle, headers, dataRows } = opts;
+    return new Promise((resolve, reject) => {
+        const doc = new pdfkit_1.default({
+            size: 'A4',
+            layout: 'landscape',
+            margins: { top: 32, bottom: 32, left: 24, right: 24 },
+        });
+        const chunks = [];
+        doc.on('data', (chunk) => chunks.push(chunk));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+        const margins = doc.page.margins;
+        const innerWidth = doc.page.width - margins.left - margins.right;
+        const bottomLimit = () => doc.page.height - margins.bottom;
+        const fracRaw = [
+            0.055, 0.085, 0.095, 0.195, 0.055, 0.045, 0.045, 0.085, 0.065, 0.055,
+            0.055, 0.065, 0.065,
+        ];
+        const sumFrac = fracRaw.reduce((a, b) => a + b, 0);
+        const colWidths = fracRaw.map((f) => Math.floor((f / sumFrac) * innerWidth));
+        const widthAdjust = innerWidth - colWidths.reduce((a, b) => a + b, 0);
+        colWidths[colWidths.length - 1] += widthAdjust;
+        doc.font('Helvetica-Bold').fontSize(14).fillColor('#111111');
+        doc.text(title, margins.left, margins.top, { width: innerWidth });
+        doc.font('Helvetica').fontSize(9).fillColor('#444444');
+        doc.text(subtitle, margins.left, doc.y + 4, {
+            width: innerWidth,
+            lineGap: 2,
+        });
+        doc.fillColor('#111111');
+        const headerRowH = 20;
+        const dataRowH = 26;
+        doc.lineWidth(0.35);
+        let y = doc.y + 8;
+        function drawHeader(yy) {
+            let x = margins.left;
+            doc.font('Helvetica-Bold').fontSize(5.5).fillColor('#111111');
+            for (let i = 0; i < headers.length; i++) {
+                doc.save();
+                doc.rect(x, yy, colWidths[i], headerRowH).fill('#eeeeee');
+                doc.rect(x, yy, colWidths[i], headerRowH).stroke('#bbbbbb');
+                doc.fillColor('#111111');
+                doc.text(headers[i], x + 2, yy + 5, {
+                    width: Math.max(4, colWidths[i] - 4),
+                    height: headerRowH - 8,
+                    ellipsis: true,
+                });
+                doc.restore();
+                x += colWidths[i];
+            }
+            doc.font('Helvetica').fillColor('#111111');
+            return yy + headerRowH;
+        }
+        function ensureTableSpace(needed) {
+            if (y + needed <= bottomLimit())
+                return;
+            doc.addPage();
+            y = margins.top;
+            y = drawHeader(y);
+        }
+        if (dataRows.length === 0) {
+            doc.font('Helvetica').fontSize(9).text('Tidak ada task.', margins.left, y);
+            doc.end();
+            return;
+        }
+        y = drawHeader(y);
+        for (let ri = 0; ri < dataRows.length; ri++) {
+            ensureTableSpace(dataRowH);
+            let x = margins.left;
+            const fillBg = ri % 2 === 0 ? '#fafafa' : '#ffffff';
+            const cells = dataRows[ri];
+            for (let ci = 0; ci < headers.length; ci++) {
+                const cell = cells[ci] ?? '—';
+                doc.save();
+                doc.rect(x, y, colWidths[ci], dataRowH).fill(fillBg);
+                doc.rect(x, y, colWidths[ci], dataRowH).stroke('#bbbbbb');
+                doc.fillColor('#111111');
+                doc.fontSize(5);
+                doc.text(cell, x + 2, y + 3, {
+                    width: Math.max(4, colWidths[ci] - 4),
+                    height: dataRowH - 6,
+                    ellipsis: true,
+                });
+                doc.restore();
+                x += colWidths[ci];
+            }
+            y += dataRowH;
+        }
+        doc.end();
+    });
 }
 function fmtDateDdMmYyyy(d) {
     if (!d)

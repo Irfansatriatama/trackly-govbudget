@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { getServerSession } from "@/lib/server-session";
 import { serverFetch } from "@/lib/api/server-fetch";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,10 +9,13 @@ import {
 import { Suspense } from "react";
 
 async function DashboardBody() {
+  const { data: session } = await getServerSession();
+  if (!session?.user) {
+    redirect("/login");
+  }
   const data = await serverFetch<DashboardExperienceData>(
     "/api/reports/dashboard",
   );
-  const { data: session } = await getServerSession();
   const userName =
     (session?.user as { name?: string } | undefined)?.name ?? "";
   return <DashboardExperience userName={userName} data={data} />;

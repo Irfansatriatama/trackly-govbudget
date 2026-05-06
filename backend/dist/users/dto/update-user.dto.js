@@ -13,6 +13,7 @@ exports.UpdateUserDto = void 0;
 const class_validator_1 = require("class-validator");
 class UpdateUserDto {
     email;
+    username;
     name;
     phoneNumber;
     company;
@@ -38,6 +39,16 @@ __decorate([
     (0, class_validator_1.IsEmail)(),
     __metadata("design:type", String)
 ], UpdateUserDto.prototype, "email", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(3),
+    (0, class_validator_1.MaxLength)(30),
+    (0, class_validator_1.Matches)(/^[a-z0-9_.-]+$/i, {
+        message: 'Username must be 3–30 characters (letters, numbers, _, ., -)',
+    }),
+    __metadata("design:type", String)
+], UpdateUserDto.prototype, "username", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsString)(),

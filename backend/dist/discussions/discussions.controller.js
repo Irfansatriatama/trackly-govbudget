@@ -37,7 +37,11 @@ let DiscussionsController = class DiscussionsController {
         return this.discussions.update({ id: session.user.id, role: session.user.role }, id, body);
     }
     remove(session, id) {
-        return this.discussions.remove({ id: session.user.id, role: session.user.role }, id);
+        return this.discussions.remove({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id);
     }
     reply(session, id, body) {
         return this.discussions.addReply({ id: session.user.id, role: session.user.role }, id, body);
@@ -46,7 +50,11 @@ let DiscussionsController = class DiscussionsController {
         return this.discussions.patchReply({ id: session.user.id, role: session.user.role }, id, replyId, body.content);
     }
     delReply(session, id, replyId) {
-        return this.discussions.removeReply({ id: session.user.id, role: session.user.role }, id, replyId);
+        return this.discussions.removeReply({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, replyId);
     }
     pin(session, id) {
         return this.discussions.pin({ id: session.user.id, role: session.user.role }, id);
@@ -55,7 +63,11 @@ let DiscussionsController = class DiscussionsController {
         return this.discussions.addAttachment({ id: session.user.id, role: session.user.role }, id, body);
     }
     removeAttachment(session, id, attachmentId) {
-        return this.discussions.removeAttachment({ id: session.user.id, role: session.user.role }, id, attachmentId);
+        return this.discussions.removeAttachment({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, attachmentId);
     }
 };
 exports.DiscussionsController = DiscussionsController;

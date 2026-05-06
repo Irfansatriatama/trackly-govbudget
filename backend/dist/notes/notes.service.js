@@ -19,7 +19,7 @@ let NotesService = class NotesService {
     }
     async listFolders(userId) {
         return this.prisma.noteFolder.findMany({
-            where: { userId },
+            where: { userId, deletedAt: null },
             orderBy: { name: 'asc' },
         });
     }
@@ -30,7 +30,7 @@ let NotesService = class NotesService {
     }
     async updateFolder(userId, id, body) {
         const f = await this.prisma.noteFolder.findFirst({
-            where: { id, userId },
+            where: { id, userId, deletedAt: null },
         });
         if (!f)
             throw new common_1.NotFoundException();
@@ -38,15 +38,18 @@ let NotesService = class NotesService {
     }
     async removeFolder(userId, id) {
         const f = await this.prisma.noteFolder.findFirst({
-            where: { id, userId },
+            where: { id, userId, deletedAt: null },
         });
         if (!f)
             throw new common_1.NotFoundException();
         await this.prisma.note.updateMany({
-            where: { ownerId: userId, folderId: id },
+            where: { ownerId: userId, folderId: id, deletedAt: null },
             data: { folderId: null },
         });
-        await this.prisma.noteFolder.delete({ where: { id } });
+        await this.prisma.noteFolder.update({
+            where: { id },
+            data: { deletedAt: new Date() },
+        });
         return { ok: true };
     }
     async listNotes(userId) {
@@ -57,6 +60,7 @@ let NotesService = class NotesService {
         const ids = shared.map((s) => s.noteId);
         return this.prisma.note.findMany({
             where: {
+                deletedAt: null,
                 OR: [{ ownerId: userId }, { id: { in: ids } }],
             },
             orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
@@ -78,8 +82,8 @@ let NotesService = class NotesService {
         });
     }
     async getNote(userId, id) {
-        const n = await this.prisma.note.findUnique({
-            where: { id },
+        const n = await this.prisma.note.findFirst({
+            where: { id, deletedAt: null },
             include: {
                 shares: { include: { user: { select: { id: true, name: true } } } },
                 owner: { select: { id: true, name: true } },
@@ -94,8 +98,8 @@ let NotesService = class NotesService {
         return n;
     }
     async updateNote(userId, id, body) {
-        const n = await this.prisma.note.findUnique({
-            where: { id },
+        const n = await this.prisma.note.findFirst({
+            where: { id, deletedAt: null },
             include: { shares: true },
         });
         if (!n)
@@ -202,14 +206,42 @@ let NotesService = class NotesService {
         return updated;
     }
     async removeNote(userId, id) {
-        const n = await this.prisma.note.findUnique({ where: { id } });
-        if (!n || n.ownerId !== userId)
+        const n = await this.prisma.note.findFirst({
+            where: { id, ownerId: userId, deletedAt: null },
+            select: { id: true, title: true },
+        });
+        if (!n)
             throw new common_1.ForbiddenException();
-        await this.prisma.note.delete({ where: { id } });
+        const actor = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: { name: true, email: true, username: true },
+        });
+        const userName = actor?.name?.trim() ||
+            actor?.username?.trim() ||
+            actor?.email?.trim() ||
+            userId;
+        await this.prisma.$transaction(async (tx) => {
+            await tx.note.update({
+                where: { id },
+                data: { deletedAt: new Date() },
+            });
+            await tx.noteAudit.create({
+                data: {
+                    noteId: id,
+                    userId,
+                    userName,
+                    action: 'note_deleted',
+                    detail: `"${n.title}" dihapus (soft delete)`,
+                    diff: { softDelete: true },
+                },
+            });
+        });
         return { ok: true };
     }
     async share(userId, noteId, targetUserId, permission) {
-        const n = await this.prisma.note.findUnique({ where: { id: noteId } });
+        const n = await this.prisma.note.findFirst({
+            where: { id: noteId, deletedAt: null },
+        });
         if (!n || n.ownerId !== userId)
             throw new common_1.ForbiddenException();
         return this.prisma.noteShare.upsert({
@@ -219,7 +251,9 @@ let NotesService = class NotesService {
         });
     }
     async unshare(userId, noteId, targetUserId) {
-        const n = await this.prisma.note.findUnique({ where: { id: noteId } });
+        const n = await this.prisma.note.findFirst({
+            where: { id: noteId, deletedAt: null },
+        });
         if (!n || n.ownerId !== userId)
             throw new common_1.ForbiddenException();
         await this.prisma.noteShare.delete({

@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, Trash2 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
@@ -32,16 +32,19 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-
-export const TASK_TYPE_OPTIONS = [
-  { value: "story", label: "Story" },
-  { value: "task", label: "Task" },
-  { value: "bug", label: "Bug" },
-  { value: "enhancement", label: "Enhancement" },
-  { value: "epic", label: "Epic" },
-];
+import { TASK_TYPE_OPTIONS, taskTypeLabel } from "@/lib/task-types";
 
 export const TASK_STATUS_OPTIONS = [
   { value: "backlog", label: "Backlog" },
@@ -65,7 +68,7 @@ const PRIORITY_OPTIONS = [
 const schema = z.object({
   title: z.string().min(1, "Title is required").max(200),
   description: z.string().optional(),
-  type: z.string(),
+  type: z.string().min(1, "Tipe wajib dipilih"),
   status: z.string(),
   priority: z.string(),
   sprintId: z.string().optional(),
@@ -180,7 +183,13 @@ export function BoardTaskModal({
   const defaultStatus =
     mode === "create" ? (rest.defaultStatus ?? "backlog") : "todo";
 
-  const { isPending: sessionPending } = useSession();
+  const { data: session, isPending: sessionPending } = useSession();
+  const workspaceRole =
+    ((session?.user as { role?: string } | undefined)?.role ?? "").toLowerCase();
+  const canDeleteBoardTask =
+    mode === "edit" &&
+    !!taskId &&
+    (workspaceRole === "admin" || workspaceRole === "pm");
   const qc = useQueryClient();
 
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
@@ -191,6 +200,7 @@ export function BoardTaskModal({
   const [depOpen, setDepOpen] = useState(false);
   const [depSearch, setDepSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [deleteBoardTaskOpen, setDeleteBoardTaskOpen] = useState(false);
   const submitLockRef = useRef(false);
 
   const form = useForm<FormValues>({
@@ -240,7 +250,7 @@ export function BoardTaskModal({
     queryKey: ["tasks", projectId, "pick-board"],
     queryFn: async () => {
       const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", {
-        params: { projectId, page: "1", take: "300" },
+        params: { projectId, page: "1", take: "2000", kanban: "1" },
       });
       return res.data.data;
     },
@@ -338,7 +348,7 @@ export function BoardTaskModal({
 
   function getTaskLabel(t: TaskPickRow) {
     if (t.taskNumber && t.project?.code) {
-      return `${t.project.code}-${String(t.taskNumber).padStart(3, "0")} ${t.title}`;
+      return `${t.project.code}-${String(t.taskNumber).padStart(4, "0")} ${t.title}`;
     }
     return t.title;
   }
@@ -421,6 +431,10 @@ export function BoardTaskModal({
     if (!assigneeOpen) setAssigneeSearch("");
   }, [assigneeOpen]);
 
+  useEffect(() => {
+    if (!open) setDeleteBoardTaskOpen(false);
+  }, [open]);
+
   const filteredAssigneeUsers = useMemo(() => {
     const q = assigneeSearch.trim().toLowerCase();
     if (!q) return allAssigneeUsers;
@@ -431,10 +445,18 @@ export function BoardTaskModal({
     );
   }, [allAssigneeUsers, assigneeSearch]);
 
-  const taskTypeSelectItems = useMemo(
-    () => TASK_TYPE_OPTIONS.map((t) => ({ value: t.value, label: t.label })),
-    [],
-  );
+  const taskTypeSelectItems = useMemo(() => {
+    const base = TASK_TYPE_OPTIONS.map((t) => ({ value: t.value, label: t.label }));
+    const ty = taskQ.data?.type;
+    if (
+      mode === "edit" &&
+      ty &&
+      !TASK_TYPE_OPTIONS.some((o) => o.value === ty)
+    ) {
+      return [...base, { value: ty, label: taskTypeLabel(ty) }];
+    }
+    return base;
+  }, [mode, taskQ.data?.type]);
   const taskStatusSelectItems = useMemo(
     () => TASK_STATUS_OPTIONS.map((s) => ({ value: s.value, label: s.label })),
     [],
@@ -543,6 +565,28 @@ export function BoardTaskModal({
     }
   }
 
+  const deleteBoardTaskM = useMutation({
+    mutationFn: async () => {
+      if (!taskId) throw new Error("no task");
+      await api.delete(`/api/tasks/${taskId}`);
+    },
+    onSuccess: () => {
+      setDeleteBoardTaskOpen(false);
+      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      void qc.invalidateQueries({ queryKey: ["task", taskId ?? "", "board-modal"] });
+      void qc.invalidateQueries({ queryKey: ["task", taskId ?? ""] });
+      toast.success("Task deleted");
+      onOpenChange(false);
+      onSuccess?.();
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Failed to delete task";
+      toast.error(msg);
+    },
+  });
+
   const editLoading = mode === "edit" && open && taskQ.isPending && !taskQ.data;
   const shortId =
     mode === "edit" && taskId
@@ -552,6 +596,7 @@ export function BoardTaskModal({
       : "";
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton
@@ -964,32 +1009,74 @@ export function BoardTaskModal({
                 </div>
               </div>
 
-              <div className="flex shrink-0 flex-col-reverse gap-2 border-t bg-muted/40 px-6 py-4 sm:flex-row sm:justify-end">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => onOpenChange(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={form.formState.isSubmitting || editLoading}
-                >
-                  {form.formState.isSubmitting
-                    ? mode === "create"
-                      ? "Creating…"
-                      : "Saving…"
-                    : mode === "create"
-                      ? "Create task"
-                      : "Save changes"}
-                </Button>
+              <div
+                className={
+                  "flex shrink-0 flex-col-reverse gap-2 border-t bg-muted/40 px-6 py-4 sm:flex-row sm:items-center " +
+                  (canDeleteBoardTask ? "sm:justify-between" : "sm:justify-end")
+                }
+              >
+                {canDeleteBoardTask ? (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    className="order-last sm:order-none"
+                    onClick={() => setDeleteBoardTaskOpen(true)}
+                  >
+                    <Trash2 className="mr-2 size-4" />
+                    Delete task
+                  </Button>
+                ) : null}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => onOpenChange(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={form.formState.isSubmitting || editLoading}
+                  >
+                    {form.formState.isSubmitting
+                      ? mode === "create"
+                        ? "Creating…"
+                        : "Saving…"
+                      : mode === "create"
+                        ? "Create task"
+                        : "Save changes"}
+                  </Button>
+                </div>
               </div>
             </>
           )}
         </form>
       </DialogContent>
     </Dialog>
+
+    <AlertDialog open={deleteBoardTaskOpen} onOpenChange={setDeleteBoardTaskOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete this task?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The task will be removed from the board and backlog. Remaining task
+            numbers in this project will be renumbered. This action is recorded in
+            the audit trail.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            disabled={deleteBoardTaskM.isPending || !taskId}
+            onClick={() => deleteBoardTaskM.mutate()}
+          >
+            {deleteBoardTaskM.isPending ? "Deleting…" : "Delete"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }
 

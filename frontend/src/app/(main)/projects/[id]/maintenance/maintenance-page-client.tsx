@@ -76,6 +76,11 @@ import {
   formatDateID,
 } from "@/components/features/maintenance/maintenance-constants";
 import { toast } from "sonner";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 
 const VIEW_STORAGE_PREFIX = "trackly_maintenance_view_";
 
@@ -179,6 +184,10 @@ export function MaintenancePageClient() {
   const [detailTicketId, setDetailTicketId] = useState<string | null>(null);
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [listPage, setListPage] = useState(1);
+  const [listPageSize, setListPageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
 
   useEffect(() => {
     try {
@@ -203,7 +212,7 @@ export function MaintenancePageClient() {
     queryFn: async () => {
       const res = await api.get<{ data: MaintenanceTicketRow[] }>(
         "/api/maintenance",
-        { params: { projectId, page: "1", take: "200" } },
+        { params: { projectId, page: "1", take: "2000" } },
       );
       return res.data.data;
     },
@@ -372,6 +381,23 @@ export function MaintenancePageClient() {
       return hay.includes(qry);
     });
   }, [q.data, searchQuery, listFilters]);
+
+  useEffect(() => {
+    setListPage(1);
+  }, [searchQuery, listFilters, listPageSize]);
+
+  const listPageRows = useMemo(() => {
+    const start = (listPage - 1) * listPageSize;
+    return listFiltered.slice(start, start + listPageSize);
+  }, [listFiltered, listPage, listPageSize]);
+
+  useEffect(() => {
+    const pages = Math.max(
+      1,
+      Math.ceil(listFiltered.length / listPageSize) || 1,
+    );
+    setListPage((p) => (p > pages ? Math.max(1, pages) : p));
+  }, [listFiltered.length, listPageSize]);
 
   const boardTicketsFiltered = useMemo(() => {
     let rows = q.data ?? [];
@@ -857,7 +883,8 @@ export function MaintenancePageClient() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white">
+            <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
+              <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -876,7 +903,7 @@ export function MaintenancePageClient() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {listFiltered.map((r) => {
+                  {listPageRows.map((r) => {
                     const attCount = r._count?.attachments ?? 0;
                     const devNames = r.picDevs
                       .map((p) => p.user.name)
@@ -972,6 +999,14 @@ export function MaintenancePageClient() {
                   })}
                 </TableBody>
               </Table>
+              </div>
+              <ListPaginationBar
+                total={listFiltered.length}
+                page={listPage}
+                pageSize={listPageSize}
+                onPageChange={setListPage}
+                onPageSizeChange={setListPageSize}
+              />
             </div>
           )}
       </div>

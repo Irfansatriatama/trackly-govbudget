@@ -22,7 +22,6 @@ const ROUTE_TITLES: Record<string, string> = {
   "/clients": "Clients",
   "/members": "Members",
   "/assets": "Assets",
-  "/settings": "Settings",
   "/notes": "Personal Notes",
   "/notifications": "Notifikasi",
   "/profile": "Profil",

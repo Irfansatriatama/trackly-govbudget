@@ -152,7 +152,7 @@ export function SprintPageClient() {
     queryKey: ["tasks", projectId, "sprint"],
     queryFn: async () => {
       const res = await api.get<{ data: TaskRow[] }>("/api/tasks", {
-        params: { projectId, page: "1", take: "300" },
+        params: { projectId, page: "1", take: "2000", kanban: "1" },
       });
       return res.data.data;
     },

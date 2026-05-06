@@ -63,7 +63,11 @@ let MaintenanceController = class MaintenanceController {
         return this.maintenance.addAttachment({ id: session.user.id, role: session.user.role }, id, body);
     }
     removeAttachment(session, id, attachmentId) {
-        return this.maintenance.removeAttachment({ id: session.user.id, role: session.user.role }, id, attachmentId);
+        return this.maintenance.removeAttachment({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, attachmentId);
     }
     get(session, id) {
         return this.maintenance.getById(session.user.id, session.user.role, id);
@@ -72,7 +76,11 @@ let MaintenanceController = class MaintenanceController {
         return this.maintenance.update({ id: session.user.id, name: session.user.name, role: session.user.role }, id, body);
     }
     remove(session, id) {
-        return this.maintenance.remove({ id: session.user.id, role: session.user.role }, id);
+        return this.maintenance.remove({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id);
     }
 };
 exports.MaintenanceController = MaintenanceController;

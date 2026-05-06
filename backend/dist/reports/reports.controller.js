@@ -41,7 +41,8 @@ let ReportsController = class ReportsController {
         const safeCode = projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename="task-report-${safeCode}.pdf"`);
-        res.send(Buffer.from(pdf));
+        const body = Buffer.isBuffer(pdf) ? pdf : Buffer.from(pdf);
+        res.send(body);
     }
 };
 exports.ReportsController = ReportsController;

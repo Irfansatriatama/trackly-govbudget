@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Query,
   Param,
   Patch,
   Post,
@@ -27,8 +28,25 @@ export class UsersController {
   constructor(private readonly users: UsersService) {}
 
   @Get()
-  list(@Session() session: UserSession<typeof auth>) {
-    return this.users.list(session.user.role as string);
+  list(
+    @Session() session: UserSession<typeof auth>,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+    @Query('status') status?: string,
+  ) {
+    const actorRole = session.user.role as string;
+    if (page !== undefined || take !== undefined) {
+      return this.users.listPaged(actorRole, {
+        page,
+        take,
+        search,
+        role,
+        status,
+      });
+    }
+    return this.users.list(actorRole);
   }
 
   @Get('import/template')

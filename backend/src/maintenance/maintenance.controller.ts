@@ -123,7 +123,11 @@ export class MaintenanceController {
     @Param('attachmentId') attachmentId: string,
   ) {
     return this.maintenance.removeAttachment(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       attachmentId,
     );
@@ -160,7 +164,11 @@ export class MaintenanceController {
     @Param('id') id: string,
   ) {
     return this.maintenance.remove(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
     );
   }

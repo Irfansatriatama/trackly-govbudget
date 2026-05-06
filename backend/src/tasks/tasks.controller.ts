@@ -76,6 +76,9 @@ export class TasksController {
     @Query('sortBy') sortBy?: string,
     @Query('sortDir') sortDir?: string,
     @Query('forGantt') forGantt?: string,
+    @Query('kanban') kanban?: string,
+    @Query('tag') tag?: string,
+    @Query('stalePreset') stalePreset?: string,
   ) {
     return this.tasks.list(session.user.id, session.user.role as string, {
       projectId,
@@ -85,12 +88,50 @@ export class TasksController {
       priority,
       assigneeId,
       search,
+      tag,
       page,
       take,
       cursor,
       sortBy,
       sortDir,
       forGantt,
+      kanban,
+      stalePreset,
+    });
+  }
+
+  /** Tugas lintas proyek: assignee scope (non-admin) atau semua (admin); filter proyek / due date / assignee (admin). */
+  @Get('my')
+  listMy(
+    @Session() session: UserSession<typeof auth>,
+    @Query('projectIds') projectIds?: string,
+    @Query('dueFrom') dueFrom?: string,
+    @Query('dueTo') dueTo?: string,
+    @Query('assigneeId') assigneeId?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+    @Query('status') status?: string,
+    @Query('statuses') statuses?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
+    @Query('stalePreset') stalePreset?: string,
+    @Query('kanban') kanban?: string,
+  ) {
+    return this.tasks.listMyTasks(session.user.id, session.user.role as string, {
+      projectIds,
+      dueFrom,
+      dueTo,
+      assigneeId,
+      search,
+      page,
+      take,
+      status,
+      statuses,
+      sortBy,
+      sortDir,
+      stalePreset,
+      kanban,
     });
   }
 
@@ -204,7 +245,11 @@ export class TasksController {
     @Param('commentId') commentId: string,
   ) {
     return this.tasks.removeComment(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       commentId,
     );

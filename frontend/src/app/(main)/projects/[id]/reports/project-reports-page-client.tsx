@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
@@ -41,6 +41,7 @@ import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import { useProjectDetail } from "../project-detail-context";
 import { Button } from "@/components/ui/button";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -64,8 +65,13 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 import { TASK_STATUS_LABELS } from "@/components/features/board/board-constants";
 import { toast } from "sonner";
+import { taskTypeLabel } from "@/lib/task-types";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -263,8 +269,14 @@ export function ProjectReportsPageClient() {
   const [tableStatus, setTableStatus] = useState("__all__");
   const [tablePriority, setTablePriority] = useState("__all__");
   const [tablePage, setTablePage] = useState(1);
-  const tablePageSize = 25;
+  const [tablePageSize, setTablePageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
   const [pdfExporting, setPdfExporting] = useState(false);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [tableSearch, tableStatus, tablePriority, tablePageSize]);
 
   // ── Burndown sprint selector ──
   const [sprintId, setSprintId] = useState("");
@@ -320,7 +332,15 @@ export function ProjectReportsPageClient() {
 
   // All tasks for table (paginated) — take enough for display
   const tableQ = useQuery({
-    queryKey: ["report-tasks-table", projectId, tableSearch, tableStatus, tablePriority, tablePage],
+    queryKey: [
+      "report-tasks-table",
+      projectId,
+      tableSearch,
+      tableStatus,
+      tablePriority,
+      tablePage,
+      tablePageSize,
+    ],
     queryFn: async () => {
       const params: Record<string, string> = {
         projectId,
@@ -338,12 +358,19 @@ export function ProjectReportsPageClient() {
     enabled: allowed,
   });
 
-  // All tasks for export — no pagination
+  // Data export (CSV/XLSX): backend /api/tasks + forGantt hanya mengembalikan task dengan deletedAt null.
   const allTasksQ = useQuery({
     queryKey: ["report-tasks-all", projectId],
     queryFn: async () => {
       const res = await api.get<ListResponse>("/api/tasks", {
-        params: { projectId, take: "2000", sortBy: "createdAt", sortDir: "desc" },
+        params: {
+          projectId,
+          page: "1",
+          take: "2000",
+          forGantt: "1",
+          sortBy: "createdAt",
+          sortDir: "desc",
+        },
       });
       return res.data;
     },
@@ -412,7 +439,6 @@ export function ProjectReportsPageClient() {
   const tableRows = tableQ.data?.data ?? [];
   const tableMeta = tableQ.data?.meta;
   const tableTotal = tableMeta?.total ?? 0;
-  const tablePages = Math.ceil(tableTotal / tablePageSize);
 
   // ── Export handlers ──
 
@@ -426,7 +452,7 @@ export function ProjectReportsPageClient() {
       Judul: t.title,
       Status: statusLabel(t.status),
       Prioritas: priorityLabel(t.priority),
-      Tipe: t.type,
+      Tipe: taskTypeLabel(t.type),
       Sprint: t.sprint?.name ?? "—",
       Assignee: t.assignees.map(a => a.user.name).join(", ") || "—",
       "Tanggal Mulai": fmtDate(t.startDate),
@@ -449,15 +475,31 @@ export function ProjectReportsPageClient() {
   async function exportPdf() {
     try {
       setPdfExporting(true);
+      // PDF: server-only task dengan deletedAt: null (+ parent/sprint tidak soft-deleted di relasi).
       const params: Record<string, string> = { projectId };
       if (tableSearch.trim()) params.search = tableSearch.trim();
       if (tableStatus && tableStatus !== "__all__") params.status = tableStatus;
       if (tablePriority && tablePriority !== "__all__") params.priority = tablePriority;
       const res = await api.get("/api/reports/tasks-pdf", {
         params,
-        responseType: "blob",
+        responseType: "arraybuffer",
       });
-      const blob = new Blob([res.data], { type: "application/pdf" });
+      const buf = res.data as ArrayBuffer;
+      const slice = new Uint8Array(buf.byteLength >= 4 ? buf.slice(0, 4) : buf);
+      const header = String.fromCharCode(...slice);
+      if (!header.startsWith("%PDF")) {
+        try {
+          const text = new TextDecoder().decode(buf);
+          const j = JSON.parse(text) as { message?: string | string[] };
+          const m = j.message;
+          const msg = Array.isArray(m) ? m.join(", ") : m;
+          toast.error(msg?.trim() || "Gagal mengunduh PDF");
+        } catch {
+          toast.error("Gagal mengunduh PDF — respons bukan berkas PDF valid");
+        }
+        return;
+      }
+      const blob = new Blob([buf], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -481,7 +523,7 @@ export function ProjectReportsPageClient() {
       Judul: t.title,
       Status: statusLabel(t.status),
       Prioritas: priorityLabel(t.priority),
-      Tipe: t.type,
+      Tipe: taskTypeLabel(t.type),
       Sprint: t.sprint?.name ?? "—",
       Assignee: t.assignees.map(a => a.user.name).join(", ") || "—",
       "Tanggal Mulai": fmtDate(t.startDate),
@@ -924,7 +966,7 @@ export function ProjectReportsPageClient() {
                       </TableCell>
                       <TableCell className="max-w-[260px]">
                         <p className="truncate font-medium">{t.title}</p>
-                        <p className="text-[11px] text-muted-foreground">{t.type}</p>
+                        <p className="text-[11px] text-muted-foreground">{taskTypeLabel(t.type)}</p>
                       </TableCell>
                       <TableCell>
                         <span className={cn(
@@ -993,35 +1035,16 @@ export function ProjectReportsPageClient() {
           </div>
 
           {/* Pagination */}
-          {tablePages > 1 ? (
-            <div className="flex items-center justify-between text-xs text-muted-foreground print:hidden">
-              <span>
-                Halaman {tablePage} dari {tablePages}
-              </span>
-              <div className="flex gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2"
-                  disabled={tablePage <= 1}
-                  onClick={() => setTablePage(p => p - 1)}
-                >
-                  ← Prev
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2"
-                  disabled={tablePage >= tablePages}
-                  onClick={() => setTablePage(p => p + 1)}
-                >
-                  Next →
-                </Button>
-              </div>
-            </div>
-          ) : null}
+          <div className="overflow-hidden rounded-lg border border-border print:hidden">
+            <ListPaginationBar
+              total={tableTotal}
+              page={tablePage}
+              pageSize={tablePageSize}
+              onPageChange={setTablePage}
+              onPageSizeChange={setTablePageSize}
+              disabled={tableQ.isFetching}
+            />
+          </div>
         </TabsContent>
       </Tabs>
 

@@ -40,6 +40,16 @@ type ApiTask = GanttApiTask & {
 
 type SprintRow = { id: string; name: string };
 
+type ProjectMemberApiRow = {
+  projectRole: string;
+  user: {
+    id: string;
+    name: string;
+    email?: string | null;
+    image?: string | null;
+  };
+};
+
 // ─── Helpers (sama persis dengan ProjectGanttChart) ───────────────────────────
 
 function barStyles(t: ApiTask): GanttTask["styles"] {
@@ -143,29 +153,57 @@ class GanttErrorBoundary extends Component<
   }
 }
 
-// ─── Main Component ───────────────────────────────────────────────────────────
+// ─── Inner: remount dengan key=projectId agar sprint & assignee reset tanpa effect
 
-export function DashboardGanttChart({
+function DashboardGanttChartInner({
+  projectId,
   accessibleProjects,
+  onProjectChange,
 }: {
+  projectId: string;
   accessibleProjects: AccessibleProject[];
+  onProjectChange: (projectId: string) => void;
 }) {
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(
-    () => accessibleProjects[0]?.id ?? "",
-  );
   const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.Day);
   const [viewDate] = useState(() => new Date());
   const [sprintFilter, setSprintFilter] = useState<string>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
   const [ebKey, setEbKey] = useState(0);
 
-  const projectId = selectedProjectId || accessibleProjects[0]?.id || "";
+  const membersQ = useQuery({
+    queryKey: ["dashboard-gantt-members", projectId],
+    queryFn: async () => {
+      const res = await api.get<ProjectMemberApiRow[]>(
+        `/api/projects/${projectId}/members`,
+      );
+      return res.data;
+    },
+    enabled: !!projectId,
+  });
+
+  const assigneeSelectItems = useMemo(() => {
+    const rows = membersQ.data ?? [];
+    return [
+      { value: "all", label: "Semua anggota" },
+      ...rows.map((r) => ({ value: r.user.id, label: r.user.name })),
+    ];
+  }, [membersQ.data]);
 
   // ── Tasks (endpoint sama dengan ProjectGanttChart) ──────────────────────
   const tasksQ = useQuery({
-    queryKey: ["dashboard-gantt-tasks", projectId],
+    queryKey: ["dashboard-gantt-tasks", projectId, assigneeFilter],
     queryFn: async () => {
+      const params: Record<string, string> = {
+        projectId,
+        page: "1",
+        take: "2000",
+        forGantt: "1",
+      };
+      if (assigneeFilter !== "all") {
+        params.assigneeId = assigneeFilter;
+      }
       const res = await api.get<{ data: ApiTask[] }>("/api/tasks", {
-        params: { projectId, page: "1", take: "2000", forGantt: "1" },
+        params,
       });
       return res.data.data;
     },
@@ -191,14 +229,14 @@ export function DashboardGanttChart({
     [accessibleProjects],
   );
 
-  const dashboardGanttSprintFilterItems = useMemo(
-    () => [
+  const dashboardGanttSprintFilterItems = useMemo(() => {
+    const list = sprintsQ.data ?? [];
+    return [
       { value: "all", label: "Semua sprint" },
       { value: "none", label: "Tanpa sprint" },
-      ...sprints.map((s) => ({ value: s.id, label: s.name })),
-    ],
-    [sprints],
-  );
+      ...list.map((s) => ({ value: s.id, label: s.name })),
+    ];
+  }, [sprintsQ.data]);
 
   const filteredTasks = useMemo(() => {
     const rows = tasksQ.data ?? [];
@@ -226,15 +264,6 @@ export function DashboardGanttChart({
     return () => cancelAnimationFrame(id);
   }, [ganttTasks, viewMode, viewDate, nowTick, columnWidth]);
 
-  // ── Tidak ada proyek yang bisa diakses ─────────────────────────────────
-  if (accessibleProjects.length === 0) {
-    return (
-      <p className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
-        Tidak ada proyek yang dapat Anda akses.
-      </p>
-    );
-  }
-
   const modeButtons: { label: string; mode: ViewMode }[] = [
     { label: "Hari", mode: ViewMode.Day },
     { label: "Minggu", mode: ViewMode.Week },
@@ -250,13 +279,7 @@ export function DashboardGanttChart({
           <span className="text-xs font-medium text-zinc-500">Proyek:</span>
           <Select
             value={projectId}
-            onValueChange={(v) => {
-              if (v) {
-                setSelectedProjectId(v);
-                setSprintFilter("all");
-                setEbKey((k) => k + 1);
-              }
-            }}
+            onValueChange={(v) => v && onProjectChange(v)}
             items={dashboardGanttProjectSelectItems}
           >
             <SelectTrigger className="h-9 w-[min(260px,100%)] text-sm">
@@ -266,6 +289,34 @@ export function DashboardGanttChart({
               {dashboardGanttProjectSelectItems.map((p) => (
                 <SelectItem key={p.value} value={p.value}>
                   {p.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-zinc-500">Assignee:</span>
+          <Select
+            value={assigneeFilter}
+            onValueChange={(v) => {
+              if (v) {
+                setAssigneeFilter(v);
+                setEbKey((k) => k + 1);
+              }
+            }}
+            items={assigneeSelectItems}
+          >
+            <SelectTrigger
+              className="h-9 w-[min(220px,100%)] text-sm"
+              disabled={membersQ.isPending || assigneeSelectItems.length <= 1}
+            >
+              <SelectValue placeholder="Anggota proyek" />
+            </SelectTrigger>
+            <SelectContent>
+              {assigneeSelectItems.map((it) => (
+                <SelectItem key={it.value} value={it.value}>
+                  {it.label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -353,9 +404,23 @@ export function DashboardGanttChart({
           </Button>
         </div>
       ) : !tasksQ.data?.length ? (
-        <p className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
-          Belum ada tugas dengan jadwal di proyek ini.
-        </p>
+        <div className="space-y-3 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
+          <p>
+            {assigneeFilter !== "all"
+              ? "Tidak ada tugas untuk assignee ini pada proyek terpilih."
+              : "Belum ada tugas dengan jadwal di proyek ini."}
+          </p>
+          {assigneeFilter !== "all" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAssigneeFilter("all")}
+            >
+              Tampilkan semua anggota
+            </Button>
+          ) : null}
+        </div>
       ) : !ganttTasks.length ? (
         <div className="space-y-2">
           <p className="text-sm text-zinc-600">
@@ -375,6 +440,7 @@ export function DashboardGanttChart({
           key={ebKey}
           onReset={() => {
             setSprintFilter("all");
+            setAssigneeFilter("all");
             setEbKey((k) => k + 1);
           }}
         >
@@ -396,5 +462,41 @@ export function DashboardGanttChart({
         </GanttErrorBoundary>
       )}
     </div>
+  );
+}
+
+export function DashboardGanttChart({
+  accessibleProjects,
+}: {
+  accessibleProjects: AccessibleProject[];
+}) {
+  const [userProjectId, setUserProjectId] = useState<string | null>(null);
+
+  const projectId = useMemo(() => {
+    if (!accessibleProjects.length) return "";
+    if (
+      userProjectId &&
+      accessibleProjects.some((p) => p.id === userProjectId)
+    ) {
+      return userProjectId;
+    }
+    return accessibleProjects[0].id;
+  }, [accessibleProjects, userProjectId]);
+
+  if (!accessibleProjects.length) {
+    return (
+      <p className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
+        Tidak ada proyek yang dapat Anda akses.
+      </p>
+    );
+  }
+
+  return (
+    <DashboardGanttChartInner
+      key={projectId}
+      projectId={projectId}
+      accessibleProjects={accessibleProjects}
+      onProjectChange={setUserProjectId}
+    />
   );
 }

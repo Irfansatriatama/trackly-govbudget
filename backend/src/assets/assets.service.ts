@@ -7,6 +7,7 @@ export class AssetsService {
 
   list() {
     return this.prisma.asset.findMany({
+      where: { deletedAt: null },
       orderBy: { name: 'asc' },
       include: {
         assignedUser: { select: { id: true, name: true } },
@@ -39,8 +40,8 @@ export class AssetsService {
   }
 
   get(id: string) {
-    return this.prisma.asset.findUniqueOrThrow({
-      where: { id },
+    return this.prisma.asset.findFirstOrThrow({
+      where: { id, deletedAt: null },
       include: { assignedUser: { select: { id: true, name: true } } },
     });
   }
@@ -58,7 +59,10 @@ export class AssetsService {
   }
 
   async remove(id: string) {
-    await this.prisma.asset.delete({ where: { id } });
+    await this.prisma.asset.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
     return { ok: true };
   }
 }

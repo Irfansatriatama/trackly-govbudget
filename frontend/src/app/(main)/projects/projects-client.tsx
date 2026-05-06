@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
@@ -9,12 +9,15 @@ import {
   Calendar,
   ChevronDown,
   FolderPlus,
+  History,
   Pencil,
   Trash2,
 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
 import { ResourceListToolbar } from "@/components/features/crud/resource-list-toolbar";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
+import { AuditTrailPanel } from "@/components/features/audit/AuditTrailPanel";
 import { ProjectFormModal } from "@/components/features/projects/ProjectFormModal";
 import {
   PROJECT_PHASE_OPTIONS,
@@ -57,6 +60,10 @@ import {
 } from "@/lib/project-banner";
 import { projectDisplayProgressPercent } from "@/lib/project-progress-display";
 import { cn } from "@/lib/utils";
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 import { toast } from "sonner";
 
 export type ProjectCard = {
@@ -326,8 +333,10 @@ export function ProjectsPageClient({
     (session?.user as { role?: string } | undefined)?.role ?? "developer";
   const canCreate = role === "admin" || role === "pm";
   const canDelete = role === "admin" || role === "pm";
+  const canAuditTrail = role !== "viewer" && role !== "client";
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [auditTrailOpen, setAuditTrailOpen] = useState(false);
   const [editProject, setEditProject] = useState<ProjectCard | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   /** Sub-project list panels open for these project ids (default closed). Use array — React batches updates reliably across multiple toggles. */
@@ -340,6 +349,11 @@ export function ProjectsPageClient({
   const [appliedStatus, setAppliedStatus] = useState("");
   const [appliedPhase, setAppliedPhase] = useState("");
   const [appliedClientId, setAppliedClientId] = useState("");
+
+  const [gridPage, setGridPage] = useState(1);
+  const [gridPageSize, setGridPageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
 
   const openFilterDialog = useCallback(() => {
     setDraftStatus(appliedStatus);
@@ -532,6 +546,22 @@ export function ProjectsPageClient({
     list.sort((a, b) => a.name.localeCompare(b.name));
     return list;
   }, [parentOnlyRoots, orphanProjects]);
+
+  const gridTotal = topLevelGridProjects.length;
+
+  const visibleTopGridProjects = useMemo(() => {
+    const start = (gridPage - 1) * gridPageSize;
+    return topLevelGridProjects.slice(start, start + gridPageSize);
+  }, [topLevelGridProjects, gridPage, gridPageSize]);
+
+  useEffect(() => {
+    setGridPage(1);
+  }, [search, appliedStatus, appliedPhase, appliedClientId, gridPageSize]);
+
+  useEffect(() => {
+    const pages = Math.max(1, Math.ceil(gridTotal / gridPageSize) || 1);
+    setGridPage((p) => (p > pages ? pages : p));
+  }, [gridTotal, gridPageSize]);
 
   const onTogglePanel = useCallback((id: string) => {
     setExpandedPanelIds((prev) =>
@@ -734,22 +764,36 @@ export function ProjectsPageClient({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1 space-y-1">
           <h2 className="text-xl font-semibold text-zinc-900">Projects</h2>
           <p className="text-sm text-zinc-500">
             Manage all projects and track their progress
           </p>
         </div>
-        {canCreate ? (
-          <Button
-            type="button"
-            className="gap-2"
-            onClick={() => setCreateOpen(true)}
-          >
-            <FolderPlus className="size-4" />
-            New Project
-          </Button>
-        ) : null}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {canAuditTrail ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={() => setAuditTrailOpen(true)}
+            >
+              <History className="size-4" />
+              Audit Trail
+            </Button>
+          ) : null}
+          {canCreate ? (
+            <Button
+              type="button"
+              className="gap-2"
+              onClick={() => setCreateOpen(true)}
+            >
+              <FolderPlus className="size-4" />
+              New Project
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <ProjectFormModal
@@ -904,20 +948,37 @@ export function ProjectsPageClient({
           ) : null}
         </div>
       ) : topLevelGridProjects.length > 0 ? (
-        <div className={gridClass}>
-          {topLevelGridProjects.map((p) => (
-            <div key={p.id} className="min-w-0">
-              <ProjectGridCell
-                project={p}
-                childListByParent={childListByParent}
-                expandedPanelIds={expandedPanelIds}
-                onTogglePanel={onTogglePanel}
-                renderCard={renderCard}
-              />
-            </div>
-          ))}
-        </div>
+        <>
+          <div className={gridClass}>
+            {visibleTopGridProjects.map((p) => (
+              <div key={p.id} className="min-w-0">
+                <ProjectGridCell
+                  project={p}
+                  childListByParent={childListByParent}
+                  expandedPanelIds={expandedPanelIds}
+                  onTogglePanel={onTogglePanel}
+                  renderCard={renderCard}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
+            <ListPaginationBar
+              total={gridTotal}
+              page={gridPage}
+              pageSize={gridPageSize}
+              onPageChange={setGridPage}
+              onPageSizeChange={setGridPageSize}
+            />
+          </div>
+        </>
       ) : null}
+
+      <AuditTrailPanel
+        open={auditTrailOpen}
+        onOpenChange={setAuditTrailOpen}
+        featureScope="log"
+      />
 
       <AlertDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)}>
         <AlertDialogContent>

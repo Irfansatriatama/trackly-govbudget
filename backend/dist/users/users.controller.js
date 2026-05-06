@@ -26,8 +26,18 @@ let UsersController = class UsersController {
     constructor(users) {
         this.users = users;
     }
-    list(session) {
-        return this.users.list(session.user.role);
+    list(session, page, take, search, role, status) {
+        const actorRole = session.user.role;
+        if (page !== undefined || take !== undefined) {
+            return this.users.listPaged(actorRole, {
+                page,
+                take,
+                search,
+                role,
+                status,
+            });
+        }
+        return this.users.list(actorRole);
     }
     importTemplate(res) {
         const buf = this.users.getImportTemplateXlsx();
@@ -73,8 +83,13 @@ exports.UsersController = UsersController;
 __decorate([
     (0, common_1.Get)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Query)('page')),
+    __param(2, (0, common_1.Query)('take')),
+    __param(3, (0, common_1.Query)('search')),
+    __param(4, (0, common_1.Query)('role')),
+    __param(5, (0, common_1.Query)('status')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], UsersController.prototype, "list", null);
 __decorate([

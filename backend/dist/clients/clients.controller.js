@@ -29,7 +29,16 @@ let ClientsController = class ClientsController {
         this.clients = clients;
         this.users = users;
     }
-    list(_session) {
+    list(_session, page, take, search, status, industry) {
+        if (page !== undefined || take !== undefined) {
+            return this.clients.listPaged({
+                page,
+                take,
+                search,
+                status,
+                industry,
+            });
+        }
         return this.clients.list();
     }
     create(session, body) {
@@ -56,8 +65,13 @@ exports.ClientsController = ClientsController;
 __decorate([
     (0, common_1.Get)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Query)('page')),
+    __param(2, (0, common_1.Query)('take')),
+    __param(3, (0, common_1.Query)('search')),
+    __param(4, (0, common_1.Query)('status')),
+    __param(5, (0, common_1.Query)('industry')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], ClientsController.prototype, "list", null);
 __decorate([

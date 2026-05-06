@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { PdfModule } from '@gboutte/nestjs-pdf';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { AuthModule } from '@thallesp/nestjs-better-auth';
 import { join } from 'path';
@@ -32,15 +31,6 @@ import { UploadModule } from './upload/upload.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    PdfModule.forRoot({
-      headless: true,
-      pdfOptions: {
-        format: 'A4',
-        landscape: true,
-        printBackground: true,
-        margin: { top: '10mm', bottom: '10mm', left: '8mm', right: '8mm' },
-      },
-    }),
     AuthModule.forRoot({
       auth,
       disableTrustedOriginsCors: true,

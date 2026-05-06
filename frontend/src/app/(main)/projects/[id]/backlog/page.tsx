@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
@@ -44,6 +44,7 @@ import {
   type BacklogTaskRow,
   type TaskSortKey,
 } from "@/components/features/tasks/TaskTable";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { toast } from "sonner";
 import {
   canCreateInProjectContext,
@@ -59,6 +60,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  coerceListPageSize,
+  DEFAULT_LIST_PAGE_SIZE,
+  LIST_PAGE_SIZES,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 
 type ListMetaOffset = {
   mode: "offset";
@@ -158,6 +165,10 @@ export default function BacklogPage() {
   const [bulkSprintId, setBulkSprintId] = useState<string>("");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
+  const [pageSize, setPageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
+
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftStatus, setDraftStatus] = useState("__backlog_view__");
   const [draftPriority, setDraftPriority] = useState("");
@@ -166,18 +177,21 @@ export default function BacklogPage() {
   >("offset");
   const [draftGroupEpic, setDraftGroupEpic] = useState(false);
 
-  const take = 50;
-
   function resetPagination() {
     setPage(1);
     setCursorNav({ history: [], current: null });
   }
+
+  useEffect(() => {
+    resetPagination();
+  }, [pageSize]);
 
   const q = useQuery({
     queryKey: [
       "tasks",
       projectId,
       paginationMode,
+      pageSize,
       paginationMode === "offset" ? page : cursorNav.current,
       paginationMode === "offset" ? sortBy : "cursor",
       paginationMode === "offset" ? sortDir : "cursor",
@@ -194,7 +208,7 @@ export default function BacklogPage() {
             : {};
       const base = {
         projectId,
-        take: String(take),
+        take: String(pageSize),
         ...statusParams,
         ...(priorityF ? { priority: priorityF } : {}),
         ...(search.trim() ? { search: search.trim() } : {}),
@@ -597,12 +611,13 @@ export default function BacklogPage() {
         Daftar diperbarui otomatis setiap 60 detik.{" "}
         {meta && meta.mode === "offset" ? (
           <>
-            Total {meta.total} tugas — halaman {meta.page}/{meta.pages}.
+            Total {meta.total} tugas — halaman {meta.page}/{meta.pages}
+            ({meta.take} per halaman).
           </>
         ) : null}
         {meta && meta.mode === "cursor" ? (
           <>
-            Total {meta.total} tugas — cursor: urutan{" "}
+            Total {meta.total} tugas ({meta.take} per batch) — cursor: urutan{" "}
             <code className="rounded bg-zinc-100 px-1">createdAt ↓</code>
             {meta.hasMore ? " — masih ada halaman berikutnya" : ""}
           </>
@@ -785,6 +800,29 @@ export default function BacklogPage() {
         </AlertDialogContent>
       </AlertDialog>
 
+      {paginationMode === "cursor" ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2 text-sm">
+          <Label className="text-zinc-600">Baris per batch</Label>
+          <Select
+            value={String(pageSize)}
+            onValueChange={(v) =>
+              setPageSize(coerceListPageSize(v, DEFAULT_LIST_PAGE_SIZE))
+            }
+          >
+            <SelectTrigger className="h-9 w-[5rem]" size="sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LIST_PAGE_SIZES.map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {n}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
+
       <TaskTable
         rows={rows}
         canEdit={canMutateTasksFully}
@@ -800,29 +838,19 @@ export default function BacklogPage() {
         onOpenEdit={openEdit}
       />
 
-      {meta && meta.mode === "offset" && meta.pages > 1 ? (
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            Sebelumnya
-          </Button>
-          <span className="text-sm text-zinc-600">
-            Halaman {page} / {meta.pages}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={page >= meta.pages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Berikutnya
-          </Button>
+      {meta && meta.mode === "offset" ? (
+        <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
+          <ListPaginationBar
+            total={meta.total}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(n) => {
+              setPageSize(n);
+              resetPagination();
+            }}
+            disabled={q.isFetching}
+          />
         </div>
       ) : null}
 

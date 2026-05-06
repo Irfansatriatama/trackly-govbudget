@@ -19,13 +19,14 @@ export async function taskCountsByProjectId(
       by: ['projectId'],
       where: {
         projectId: { in: projectIds },
+        deletedAt: null,
         OR: [{ status: 'done' }, { status: 'completed' }],
       },
       _count: { _all: true },
     }),
     prisma.task.groupBy({
       by: ['projectId'],
-      where: { projectId: { in: projectIds } },
+      where: { projectId: { in: projectIds }, deletedAt: null },
       _count: { _all: true },
     }),
   ]);

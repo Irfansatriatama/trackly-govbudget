@@ -65,6 +65,7 @@ type MeetingListRow = {
   endTime: string;
   status: string;
   location: string | null;
+  createdBy: { id: string; name: string; image: string | null };
   projects: { project: { id: string; name: string } }[];
   attendees: { user: { id: string; name: string; image: string | null } }[];
   agendaItems: { done: boolean }[];
@@ -487,6 +488,9 @@ export function MeetingsPageClient() {
                 const st = meetingStatusBadge(m.status);
                 const { done, total } = agendaProgress(m.agendaItems ?? []);
                 const bar = meetingTypeBarClass(m.type);
+                const inviteeFaces = (m.attendees ?? []).filter(
+                  (a) => a.user.id !== m.createdBy.id,
+                );
                 return (
                   <li
                     key={m.id}
@@ -523,6 +527,46 @@ export function MeetingsPageClient() {
                               {m.startTime} – {m.endTime}
                               {m.location ? ` · ${m.location}` : ""}
                             </p>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">
+                              <span className="shrink-0 font-medium text-zinc-500">
+                                Pembuat
+                              </span>
+                              <Avatar className="size-6 border border-zinc-200">
+                                <AvatarImage
+                                  src={m.createdBy.image ?? undefined}
+                                  alt=""
+                                />
+                                <AvatarFallback className="text-[9px]">
+                                  {initialsFromName(m.createdBy.name)}
+                                </AvatarFallback>
+                              </Avatar>
+                              <span className="min-w-0 truncate font-medium text-zinc-800">
+                                {m.createdBy.name}
+                              </span>
+                            </div>
+                            {inviteeFaces.length > 0 ? (
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-zinc-500">
+                                <span className="shrink-0 font-medium">
+                                  Undangan
+                                </span>
+                                <div className="flex -space-x-2">
+                                  {inviteeFaces.slice(0, 6).map((a) => (
+                                    <Avatar
+                                      key={a.user.id}
+                                      className="size-6 border-2 border-white"
+                                    >
+                                      <AvatarImage
+                                        src={a.user.image ?? undefined}
+                                        alt=""
+                                      />
+                                      <AvatarFallback className="text-[9px]">
+                                        {initialsFromName(a.user.name)}
+                                      </AvatarFallback>
+                                    </Avatar>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : null}
                             {m.projects.length > 0 ? (
                               <div className="flex flex-wrap gap-1.5">
                                 {m.projects.map((p) => (
@@ -542,24 +586,6 @@ export function MeetingsPageClient() {
                             ) : null}
                           </Link>
                           <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
-                            {m.attendees?.length ? (
-                              <div className="flex -space-x-2">
-                                {m.attendees.slice(0, 5).map((a) => (
-                                  <Avatar
-                                    key={a.user.id}
-                                    className="size-8 border-2 border-white"
-                                  >
-                                    <AvatarImage
-                                      src={a.user.image ?? undefined}
-                                      alt=""
-                                    />
-                                    <AvatarFallback className="text-[10px]">
-                                      {initialsFromName(a.user.name)}
-                                    </AvatarFallback>
-                                  </Avatar>
-                                ))}
-                              </div>
-                            ) : null}
                             {canManageMeetings ? (
                               <DropdownMenu>
                                 <DropdownMenuTrigger

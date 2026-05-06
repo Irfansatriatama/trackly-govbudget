@@ -77,7 +77,11 @@ export class DiscussionsController {
     @Param('id') id: string,
   ) {
     return this.discussions.remove(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
     );
   }
@@ -121,7 +125,11 @@ export class DiscussionsController {
     @Param('replyId') replyId: string,
   ) {
     return this.discussions.removeReply(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       replyId,
     );
@@ -162,7 +170,11 @@ export class DiscussionsController {
     @Param('attachmentId') attachmentId: string,
   ) {
     return this.discussions.removeAttachment(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       attachmentId,
     );

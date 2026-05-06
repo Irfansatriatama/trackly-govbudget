@@ -12,6 +12,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.DiscussionsService = void 0;
 const common_1 = require("@nestjs/common");
 const prisma_service_1 = require("../prisma/prisma.service");
+const activity_log_service_1 = require("../common/services/activity-log.service");
 const project_access_1 = require("../lib/project-access");
 function assertDiscussionRole(role) {
     if (!['admin', 'pm', 'developer', 'viewer', 'client'].includes(role)) {
@@ -20,31 +21,43 @@ function assertDiscussionRole(role) {
 }
 let DiscussionsService = class DiscussionsService {
     prisma;
-    constructor(prisma) {
+    activityLog;
+    constructor(prisma, activityLog) {
         this.prisma = prisma;
+        this.activityLog = activityLog;
+    }
+    actor(s) {
+        return { id: s.id, name: s.name };
     }
     async list(userId, role, projectId, expanded = false) {
         assertDiscussionRole(role);
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
         if (expanded) {
             return this.prisma.discussion.findMany({
-                where: { projectId },
+                where: { projectId, deletedAt: null },
                 orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }],
                 include: {
                     author: { select: { id: true, name: true, image: true } },
                     replies: {
+                        where: { deletedAt: null },
                         orderBy: { createdAt: 'asc' },
                         include: {
                             author: { select: { id: true, name: true, image: true } },
-                            attachments: { orderBy: { createdAt: 'asc' } },
+                            attachments: {
+                                where: { deletedAt: null },
+                                orderBy: { createdAt: 'asc' },
+                            },
                         },
                     },
-                    attachments: { where: { replyId: null }, orderBy: { createdAt: 'asc' } },
+                    attachments: {
+                        where: { replyId: null, deletedAt: null },
+                        orderBy: { createdAt: 'asc' },
+                    },
                 },
             });
         }
         return this.prisma.discussion.findMany({
-            where: { projectId },
+            where: { projectId, deletedAt: null },
             orderBy: [{ pinned: 'desc' }, { createdAt: 'desc' }],
             select: {
                 id: true,
@@ -53,7 +66,11 @@ let DiscussionsService = class DiscussionsService {
                 pinned: true,
                 createdAt: true,
                 author: { select: { id: true, name: true, image: true } },
-                _count: { select: { replies: true } },
+                _count: {
+                    select: {
+                        replies: { where: { deletedAt: null } },
+                    },
+                },
             },
         });
     }
@@ -75,18 +92,25 @@ let DiscussionsService = class DiscussionsService {
     }
     async getById(userId, role, id) {
         assertDiscussionRole(role);
-        const d = await this.prisma.discussion.findUnique({
-            where: { id },
+        const d = await this.prisma.discussion.findFirst({
+            where: { id, deletedAt: null },
             include: {
                 author: { select: { id: true, name: true, image: true } },
                 replies: {
+                    where: { deletedAt: null },
                     orderBy: { createdAt: 'asc' },
                     include: {
                         author: { select: { id: true, name: true, image: true } },
-                        attachments: { orderBy: { createdAt: 'asc' } },
+                        attachments: {
+                            where: { deletedAt: null },
+                            orderBy: { createdAt: 'asc' },
+                        },
                     },
                 },
-                attachments: { where: { replyId: null }, orderBy: { createdAt: 'asc' } },
+                attachments: {
+                    where: { replyId: null, deletedAt: null },
+                    orderBy: { createdAt: 'asc' },
+                },
             },
         });
         if (!d)
@@ -99,8 +123,8 @@ let DiscussionsService = class DiscussionsService {
         if (session.role === 'viewer' || session.role === 'client') {
             throw new common_1.ForbiddenException();
         }
-        const d = await this.prisma.discussion.findUnique({
-            where: { id },
+        const d = await this.prisma.discussion.findFirst({
+            where: { id, deletedAt: null },
             select: { projectId: true, authorId: true },
         });
         if (!d)
@@ -116,9 +140,9 @@ let DiscussionsService = class DiscussionsService {
         if (session.role === 'viewer' || session.role === 'client') {
             throw new common_1.ForbiddenException();
         }
-        const d = await this.prisma.discussion.findUnique({
-            where: { id },
-            select: { projectId: true, authorId: true },
+        const d = await this.prisma.discussion.findFirst({
+            where: { id, deletedAt: null },
+            select: { projectId: true, authorId: true, title: true },
         });
         if (!d)
             throw new common_1.NotFoundException();
@@ -126,7 +150,21 @@ let DiscussionsService = class DiscussionsService {
         if (d.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
             throw new common_1.ForbiddenException();
         }
-        await this.prisma.discussion.delete({ where: { id } });
+        await this.prisma.$transaction(async (tx) => {
+            await tx.discussion.update({
+                where: { id },
+                data: { deletedAt: new Date() },
+            });
+            await this.activityLog.log(tx, {
+                projectId: d.projectId,
+                entityType: 'discussion',
+                entityId: id,
+                entityName: d.title,
+                action: 'deleted',
+                actor: this.actor(session),
+                metadata: { softDelete: true },
+            });
+        });
         return { ok: true };
     }
     async addReply(session, id, body) {
@@ -160,7 +198,10 @@ let DiscussionsService = class DiscussionsService {
                 where: { id: reply.id },
                 include: {
                     author: { select: { id: true, name: true, image: true } },
-                    attachments: { orderBy: { createdAt: 'asc' } },
+                    attachments: {
+                        where: { deletedAt: null },
+                        orderBy: { createdAt: 'asc' },
+                    },
                 },
             });
         });
@@ -170,14 +211,14 @@ let DiscussionsService = class DiscussionsService {
         if (session.role === 'viewer' || session.role === 'client') {
             throw new common_1.ForbiddenException();
         }
-        const r = await this.prisma.discussionReply.findUnique({
-            where: { id: replyId },
+        const r = await this.prisma.discussionReply.findFirst({
+            where: { id: replyId, deletedAt: null },
             select: { discussionId: true, authorId: true },
         });
         if (!r || r.discussionId !== discussionId)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, (await this.prisma.discussion.findUnique({
-            where: { id: discussionId },
+        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, (await this.prisma.discussion.findFirst({
+            where: { id: discussionId, deletedAt: null },
             select: { projectId: true },
         })).projectId);
         if (r.authorId !== session.id && session.role !== 'admin') {
@@ -193,29 +234,44 @@ let DiscussionsService = class DiscussionsService {
         if (session.role === 'viewer' || session.role === 'client') {
             throw new common_1.ForbiddenException();
         }
-        const d = await this.prisma.discussion.findUnique({
-            where: { id: discussionId },
+        const d = await this.prisma.discussion.findFirst({
+            where: { id: discussionId, deletedAt: null },
             select: { projectId: true },
         });
         if (!d)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, d.projectId);
-        const r = await this.prisma.discussionReply.findUnique({
-            where: { id: replyId },
-            select: { discussionId: true, authorId: true },
+        const r = await this.prisma.discussionReply.findFirst({
+            where: { id: replyId, discussionId, deletedAt: null },
+            select: { discussionId: true, authorId: true, content: true },
         });
-        if (!r || r.discussionId !== discussionId)
+        if (!r)
             throw new common_1.NotFoundException();
-        if (r.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
+        if (r.authorId !== session.id) {
             throw new common_1.ForbiddenException();
         }
-        await this.prisma.discussionReply.delete({ where: { id: replyId } });
+        const clip = (r.content ?? '').slice(0, 120);
+        await this.prisma.$transaction(async (tx) => {
+            await tx.discussionReply.update({
+                where: { id: replyId },
+                data: { deletedAt: new Date() },
+            });
+            await this.activityLog.log(tx, {
+                projectId: d.projectId,
+                entityType: 'discussion_reply',
+                entityId: replyId,
+                entityName: clip || '(balasan)',
+                action: 'deleted',
+                actor: this.actor(session),
+                metadata: { softDelete: true, discussionId },
+            });
+        });
         return { ok: true };
     }
     async pin(session, id) {
         assertDiscussionRole(session.role);
-        const d = await this.prisma.discussion.findUnique({
-            where: { id },
+        const d = await this.prisma.discussion.findFirst({
+            where: { id, deletedAt: null },
             select: { projectId: true, pinned: true },
         });
         if (!d)
@@ -237,7 +293,7 @@ let DiscussionsService = class DiscussionsService {
         await this.getById(session.id, session.role, discussionId);
         if (body.replyId) {
             const r = await this.prisma.discussionReply.findFirst({
-                where: { id: body.replyId, discussionId },
+                where: { id: body.replyId, discussionId, deletedAt: null },
                 select: { id: true, authorId: true },
             });
             if (!r)
@@ -259,14 +315,14 @@ let DiscussionsService = class DiscussionsService {
     }
     async removeAttachment(session, discussionId, attachmentId) {
         assertDiscussionRole(session.role);
-        const att = await this.prisma.discussionAttachment.findUnique({
-            where: { id: attachmentId },
+        const att = await this.prisma.discussionAttachment.findFirst({
+            where: { id: attachmentId, discussionId, deletedAt: null },
             include: {
                 discussion: { select: { projectId: true, authorId: true } },
                 reply: { select: { authorId: true } },
             },
         });
-        if (!att || att.discussionId !== discussionId) {
+        if (!att) {
             throw new common_1.NotFoundException();
         }
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, att.discussion.projectId);
@@ -282,8 +338,20 @@ let DiscussionsService = class DiscussionsService {
                 throw new common_1.ForbiddenException();
             }
         }
-        await this.prisma.discussionAttachment.delete({
-            where: { id: attachmentId },
+        await this.prisma.$transaction(async (tx) => {
+            await tx.discussionAttachment.update({
+                where: { id: attachmentId },
+                data: { deletedAt: new Date() },
+            });
+            await this.activityLog.log(tx, {
+                projectId: att.discussion.projectId,
+                entityType: 'discussion_attachment',
+                entityId: attachmentId,
+                entityName: att.name,
+                action: 'deleted',
+                actor: this.actor(session),
+                metadata: { softDelete: true, discussionId },
+            });
         });
         return { ok: true };
     }
@@ -291,6 +359,7 @@ let DiscussionsService = class DiscussionsService {
 exports.DiscussionsService = DiscussionsService;
 exports.DiscussionsService = DiscussionsService = __decorate([
     (0, common_1.Injectable)(),
-    __metadata("design:paramtypes", [prisma_service_1.PrismaService])
+    __metadata("design:paramtypes", [prisma_service_1.PrismaService,
+        activity_log_service_1.ActivityLogService])
 ], DiscussionsService);
 //# sourceMappingURL=discussions.service.js.map

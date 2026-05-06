@@ -80,6 +80,7 @@ type MeetingDetailForForm = {
   clientId: string | null;
   projects: { project: { id: string; name: string } }[];
   attendees: { user: { id: string; name: string } }[];
+  createdBy: { id: string; name: string };
   agendaItems: { id: string; text: string; order: number }[];
 };
 
@@ -152,6 +153,8 @@ export function MeetingFormDialog({
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const sessionUserId =
+    (session?.user as { id?: string } | undefined)?.id ?? "";
   const isAdmin = role === "admin";
   const isInternalUser = INTERNAL_ROLES.includes(role);
 
@@ -228,8 +231,14 @@ export function MeetingFormDialog({
     setLocation(m.location ?? "");
     setClientId(m.clientId ?? "");
     setSelectedProjectIds(new Set(m.projects.map((p) => p.project.id)));
-    // Separate attendees into internal vs client users (loaded from clientUsersQ)
-    setSelectedAttendeeIds(new Set(m.attendees.map((a) => a.user.id)));
+    // Creator is not stored as MeetingAttendee — filter legacy duplicates
+    setSelectedAttendeeIds(
+      new Set(
+        m.attendees
+          .map((a) => a.user.id)
+          .filter((uid) => uid !== m.createdBy.id),
+      ),
+    );
     setSelectedClientUserIds(new Set());
     const sorted = [...m.agendaItems].sort(
       (a, b) => a.order - b.order || a.id.localeCompare(b.id),
@@ -321,10 +330,11 @@ export function MeetingFormDialog({
 
   const saveCreate = useMutation({
     mutationFn: async () => {
-      const allAttendeeIds = new Set([
+      const inviteeIds = new Set([
         ...selectedAttendeeIds,
         ...selectedClientUserIds,
       ]);
+      if (sessionUserId) inviteeIds.delete(sessionUserId);
       const res = await api.post<{ id: string }>("/api/meetings", {
         title: title.trim(),
         description: description.trim() || undefined,
@@ -337,7 +347,8 @@ export function MeetingFormDialog({
         clientId: isClientMeeting && clientId ? clientId : null,
         projectIds:
           selectedProjectIds.size > 0 ? [...selectedProjectIds] : undefined,
-        attendeeIds: allAttendeeIds.size > 0 ? [...allAttendeeIds] : undefined,
+        attendeeIds:
+          inviteeIds.size > 0 ? [...inviteeIds] : undefined,
       });
       const id = res.data.id;
       for (const row of agendaRows) {
@@ -357,10 +368,12 @@ export function MeetingFormDialog({
   const saveEdit = useMutation({
     mutationFn: async () => {
       if (!meetingId) return;
-      const allAttendeeIds = new Set([
+      const creatorId = detailQ.data?.createdBy.id;
+      const inviteeIds = new Set([
         ...selectedAttendeeIds,
         ...selectedClientUserIds,
       ]);
+      if (creatorId) inviteeIds.delete(creatorId);
       await api.patch(`/api/meetings/${meetingId}`, {
         title: title.trim(),
         description: description.trim() || undefined,
@@ -372,7 +385,7 @@ export function MeetingFormDialog({
         location: location.trim() || null,
         clientId: isClientMeeting && clientId ? clientId : null,
         projectIds: [...selectedProjectIds],
-        attendeeIds: [...allAttendeeIds],
+        attendeeIds: [...inviteeIds],
       });
       for (const sid of initialAgendaServerIds.current) {
         if (!agendaRows.some((r) => r.id === sid)) {
@@ -724,6 +737,14 @@ export function MeetingFormDialog({
               </TabsContent>
 
               <TabsContent value="people" className="mt-0 space-y-4">
+                <p className="rounded-lg border border-sky-100 bg-sky-50/80 px-3 py-2 text-xs text-sky-900">
+                  <span className="font-medium">Pembuat rapat</span> otomatis
+                  tercatat dari akun Anda dan{" "}
+                  <span className="font-medium">
+                    tidak dicantumkan sebagai peserta undangan
+                  </span>
+                  .
+                </p>
                 <ChecklistBox label="Proyek terhubung">
                   {(projectsQ.data ?? []).length === 0 ? (
                     <p className="text-xs text-zinc-500">
@@ -750,7 +771,7 @@ export function MeetingFormDialog({
 
                 {isInternalUser && (
                   <ChecklistBox
-                    label="Peserta internal"
+                    label="Peserta undangan (internal)"
                     headerRight={
                       internalAttendeeOptions.length > 0 ? (
                         <Button
@@ -798,7 +819,7 @@ export function MeetingFormDialog({
                     label={
                       <span className="flex items-center gap-1.5">
                         <Building2 className="h-3.5 w-3.5 text-violet-600" />
-                        Peserta dari client
+                        Peserta undangan (client)
                       </span>
                     }
                     headerRight={

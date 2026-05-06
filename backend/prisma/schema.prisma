@@ -56,6 +56,7 @@ model User {
   github          String?
   timezone        String?   @default("Asia/Jakarta")
   lastLogin       DateTime?
+  deletedAt       DateTime?
 
   sessions              Session[]
   accounts              Account[]
@@ -86,6 +87,7 @@ model User {
   @@index([role])
   @@index([status])
   @@index([clientId])
+  @@index([deletedAt])
 }
 
 model Session {
@@ -149,6 +151,7 @@ model Client {
   status        String   @default("active")
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+  deletedAt     DateTime?
 
   projects Project[]
   users    User[]
@@ -180,6 +183,7 @@ model Project {
   createdById   String
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
 
   client       Client?          @relation(fields: [clientId], references: [id])
   parent       Project?         @relation("ProjectHierarchy", fields: [parentId], references: [id])
@@ -200,6 +204,7 @@ model Project {
   @@index([parentId])
   @@index([createdById])
   @@index([code])
+  @@index([deletedAt])
 }
 
 model ProjectMember {
@@ -227,12 +232,14 @@ model Sprint {
   retroNotes String?
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
+  deletedAt  DateTime?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   tasks   Task[]
 
   @@index([projectId])
   @@index([status])
+  @@index([projectId, deletedAt])
 }
 
 model Task {
@@ -258,6 +265,7 @@ model Task {
   pmReporterId  String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
 
   project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   reporter     User             @relation("TaskReporter", fields: [reporterId], references: [id])
@@ -272,6 +280,7 @@ model Task {
   dependedOnBy TaskDependency[] @relation("TaskDependency")
 
   @@index([projectId])
+  @@index([projectId, deletedAt])
   @@index([sprintId])
   @@index([status])
   @@index([priority])
@@ -301,6 +310,7 @@ model TaskAttachment {
   mimeType  String?
   size      Int?
   createdAt DateTime @default(now())
+  deletedAt DateTime?
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
@@ -314,6 +324,7 @@ model TaskComment {
   content   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  deletedAt DateTime?
 
   task         Task                    @relation(fields: [taskId], references: [id], onDelete: Cascade)
   attachments  TaskCommentAttachment[]
@@ -341,6 +352,7 @@ model TaskChecklist {
   text   String
   done   Boolean @default(false)
   order  Int     @default(0)
+  deletedAt DateTime?
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
@@ -352,6 +364,7 @@ model TaskDependency {
   taskId      String
   dependsOnId String
   type        String @default("blocks")
+  deletedAt   DateTime?
 
   task      Task @relation("TaskDependant", fields: [taskId], references: [id], onDelete: Cascade)
   dependsOn Task @relation("TaskDependency", fields: [dependsOnId], references: [id], onDelete: Cascade)
@@ -386,6 +399,7 @@ model Maintenance {
   resolutionNotes String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
 
   project      Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   assignee     User?                    @relation("MaintenanceAssignee", fields: [assignedTo], references: [id])
@@ -422,6 +436,7 @@ model MaintenanceAttachment {
   size          Int?
   uploadedBy    String?
   createdAt     DateTime @default(now())
+  deletedAt     DateTime?
 
   maintenance Maintenance @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
 
@@ -456,6 +471,7 @@ model Meeting {
   createdById        String
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+  deletedAt          DateTime?
 
   createdBy   User                @relation("MeetingCreator", fields: [createdById], references: [id])
   client      Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
@@ -498,6 +514,7 @@ model MeetingAgendaItem {
   text      String
   order     Int     @default(0)
   done      Boolean @default(false)
+  deletedAt DateTime?
 
   meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
 
@@ -528,6 +545,7 @@ model MeetingNotulensiAttachment {
   size        Int?
   uploadedBy  String?
   createdAt   DateTime @default(now())
+  deletedAt   DateTime?
 
   meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
 
@@ -544,6 +562,7 @@ model Discussion {
   pinned    Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  deletedAt DateTime?
 
   project     Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
   author      User                   @relation(fields: [authorId], references: [id])
@@ -563,6 +582,7 @@ model DiscussionReply {
   content      String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  deletedAt    DateTime?
 
   discussion  Discussion            @relation(fields: [discussionId], references: [id], onDelete: Cascade)
   author      User                  @relation(fields: [authorId], references: [id])
@@ -580,6 +600,7 @@ model DiscussionAttachment {
   mimeType     String?
   size         Int?
   createdAt    DateTime @default(now())
+  deletedAt    DateTime?
 
   discussion Discussion      @relation(fields: [discussionId], references: [id], onDelete: Cascade)
   reply      DiscussionReply? @relation(fields: [replyId], references: [id], onDelete: Cascade)
@@ -605,6 +626,7 @@ model Asset {
   image          String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
 
   assignedUser User? @relation(fields: [assignedTo], references: [id])
 
@@ -681,6 +703,7 @@ model Note {
   tags      String[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  deletedAt DateTime?
 
   owner  User        @relation("NoteOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   shares NoteShare[]
@@ -728,6 +751,7 @@ model NoteFolder {
   name      String
   color     String?
   createdAt DateTime @default(now())
+  deletedAt DateTime?
 
   @@index([userId])
 }

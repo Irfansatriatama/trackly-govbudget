@@ -21,25 +21,39 @@ let MeetingsService = class MeetingsService {
         this.prisma = prisma;
         this.activityLog = activityLog;
     }
-    meetingWhere(userId, role) {
-        if (role === 'admin' || role === 'pm')
-            return {};
+    meetingAccessWhere(userId, role) {
+        const active = { deletedAt: null };
+        if (role === 'admin')
+            return active;
         return {
-            OR: [
-                { createdById: userId },
-                { attendees: { some: { userId } } },
+            AND: [
+                active,
+                {
+                    OR: [
+                        { createdById: userId },
+                        { attendees: { some: { userId } } },
+                    ],
+                },
             ],
         };
     }
+    filterInviteeUserIds(inviteeIds, creatorId) {
+        const uniq = [...new Set(inviteeIds)].filter(Boolean);
+        return uniq.filter((id) => id !== creatorId);
+    }
     async list(userId, role, from, to) {
-        const where = this.meetingWhere(userId, role);
+        const parts = [
+            this.meetingAccessWhere(userId, role),
+        ];
         if (from || to) {
-            where.date = {};
-            if (from)
-                where.date.gte = new Date(from);
-            if (to)
-                where.date.lte = new Date(to);
+            parts.push({
+                date: {
+                    ...(from ? { gte: new Date(from) } : {}),
+                    ...(to ? { lte: new Date(to) } : {}),
+                },
+            });
         }
+        const where = parts.length === 1 ? parts[0] : { AND: parts };
         return this.prisma.meeting.findMany({
             where,
             orderBy: { date: 'asc' },
@@ -53,13 +67,19 @@ let MeetingsService = class MeetingsService {
                 status: true,
                 location: true,
                 projects: { select: { project: { select: { id: true, name: true } } } },
+                createdBy: {
+                    select: { id: true, name: true, image: true },
+                },
                 attendees: {
                     take: 8,
                     select: {
                         user: { select: { id: true, name: true, image: true } },
                     },
                 },
-                agendaItems: { select: { done: true } },
+                agendaItems: {
+                    where: { deletedAt: null },
+                    select: { done: true },
+                },
             },
         });
     }
@@ -68,6 +88,9 @@ let MeetingsService = class MeetingsService {
             throw new common_1.ForbiddenException();
         }
         return this.prisma.$transaction(async (tx) => {
+            const inviteeCreates = body.attendeeIds?.length
+                ? this.filterInviteeUserIds(body.attendeeIds, session.id)
+                : [];
             const m = await tx.meeting.create({
                 data: {
                     title: body.title,
@@ -85,9 +108,9 @@ let MeetingsService = class MeetingsService {
                             create: body.projectIds.map((projectId) => ({ projectId })),
                         }
                         : undefined,
-                    attendees: body.attendeeIds?.length
+                    attendees: inviteeCreates.length > 0
                         ? {
-                            create: body.attendeeIds.map((userId) => ({ userId })),
+                            create: inviteeCreates.map((userId) => ({ userId })),
                         }
                         : undefined,
                 },
@@ -104,15 +127,35 @@ let MeetingsService = class MeetingsService {
     }
     async getById(userId, role, id) {
         const m = await this.prisma.meeting.findFirst({
-            where: { id, ...this.meetingWhere(userId, role) },
+            where: { AND: [{ id }, this.meetingAccessWhere(userId, role)] },
             include: {
                 projects: { include: { project: true } },
-                attendees: { include: { user: { select: { id: true, name: true, image: true, role: true, clientId: true } } } },
-                agendaItems: { orderBy: { order: 'asc' } },
+                attendees: {
+                    include: {
+                        user: {
+                            select: {
+                                id: true,
+                                name: true,
+                                image: true,
+                                role: true,
+                                clientId: true,
+                            },
+                        },
+                    },
+                },
+                agendaItems: { where: { deletedAt: null }, orderBy: { order: 'asc' } },
                 actionItems: { orderBy: { id: 'asc' } },
-                createdBy: { select: { id: true, name: true } },
-                notulensiAttachments: true,
-                client: { select: { id: true, companyName: true, contactPerson: true, contactEmail: true, logo: true } },
+                createdBy: { select: { id: true, name: true, image: true } },
+                notulensiAttachments: { where: { deletedAt: null } },
+                client: {
+                    select: {
+                        id: true,
+                        companyName: true,
+                        contactPerson: true,
+                        contactEmail: true,
+                        logo: true,
+                    },
+                },
             },
         });
         if (!m)
@@ -126,6 +169,15 @@ let MeetingsService = class MeetingsService {
         }
         const projectIds = body.projectIds;
         const attendeeIds = body.attendeeIds;
+        const creatorRow = await this.prisma.meeting.findFirst({
+            where: {
+                AND: [{ id }, this.meetingAccessWhere(session.id, session.role)],
+            },
+            select: { createdById: true },
+        });
+        if (!creatorRow)
+            throw new common_1.NotFoundException();
+        const { createdById: meetingCreatorId } = creatorRow;
         return this.prisma.$transaction(async (tx) => {
             if (projectIds !== undefined) {
                 await tx.meetingProject.deleteMany({ where: { meetingId: id } });
@@ -136,10 +188,11 @@ let MeetingsService = class MeetingsService {
                 }
             }
             if (attendeeIds !== undefined) {
+                const invitees = this.filterInviteeUserIds(attendeeIds, meetingCreatorId);
                 await tx.meetingAttendee.deleteMany({ where: { meetingId: id } });
-                if (attendeeIds.length > 0) {
+                if (invitees.length > 0) {
                     await tx.meetingAttendee.createMany({
-                        data: attendeeIds.map((userId) => ({ meetingId: id, userId })),
+                        data: invitees.map((userId) => ({ meetingId: id, userId })),
                     });
                 }
             }
@@ -160,11 +213,24 @@ let MeetingsService = class MeetingsService {
         });
     }
     async remove(session, id) {
-        await this.getById(session.id, session.role, id);
+        const prev = await this.getById(session.id, session.role, id);
         if (session.role !== 'admin' && session.role !== 'pm') {
             throw new common_1.ForbiddenException();
         }
-        await this.prisma.meeting.delete({ where: { id } });
+        await this.prisma.$transaction(async (tx) => {
+            await tx.meeting.update({
+                where: { id },
+                data: { deletedAt: new Date() },
+            });
+            await this.activityLog.log(tx, {
+                entityType: 'meeting',
+                entityId: id,
+                entityName: prev.title,
+                action: 'deleted',
+                actor: { id: session.id, name: session.name },
+                metadata: { softDelete: true },
+            });
+        });
         return { ok: true };
     }
     async patchNotulensi(session, id, body) {
@@ -199,7 +265,7 @@ let MeetingsService = class MeetingsService {
     }
     async removeNotulensiAttachment(session, meetingId, attachmentId) {
         const row = await this.prisma.meetingNotulensiAttachment.findFirst({
-            where: { id: attachmentId, meetingId },
+            where: { id: attachmentId, meetingId, deletedAt: null },
         });
         if (!row)
             throw new common_1.NotFoundException();
@@ -207,8 +273,19 @@ let MeetingsService = class MeetingsService {
         if (session.role === 'viewer' || session.role === 'client') {
             throw new common_1.ForbiddenException();
         }
-        await this.prisma.meetingNotulensiAttachment.delete({
-            where: { id: attachmentId },
+        await this.prisma.$transaction(async (tx) => {
+            await tx.meetingNotulensiAttachment.update({
+                where: { id: attachmentId },
+                data: { deletedAt: new Date() },
+            });
+            await this.activityLog.log(tx, {
+                entityType: 'meeting_notulensi_attachment',
+                entityId: attachmentId,
+                entityName: row.name,
+                action: 'deleted',
+                actor: { id: session.id, name: session.name },
+                metadata: { softDelete: true, meetingId },
+            });
         });
         return { ok: true };
     }
@@ -218,7 +295,7 @@ let MeetingsService = class MeetingsService {
             throw new common_1.ForbiddenException();
         }
         const max = await this.prisma.meetingAgendaItem.aggregate({
-            where: { meetingId: id },
+            where: { meetingId: id, deletedAt: null },
             _max: { order: true },
         });
         return this.prisma.meetingAgendaItem.create({
@@ -231,7 +308,7 @@ let MeetingsService = class MeetingsService {
             throw new common_1.ForbiddenException();
         }
         const item = await this.prisma.meetingAgendaItem.findFirst({
-            where: { id: itemId, meetingId },
+            where: { id: itemId, meetingId, deletedAt: null },
         });
         if (!item)
             throw new common_1.NotFoundException();
@@ -246,11 +323,24 @@ let MeetingsService = class MeetingsService {
             throw new common_1.ForbiddenException();
         }
         const item = await this.prisma.meetingAgendaItem.findFirst({
-            where: { id: itemId, meetingId },
+            where: { id: itemId, meetingId, deletedAt: null },
         });
         if (!item)
             throw new common_1.NotFoundException();
-        await this.prisma.meetingAgendaItem.delete({ where: { id: itemId } });
+        await this.prisma.$transaction(async (tx) => {
+            await tx.meetingAgendaItem.update({
+                where: { id: itemId },
+                data: { deletedAt: new Date() },
+            });
+            await this.activityLog.log(tx, {
+                entityType: 'meeting_agenda_item',
+                entityId: itemId,
+                entityName: item.text.slice(0, 200),
+                action: 'deleted',
+                actor: { id: session.id, name: session.name },
+                metadata: { softDelete: true, meetingId },
+            });
+        });
         return { ok: true };
     }
     async addActionItem(session, meetingId, body) {

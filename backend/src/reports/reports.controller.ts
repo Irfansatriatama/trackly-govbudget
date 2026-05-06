@@ -96,6 +96,7 @@ export class ReportsController {
       'Content-Disposition',
       `attachment; filename="task-report-${safeCode}.pdf"`,
     );
-    res.send(Buffer.from(pdf));
+    const body = Buffer.isBuffer(pdf) ? pdf : Buffer.from(pdf);
+    res.send(body);
   }
 }

@@ -5,7 +5,7 @@ export async function recalcProjectProgress(
   projectId: string,
 ) {
   const tasks = await prisma.task.findMany({
-    where: { projectId },
+    where: { projectId, deletedAt: null },
     select: { status: true },
   });
   if (!tasks.length) {

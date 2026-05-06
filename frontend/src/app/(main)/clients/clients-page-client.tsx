@@ -15,7 +15,7 @@ import {
   User,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
 import {
@@ -34,6 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -97,6 +98,10 @@ import {
   userStatusLabel,
 } from "@/lib/user-status-badge";
 import { cn } from "@/lib/utils";
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 import { toast } from "sonner";
 
 type ClientRow = {
@@ -124,19 +129,9 @@ type ProjectRow = {
   coverColor?: string | null;
 };
 
-/** Human-facing ref (CLT-001 …) — order by createdAt on full list, stable per id */
-function buildClientDisplayCodeMap(clients: ClientRow[]): Map<string, string> {
-  const sorted = [...clients].sort((a, b) => {
-    const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-    const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-    if (ta !== tb) return ta - tb;
-    return a.id.localeCompare(b.id);
-  });
-  const map = new Map<string, string>();
-  sorted.forEach((c, i) => {
-    map.set(c.id, `CLT-${String(i + 1).padStart(3, "0")}`);
-  });
-  return map;
+/** Human-facing ref for list row (pagination order). */
+function formatClientOrdinal(n: number) {
+  return `CLT-${String(n).padStart(3, "0")}`;
 }
 
 const INDUSTRY_OPTIONS = [
@@ -249,6 +244,9 @@ export function ClientsPageClient() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [detailClient, setDetailClient] = useState<ClientRow | null>(null);
+  const [detailListOrdinal, setDetailListOrdinal] = useState<number | null>(
+    null,
+  );
   const [clientDetailTab, setClientDetailTab] = useState<
     "overview" | "portal-users"
   >("overview");
@@ -270,13 +268,60 @@ export function ClientsPageClient() {
   const [draftStatus, setDraftStatus] = useState<string>("");
   const [draftIndustry, setDraftIndustry] = useState<string>("");
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
+
   const q = useQuery({
-    queryKey: ["clients"],
+    queryKey: [
+      "clients",
+      "paged",
+      page,
+      pageSize,
+      search,
+      appliedStatus,
+      appliedIndustry,
+    ],
     queryFn: async () => {
-      const res = await api.get<ClientRow[]>("/api/clients");
+      const res = await api.get<{
+        data: ClientRow[];
+        meta: { total: number; page: number; take: number; pages: number };
+      }>("/api/clients", {
+        params: {
+          page: String(page),
+          take: String(pageSize),
+          ...(search.trim() ? { search: search.trim() } : {}),
+          ...(appliedStatus ? { status: appliedStatus } : {}),
+          ...(appliedIndustry ? { industry: appliedIndustry } : {}),
+        },
+      });
       return res.data;
     },
   });
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, appliedStatus, appliedIndustry, pageSize]);
+
+  const meta = q.data?.meta;
+  const rows = q.data?.data ?? [];
+  const total = meta?.total ?? 0;
+
+  useEffect(() => {
+    const p = meta?.pages ?? 1;
+    setPage((cur) => (cur > p ? Math.max(1, p) : cur));
+  }, [meta?.pages]);
+
+  function openClientDetail(c: ClientRow, listOrdinal: number) {
+    setDetailClient(c);
+    setDetailListOrdinal(listOrdinal);
+  }
+
+  function closeClientDetail() {
+    setDetailClient(null);
+    setDetailListOrdinal(null);
+  }
 
   const projectsQ = useQuery({
     queryKey: ["projects", "clients-detail"],
@@ -300,37 +345,6 @@ export function ClientsPageClient() {
 
   const filterCount =
     (appliedStatus ? 1 : 0) + (appliedIndustry ? 1 : 0);
-
-  const clientDisplayCodeMap = useMemo(
-    () => buildClientDisplayCodeMap(q.data ?? []),
-    [q.data],
-  );
-
-  function getClientDisplayCode(id: string) {
-    return clientDisplayCodeMap.get(id) ?? "CLT-???";
-  }
-
-  const filtered = useMemo(() => {
-    let rows = q.data ?? [];
-    const s = search.trim().toLowerCase();
-    if (s) {
-      rows = rows.filter(
-        (c) =>
-          c.companyName.toLowerCase().includes(s) ||
-          (c.contactEmail?.toLowerCase().includes(s) ?? false) ||
-          (c.contactPerson?.toLowerCase().includes(s) ?? false) ||
-          (c.industry?.toLowerCase().includes(s) ?? false) ||
-          (c.contactPhone?.toLowerCase().includes(s) ?? false),
-      );
-    }
-    if (appliedStatus) {
-      rows = rows.filter((c) => c.status === appliedStatus);
-    }
-    if (appliedIndustry) {
-      rows = rows.filter((c) => (c.industry ?? "") === appliedIndustry);
-    }
-    return rows;
-  }, [q.data, search, appliedStatus, appliedIndustry]);
 
   const linkedProjects = useMemo(() => {
     if (!detailClient || !projectsQ.data) return [];
@@ -468,8 +482,8 @@ export function ClientsPageClient() {
     onError: () => toast.error("Delete failed"),
   });
 
-  function renderClientCard(c: ClientRow) {
-    const displayCode = getClientDisplayCode(c.id);
+  function renderClientCard(c: ClientRow, listOrdinal: number) {
+    const displayCode = formatClientOrdinal(listOrdinal);
     return (
       <div
         key={c.id}
@@ -478,11 +492,11 @@ export function ClientsPageClient() {
           "group bg-card flex flex-col gap-3 rounded-xl border border-border p-5 shadow-sm transition-[transform,box-shadow] hover:-translate-y-0.5 hover:shadow-md",
           "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         )}
-        onClick={() => setDetailClient(c)}
+        onClick={() => openClientDetail(c, listOrdinal)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            setDetailClient(c);
+            openClientDetail(c, listOrdinal);
           }
         }}
         role="group"
@@ -642,9 +656,9 @@ export function ClientsPageClient() {
 
       <ActiveFilterChips items={chipItems} onRemove={removeChip} />
 
-      {filtered.length === 0 ? (
+      {total === 0 && !q.isFetching ? (
         <div className="text-muted-foreground rounded-xl border border-dashed py-16 text-center text-sm">
-          {q.data?.length ? (
+          {search.trim() || appliedStatus || appliedIndustry ? (
             "No clients match your filters"
           ) : (
             <div className="space-y-4">
@@ -658,120 +672,142 @@ export function ClientsPageClient() {
             </div>
           )}
         </div>
-      ) : viewMode === "card" ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-          {filtered.map((c) => renderClientCard(c))}
-        </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm ring-1 ring-foreground/10">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>Company</TableHead>
-                <TableHead>Contact</TableHead>
-                <TableHead>Industry</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="whitespace-nowrap">Since</TableHead>
-                <TableHead className="w-32 text-right" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.map((c) => (
-                <TableRow
-                  key={c.id}
-                  tabIndex={0}
-                  className={cn(
-                    "group border-b border-border/80 cursor-pointer outline-none hover:bg-muted/40",
-                    "focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                  )}
-                  onClick={() => setDetailClient(c)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setDetailClient(c);
-                    }
-                  }}
-                  aria-label={`${c.companyName}, ${getClientDisplayCode(c.id)}. Open details.`}
-                >
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <div className="border-border bg-muted flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md border text-xs font-semibold">
-                        {c.logo ? (
-                          <img
-                            src={c.logo}
-                            alt=""
-                            className="size-full object-cover"
-                          />
-                        ) : (
-                          companyInitials(c.companyName)
+        <>
+          {viewMode === "card" ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {rows.map((c, i) =>
+                renderClientCard(c, (page - 1) * pageSize + i + 1),
+              )}
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm ring-1 ring-foreground/10">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Company</TableHead>
+                    <TableHead>Contact</TableHead>
+                    <TableHead>Industry</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="whitespace-nowrap">Since</TableHead>
+                    <TableHead className="w-32 text-right" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((c, i) => {
+                    const ord = (page - 1) * pageSize + i + 1;
+                    const rowCode = formatClientOrdinal(ord);
+                    return (
+                      <TableRow
+                        key={c.id}
+                        tabIndex={0}
+                        className={cn(
+                          "group border-b border-border/80 cursor-pointer outline-none hover:bg-muted/40",
+                          "focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                         )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">{c.companyName}</p>
-                        <p className="text-muted-foreground font-mono text-[11px] tracking-wide">
-                          {getClientDisplayCode(c.id)}
-                        </p>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="max-w-[200px] space-y-0.5 text-sm">
-                      <p className="truncate font-medium">
-                        {c.contactPerson ?? "—"}
-                      </p>
-                      <p className="text-muted-foreground truncate text-xs">
-                        {c.contactEmail ?? "—"}
-                      </p>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground max-w-[160px] truncate">
-                    {c.industry ?? "—"}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={clientStatusBadgeVariant(c.status)}
-                      className="font-normal capitalize"
-                    >
-                      {statusLabel(c.status)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
-                    {fmtShortDate(c.createdAt)}
-                  </TableCell>
-                  <TableCell
-                    className="text-right"
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                  >
-                    <div className="flex justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                      {canMutate ? (
-                        <>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label="Edit client"
-                            onClick={() => openEdit(c)}
+                        onClick={() => openClientDetail(c, ord)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openClientDetail(c, ord);
+                          }
+                        }}
+                        aria-label={`${c.companyName}, ${rowCode}. Open details.`}
+                      >
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <div className="border-border bg-muted flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md border text-xs font-semibold">
+                              {c.logo ? (
+                                <img
+                                  src={c.logo}
+                                  alt=""
+                                  className="size-full object-cover"
+                                />
+                              ) : (
+                                companyInitials(c.companyName)
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate font-medium">
+                                {c.companyName}
+                              </p>
+                              <p className="text-muted-foreground font-mono text-[11px] tracking-wide">
+                                {rowCode}
+                              </p>
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="max-w-[200px] space-y-0.5 text-sm">
+                            <p className="truncate font-medium">
+                              {c.contactPerson ?? "—"}
+                            </p>
+                            <p className="text-muted-foreground truncate text-xs">
+                              {c.contactEmail ?? "—"}
+                            </p>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground max-w-[160px] truncate">
+                          {c.industry ?? "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={clientStatusBadgeVariant(c.status)}
+                            className="font-normal capitalize"
                           >
-                            <Pencil className="size-4" />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            className="text-destructive hover:text-destructive"
-                            aria-label="Delete client"
-                            onClick={() => setDeleteId(c.id)}
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </>
-                      ) : null}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+                            {statusLabel(c.status)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
+                          {fmtShortDate(c.createdAt)}
+                        </TableCell>
+                        <TableCell
+                          className="text-right"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                            {canMutate ? (
+                              <>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label="Edit client"
+                                  onClick={() => openEdit(c)}
+                                >
+                                  <Pencil className="size-4" />
+                                </Button>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  className="text-destructive hover:text-destructive"
+                                  aria-label="Delete client"
+                                  onClick={() => setDeleteId(c.id)}
+                                >
+                                  <Trash2 className="size-4" />
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm ring-1 ring-foreground/10">
+            <ListPaginationBar
+              total={total}
+              page={page}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+              disabled={q.isFetching}
+            />
+          </div>
+        </>
       )}
 
       <AlertDialog
@@ -877,7 +913,7 @@ export function ClientsPageClient() {
         open={!!detailClient}
         onOpenChange={(o) => {
           if (!o) {
-            setDetailClient(null);
+            closeClientDetail();
             setClientDetailTab("overview");
             setPortalUserDetail(null);
           }
@@ -960,7 +996,9 @@ export function ClientsPageClient() {
                           {detailClient.companyName}
                         </h2>
                         <p className="text-muted-foreground font-mono text-xs tracking-wide">
-                          {getClientDisplayCode(detailClient.id)}
+                          {detailListOrdinal != null
+                            ? formatClientOrdinal(detailListOrdinal)
+                            : `REF-${detailClient.id.slice(-6)}`}
                         </p>
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge
@@ -1202,7 +1240,7 @@ export function ClientsPageClient() {
                   variant="outline"
                   className="min-h-10 w-full px-5 sm:w-auto"
                   onClick={() => {
-                    setDetailClient(null);
+                    closeClientDetail();
                     setClientDetailTab("overview");
                     setPortalUserDetail(null);
                   }}
@@ -1215,7 +1253,7 @@ export function ClientsPageClient() {
                     className="min-h-10 w-full gap-2 px-5 sm:w-auto"
                     onClick={() => {
                       const c = detailClient;
-                      setDetailClient(null);
+                      closeClientDetail();
                       setClientDetailTab("overview");
                       setPortalUserDetail(null);
                       openEdit(c);

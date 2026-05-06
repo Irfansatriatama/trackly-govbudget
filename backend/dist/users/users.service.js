@@ -13,6 +13,7 @@ exports.UsersService = void 0;
 const common_1 = require("@nestjs/common");
 const client_1 = require("@prisma/client");
 const prisma_service_1 = require("../prisma/prisma.service");
+const list_pagination_1 = require("../common/list-pagination");
 const auth_1 = require("../auth/auth");
 const crypto_1 = require("better-auth/crypto");
 const user_import_util_1 = require("./user-import.util");
@@ -65,7 +66,7 @@ let UsersService = class UsersService {
         if (u?.role !== 'client')
             return;
         const projects = await this.prisma.project.findMany({
-            where: { clientId },
+            where: { clientId, deletedAt: null },
             select: { id: true },
         });
         if (projects.length === 0)
@@ -91,9 +92,50 @@ let UsersService = class UsersService {
     async list(actorRole) {
         this.assertAdminOrPm(actorRole);
         return this.prisma.user.findMany({
+            where: { deletedAt: null },
             select: userSelect,
             orderBy: { name: 'asc' },
         });
+    }
+    async listPaged(actorRole, q) {
+        this.assertAdminOrPm(actorRole);
+        const page = (0, list_pagination_1.parseListPage)(q.page);
+        const take = (0, list_pagination_1.parseListPageSize)(q.take);
+        const parts = [{ deletedAt: null }];
+        if (q.role?.trim()) {
+            parts.push({ role: q.role.trim() });
+        }
+        if (q.status?.trim()) {
+            parts.push({ status: q.status.trim() });
+        }
+        const s = q.search?.trim();
+        if (s) {
+            parts.push({
+                OR: [
+                    { name: { contains: s, mode: 'insensitive' } },
+                    { email: { contains: s, mode: 'insensitive' } },
+                    { username: { contains: s, mode: 'insensitive' } },
+                    { department: { contains: s, mode: 'insensitive' } },
+                    { position: { contains: s, mode: 'insensitive' } },
+                    { campus: { contains: s, mode: 'insensitive' } },
+                    { faculty: { contains: s, mode: 'insensitive' } },
+                    { major: { contains: s, mode: 'insensitive' } },
+                    { angkatan: { contains: s, mode: 'insensitive' } },
+                ],
+            });
+        }
+        const where = parts.length === 1 ? parts[0] : { AND: parts };
+        const [total, data] = await this.prisma.$transaction([
+            this.prisma.user.count({ where }),
+            this.prisma.user.findMany({
+                where,
+                select: userSelect,
+                orderBy: { name: 'asc' },
+                skip: (page - 1) * take,
+                take,
+            }),
+        ]);
+        return { data, meta: (0, list_pagination_1.buildListMeta)(total, page, take) };
     }
     async listByClientId(actorRole, clientId) {
         this.assertAdminOrPm(actorRole);
@@ -104,7 +146,7 @@ let UsersService = class UsersService {
         if (!cl)
             throw new common_1.NotFoundException('Client not found');
         return this.prisma.user.findMany({
-            where: { clientId },
+            where: { clientId, deletedAt: null },
             select: userSelect,
             orderBy: { name: 'asc' },
         });
@@ -188,8 +230,8 @@ let UsersService = class UsersService {
         if (actorRole !== 'admin' && actorId !== id) {
             throw new common_1.ForbiddenException();
         }
-        const u = await this.prisma.user.findUnique({
-            where: { id },
+        const u = await this.prisma.user.findFirst({
+            where: { id, deletedAt: null },
             select: { ...userSelect, bio: true, linkedin: true, github: true, timezone: true },
         });
         if (!u)
@@ -209,12 +251,27 @@ let UsersService = class UsersService {
         if (dto.clientId !== undefined && actorRole !== 'admin') {
             delete dto.clientId;
         }
-        const existing = await this.prisma.user.findUnique({
-            where: { id },
+        const existing = await this.prisma.user.findFirst({
+            where: { id, deletedAt: null },
             select: { role: true, clientId: true },
         });
         if (!existing)
             throw new common_1.NotFoundException();
+        let nextUsername = undefined;
+        if (dto.username !== undefined) {
+            const un = dto.username.trim().toLowerCase();
+            if (!un) {
+                throw new common_1.BadRequestException('Username cannot be empty');
+            }
+            const taken = await this.prisma.user.findFirst({
+                where: { username: un, id: { not: id }, deletedAt: null },
+                select: { id: true },
+            });
+            if (taken) {
+                throw new common_1.BadRequestException('Username already taken');
+            }
+            nextUsername = un;
+        }
         const nextRole = actorRole === 'admin' && dto.role !== undefined
             ? dto.role
             : existing.role;
@@ -246,6 +303,7 @@ let UsersService = class UsersService {
             data: {
                 email: dto.email,
                 name: dto.name,
+                ...(nextUsername !== undefined ? { username: nextUsername } : {}),
                 phoneNumber: dto.phoneNumber,
                 company: resolvedCompany !== undefined
                     ? resolvedCompany
@@ -299,6 +357,12 @@ let UsersService = class UsersService {
     }
     async updateStatus(actorRole, id, body) {
         this.assertAdmin(actorRole);
+        const row = await this.prisma.user.findFirst({
+            where: { id, deletedAt: null },
+            select: { id: true },
+        });
+        if (!row)
+            throw new common_1.NotFoundException();
         return this.prisma.user.update({
             where: { id },
             data: { status: body.status },
@@ -307,7 +371,19 @@ let UsersService = class UsersService {
     }
     async remove(actorRole, id) {
         this.assertAdmin(actorRole);
-        await this.prisma.user.delete({ where: { id } });
+        const row = await this.prisma.user.findFirst({
+            where: { id, deletedAt: null },
+            select: { id: true },
+        });
+        if (!row)
+            throw new common_1.NotFoundException();
+        await this.prisma.$transaction([
+            this.prisma.session.deleteMany({ where: { userId: id } }),
+            this.prisma.user.update({
+                where: { id },
+                data: { deletedAt: new Date() },
+            }),
+        ]);
         return { ok: true };
     }
     getImportTemplateXlsx() {

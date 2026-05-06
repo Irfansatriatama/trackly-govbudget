@@ -12,6 +12,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.CreateTaskDto = void 0;
 const class_transformer_1 = require("class-transformer");
 const class_validator_1 = require("class-validator");
+const task_types_1 = require("../task-types");
 class CreateTaskDto {
     projectId;
     title;
@@ -48,7 +49,7 @@ __decorate([
 ], CreateTaskDto.prototype, "description", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),
-    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.IsIn)([...task_types_1.TASK_TYPES]),
     __metadata("design:type", String)
 ], CreateTaskDto.prototype, "type", void 0);
 __decorate([

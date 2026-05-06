@@ -7,6 +7,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { assertProjectAccess } from '../lib/project-access';
+import { parseListPage, parseListPageSize } from '../common/list-pagination';
 
 const listSelectLimited = {
   id: true,
@@ -19,7 +20,11 @@ const listSelectLimited = {
   assignedDate: true,
   assignedTo: true,
   picDevs: { select: { user: { select: { id: true, name: true } } } },
-  _count: { select: { attachments: true } },
+  _count: {
+    select: {
+      attachments: { where: { deletedAt: null } },
+    },
+  },
 } as const;
 
 const listSelectFull = {
@@ -113,7 +118,9 @@ export class MaintenanceService {
       assignedTo?: string;
     },
   ): Prisma.MaintenanceWhereInput {
-    const parts: Prisma.MaintenanceWhereInput[] = [{ projectId: q.projectId }];
+    const parts: Prisma.MaintenanceWhereInput[] = [
+      { projectId: q.projectId, deletedAt: null },
+    ];
     if (q.status) parts.push({ status: q.status });
     if (q.severity && !this.isLimitedMaintenanceRole(role)) {
       parts.push({ severity: q.severity });
@@ -139,6 +146,7 @@ export class MaintenanceService {
     const row = await this.prisma.maintenance.findFirst({
       where: {
         id: maintenanceId,
+        deletedAt: null,
         OR: [
           { assignedTo: userId },
           { picDevs: { some: { userId } } },
@@ -162,8 +170,8 @@ export class MaintenanceService {
     },
   ) {
     await assertProjectAccess(this.prisma, userId, role, q.projectId);
-    const page = Math.max(1, parseInt(q.page || '1', 10) || 1);
-    const take = Math.min(100, Math.max(1, parseInt(q.take || '50', 10) || 50));
+    const page = parseListPage(q.page);
+    const take = parseListPageSize(q.take);
     const where = this.buildMaintenanceListWhere(userId, role, q);
     const select = this.isLimitedMaintenanceRole(role)
       ? listSelectLimited
@@ -250,14 +258,14 @@ export class MaintenanceService {
   }
 
   async getById(userId: string, role: string, id: string) {
-    const m = await this.prisma.maintenance.findUnique({
-      where: { id },
+    const m = await this.prisma.maintenance.findFirst({
+      where: { id, deletedAt: null },
       include: {
         picDevs: {
           include: { user: { select: { id: true, name: true, image: true } } },
         },
         assignee: { select: { id: true, name: true } },
-        attachments: true,
+        attachments: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
         activityLogs: { orderBy: { at: 'desc' }, take: 50 },
       },
     });
@@ -272,8 +280,8 @@ export class MaintenanceService {
     id: string,
     body: Record<string, unknown>,
   ) {
-    const m = await this.prisma.maintenance.findUnique({
-      where: { id },
+    const m = await this.prisma.maintenance.findFirst({
+      where: { id, deletedAt: null },
       select: { projectId: true, title: true, status: true },
     });
     if (!m) throw new NotFoundException();
@@ -346,7 +354,7 @@ export class MaintenanceService {
             },
           },
           assignee: { select: { id: true, name: true } },
-          attachments: true,
+          attachments: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' } },
         },
       });
       const newStatus = body.status as string | undefined;
@@ -381,8 +389,8 @@ export class MaintenanceService {
     maintenanceId: string,
     body: { url: string; name: string; mimeType?: string; size?: number },
   ) {
-    const m = await this.prisma.maintenance.findUnique({
-      where: { id: maintenanceId },
+    const m = await this.prisma.maintenance.findFirst({
+      where: { id: maintenanceId, deletedAt: null },
       select: { projectId: true },
     });
     if (!m) throw new NotFoundException();
@@ -408,12 +416,12 @@ export class MaintenanceService {
   }
 
   async removeAttachment(
-    session: { id: string; role: string },
+    session: { id: string; name: string; role: string },
     maintenanceId: string,
     attachmentId: string,
   ) {
     const a = await this.prisma.maintenanceAttachment.findFirst({
-      where: { id: attachmentId, maintenanceId },
+      where: { id: attachmentId, maintenanceId, deletedAt: null },
       include: { maintenance: { select: { projectId: true } } },
     });
     if (!a) throw new NotFoundException();
@@ -431,21 +439,52 @@ export class MaintenanceService {
       session.role,
       maintenanceId,
     );
-    await this.prisma.maintenanceAttachment.delete({ where: { id: attachmentId } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.maintenanceAttachment.update({
+        where: { id: attachmentId },
+        data: { deletedAt: new Date() },
+      });
+      await this.activityLog.log(tx, {
+        projectId: a.maintenance.projectId,
+        entityType: 'maintenance_attachment',
+        entityId: attachmentId,
+        entityName: a.name,
+        action: 'deleted',
+        actor: { id: session.id, name: session.name },
+        metadata: { softDelete: true, maintenanceId },
+      });
+    });
     return { ok: true };
   }
 
-  async remove(session: { id: string; role: string }, id: string) {
-    const m = await this.prisma.maintenance.findUnique({
-      where: { id },
-      select: { projectId: true },
+  async remove(
+    session: { id: string; name: string; role: string },
+    id: string,
+  ) {
+    const m = await this.prisma.maintenance.findFirst({
+      where: { id, deletedAt: null },
+      select: { projectId: true, title: true },
     });
     if (!m) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, m.projectId);
     if (session.role !== 'admin' && session.role !== 'pm') {
       throw new ForbiddenException();
     }
-    await this.prisma.maintenance.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.maintenance.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+      await this.activityLog.log(tx, {
+        projectId: m.projectId,
+        entityType: 'maintenance',
+        entityId: id,
+        entityName: m.title,
+        action: 'deleted',
+        actor: { id: session.id, name: session.name },
+        metadata: { softDelete: true },
+      });
+    });
     return { ok: true };
   }
 
@@ -487,7 +526,7 @@ export class MaintenanceService {
     const search = q.search?.trim().toLowerCase() ?? '';
 
     const tickets = await this.prisma.maintenance.findMany({
-      where: { projectId: { in: projectIds } },
+      where: { projectId: { in: projectIds }, deletedAt: null },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -632,7 +671,10 @@ export class MaintenanceService {
       throw new ForbiddenException();
     }
     const limited = this.isLimitedMaintenanceRole(role);
-    const where: Prisma.MaintenanceWhereInput = { projectId: q.projectId };
+    const where: Prisma.MaintenanceWhereInput = {
+      projectId: q.projectId,
+      deletedAt: null,
+    };
     if (q.status) where.status = q.status;
     if (q.priority) where.priority = q.priority;
     if (q.type) where.type = q.type;

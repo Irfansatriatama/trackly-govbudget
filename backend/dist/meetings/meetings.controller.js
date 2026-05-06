@@ -31,7 +31,11 @@ let MeetingsController = class MeetingsController {
         return this.meetings.addNotulensiAttachment({ id: session.user.id, role: session.user.role }, id, body);
     }
     removeNotulensiAttachment(session, id, attachmentId) {
-        return this.meetings.removeNotulensiAttachment({ id: session.user.id, role: session.user.role }, id, attachmentId);
+        return this.meetings.removeNotulensiAttachment({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, attachmentId);
     }
     get(session, id) {
         return this.meetings.getById(session.user.id, session.user.role, id);
@@ -44,7 +48,11 @@ let MeetingsController = class MeetingsController {
         }, id, body);
     }
     remove(session, id) {
-        return this.meetings.remove({ id: session.user.id, role: session.user.role }, id);
+        return this.meetings.remove({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id);
     }
     notulensi(session, id, body) {
         return this.meetings.patchNotulensi({ id: session.user.id, role: session.user.role }, id, body);
@@ -56,7 +64,11 @@ let MeetingsController = class MeetingsController {
         return this.meetings.patchAgenda({ id: session.user.id, role: session.user.role }, id, itemId, body);
     }
     deleteAgenda(session, id, itemId) {
-        return this.meetings.deleteAgendaItem({ id: session.user.id, role: session.user.role }, id, itemId);
+        return this.meetings.deleteAgendaItem({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, itemId);
     }
     addAction(session, id, body) {
         return this.meetings.addActionItem({ id: session.user.id, role: session.user.role }, id, body);

@@ -4,13 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   ChevronDownIcon,
   X,
   Paperclip,
   HelpCircle,
+  Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -25,6 +26,16 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -44,6 +55,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { TASK_TYPE_OPTIONS } from "@/lib/task-types";
 
 const TASK_FORM_STATUS_ITEMS = [
   { value: "backlog", label: "Backlog" },
@@ -76,13 +88,7 @@ const TASK_FORM_PRIORITY_ITEMS = [
   { value: "critical", label: "Critical", color: "text-red-600" },
 ];
 
-const TASK_FORM_TYPE_ITEMS = [
-  { value: "task", label: "Task" },
-  { value: "bug", label: "Bug" },
-  { value: "story", label: "Story" },
-  { value: "enhancement", label: "Enhancement" },
-  { value: "epic", label: "Epic" },
-];
+const TASK_FORM_TYPE_ITEMS = TASK_TYPE_OPTIONS;
 
 const schema = z.object({
   title: z.string().min(1, "Judul wajib"),
@@ -215,7 +221,11 @@ export function TaskFormSheet({
   onSuccess,
 }: Props) {
   const qc = useQueryClient();
-  const { isPending: sessionPending } = useSession();
+  const { data: session, isPending: sessionPending } = useSession();
+  const workspaceRole =
+    ((session?.user as { role?: string } | undefined)?.role ?? "").toLowerCase();
+  const canDeleteTask =
+    mode === "edit" && !!taskId && (workspaceRole === "admin" || workspaceRole === "pm");
 
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
@@ -225,6 +235,7 @@ export function TaskFormSheet({
   const [depSearch, setDepSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
   const submitLockRef = useRef(false);
 
   const form = useForm<Values>({
@@ -273,7 +284,7 @@ export function TaskFormSheet({
   const tasksPickQ = useQuery({
     queryKey: ["tasks", projectId, "pick"],
     queryFn: async () => {
-      const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", { params: { projectId, page: "1", take: "300" } });
+      const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", { params: { projectId, page: "1", take: "2000", kanban: "1" } });
       return res.data.data;
     },
     enabled: formReady,
@@ -382,7 +393,8 @@ export function TaskFormSheet({
   }, [clientMembers, mode, taskDetail?.clientUserId, taskDetail?.clientUser]);
 
   function getTaskLabel(t: TaskPickRow) {
-    if (t.taskNumber && t.project?.code) return `${t.project.code}-${String(t.taskNumber).padStart(3, "0")} — ${t.title}`;
+    if (t.taskNumber && t.project?.code)
+      return `${t.project.code}-${String(t.taskNumber).padStart(4, "0")} — ${t.title}`;
     return t.title;
   }
 
@@ -494,10 +506,32 @@ export function TaskFormSheet({
     }
   }
 
+  const deleteTaskM = useMutation({
+    mutationFn: async () => {
+      if (!taskId) throw new Error("no task");
+      await api.delete(`/api/tasks/${taskId}`);
+    },
+    onSuccess: () => {
+      setDeleteTaskOpen(false);
+      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      void qc.invalidateQueries({ queryKey: ["task", taskId ?? ""] });
+      toast.success("Tugas dihapus");
+      onOpenChange(false);
+      onSuccess?.();
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+        "Gagal menghapus tugas";
+      toast.error(msg);
+    },
+  });
+
   const isEditLoading = mode === "edit" && !!taskId && taskLoading && !taskDetail;
   const currentStatus = form.watch("status") || "backlog";
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[92vh] w-full max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" showCloseButton={false}>
 
@@ -903,8 +937,26 @@ export function TaskFormSheet({
         </div>
 
         {/* Footer — reset DialogFooter -mx/-mb so buttons are not flush with dialog edge */}
-        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 rounded-b-xl border-t border-zinc-100 bg-zinc-50/60 px-7 py-4 pb-5 sm:flex-row sm:justify-end">
-          <div className="flex w-full items-center justify-end gap-2">
+        <DialogFooter className="mx-0 mb-0 shrink-0 gap-2 rounded-b-xl border-t border-zinc-100 bg-zinc-50/60 px-7 py-4 pb-5 sm:flex-row sm:justify-between">
+          <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex justify-center sm:justify-start">
+              {canDeleteTask ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-red-600 hover:border-red-200 hover:bg-red-50"
+                  disabled={busy || isEditLoading}
+                  onClick={() => setDeleteTaskOpen(true)}
+                >
+                  <Trash2 className="mr-1.5 size-3.5" />
+                  Hapus tugas
+                </Button>
+              ) : (
+                <span />
+              )}
+            </div>
+            <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
             <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={busy}>
               Batal
             </Button>
@@ -916,9 +968,31 @@ export function TaskFormSheet({
                 </span>
               ) : mode === "create" ? "Buat Tugas" : "Simpan Perubahan"}
             </Button>
+            </div>
           </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <AlertDialog open={deleteTaskOpen} onOpenChange={setDeleteTaskOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Hapus tugas?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Tugas akan disembunyikan dari papan dan backlog (soft delete). Nomor tugas tampilan akan diurutkan ulang. Tercatat di audit trail.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Batal</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-red-600 text-white hover:bg-red-600/90"
+            disabled={deleteTaskM.isPending || !taskId}
+            onClick={() => deleteTaskM.mutate()}
+          >
+            {deleteTaskM.isPending ? "Menghapus…" : "Hapus"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

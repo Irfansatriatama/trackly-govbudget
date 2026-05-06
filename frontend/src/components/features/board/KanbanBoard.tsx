@@ -21,14 +21,20 @@ import {
   Bug,
   Calendar,
   CheckSquare,
+  Database,
   Layers,
   MessageSquare,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
   Zap,
+  LifeBuoy,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { taskTypeLabel } from "@/lib/task-types";
 import {
   BOARD_MAIN_PIPELINE,
   BOARD_PARKING_LOT,
@@ -44,7 +50,7 @@ export type KanbanTask = {
   id: string;
   /** Nomor urut per proyek (bukan `id` internal). */
   taskNumber?: number;
-  project?: { id: string; code: string } | null;
+  project?: { id: string; code: string; name?: string } | null;
   title: string;
   status: string;
   priority: string;
@@ -78,17 +84,15 @@ const TASK_TYPE_ICONS: Record<string, typeof CheckSquare> = {
   enhancement: Zap,
   epic: Layers,
   task: CheckSquare,
+  new_feature: Sparkles,
+  adjustment: SlidersHorizontal,
+  troubleshooting: LifeBuoy,
+  inject_data: Database,
+  data_update: RefreshCw,
 };
 
 function typeLabel(type: string) {
-  const m: Record<string, string> = {
-    story: "Story",
-    task: "Task",
-    bug: "Bug",
-    enhancement: "Enhancement",
-    epic: "Epic",
-  };
-  return m[type] ?? type;
+  return taskTypeLabel(type);
 }
 
 function priorityOrder(p: string): number {
@@ -158,9 +162,19 @@ function priorityBorderClass(priority: string) {
   }
 }
 
-function BoardTaskDragPreview({ task }: { task: KanbanTask }) {
+function BoardTaskDragPreview({
+  task,
+  showProjectOnCard,
+}: {
+  task: KanbanTask;
+  showProjectOnCard?: boolean;
+}) {
   const TypeIc = TASK_TYPE_ICONS[task.type] ?? CheckSquare;
   const pri = task.priority || "medium";
+  const projectLabel =
+    showProjectOnCard && (task.project?.name?.trim() || task.project?.code)
+      ? (task.project?.name?.trim() || task.project?.code)
+      : null;
   return (
     <div
       className={cn(
@@ -189,6 +203,17 @@ function BoardTaskDragPreview({ task }: { task: KanbanTask }) {
         </span>
       </div>
       <p className="line-clamp-2 font-medium text-zinc-900">{task.title}</p>
+      {projectLabel ? (
+        <p className="mt-2 truncate text-[11px] font-medium text-zinc-600">
+          {projectLabel}
+          {task.project?.name?.trim() && task.project.code ? (
+            <span className="font-normal text-zinc-400">
+              {" "}
+              ({task.project.code})
+            </span>
+          ) : null}
+        </p>
+      ) : null}
       <p className="mt-2 font-mono text-[10px] font-medium tracking-wide text-zinc-500">
         {formatKanbanTaskPublicId(task)}
       </p>
@@ -266,10 +291,12 @@ function BoardTaskCard({
   task,
   readOnly,
   onOpen,
+  showProjectOnCard,
 }: {
   task: KanbanTask;
   readOnly?: boolean;
   onOpen?: (id: string) => void;
+  showProjectOnCard?: boolean;
 }) {
   const skipClickRef = useRef(false);
   useDndMonitor({
@@ -314,6 +341,10 @@ function BoardTaskCard({
   const showAssignees = assignees.slice(0, 3);
   const extraA = Math.max(0, assignees.length - 3);
   const firstName = assignees[0]?.user?.name ?? "Unassigned";
+  const projectLabel =
+    showProjectOnCard && (task.project?.name?.trim() || task.project?.code)
+      ? (task.project?.name?.trim() || task.project?.code)
+      : null;
 
   return (
     <div
@@ -365,6 +396,24 @@ function BoardTaskCard({
       <p className="mb-2 line-clamp-3 text-sm font-medium leading-snug text-zinc-900">
         {task.title}
       </p>
+      {projectLabel ? (
+        <p
+          className="mb-2 truncate text-[11px] font-medium text-zinc-600"
+          title={
+            task.project?.name && task.project.code
+              ? `${task.project.name} (${task.project.code})`
+              : projectLabel
+          }
+        >
+          {projectLabel}
+          {task.project?.name?.trim() && task.project.code ? (
+            <span className="font-normal text-zinc-400">
+              {" "}
+              ({task.project.code})
+            </span>
+          ) : null}
+        </p>
+      ) : null}
       {task.tags?.length ? (
         <div className="mb-2 flex flex-wrap gap-1">
           {task.tags.slice(0, 3).map((tag) => (
@@ -461,6 +510,8 @@ type Props = {
   readOnly?: boolean;
   swimlaneMode?: boolean;
   onOpenTask?: (taskId: string) => void;
+  /** Tampilkan nama (+ kode) proyek di kartu — dipakai di My tasks lintas proyek. */
+  showProjectOnCard?: boolean;
 };
 
 export function KanbanBoard({
@@ -469,6 +520,7 @@ export function KanbanBoard({
   readOnly,
   swimlaneMode = false,
   onOpenTask,
+  showProjectOnCard = false,
 }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -569,6 +621,7 @@ export function KanbanBoard({
                   task={t}
                   readOnly={readOnly}
                   onOpen={onOpenTask}
+                  showProjectOnCard={showProjectOnCard}
                 />
               ))}
             </BoardColumnShell>
@@ -601,6 +654,7 @@ export function KanbanBoard({
                   task={t}
                   readOnly={readOnly}
                   onOpen={onOpenTask}
+                  showProjectOnCard={showProjectOnCard}
                 />
               ))}
             </BoardColumnShell>
@@ -714,6 +768,7 @@ export function KanbanBoard({
                                 task={t}
                                 readOnly={readOnly}
                                 onOpen={onOpenTask}
+                                showProjectOnCard={showProjectOnCard}
                               />
                             ))}
                           </BoardColumnShell>
@@ -739,7 +794,10 @@ export function KanbanBoard({
 
       <DragOverlay dropAnimation={null}>
         {activeTask ? (
-          <BoardTaskDragPreview task={activeTask} />
+          <BoardTaskDragPreview
+            task={activeTask}
+            showProjectOnCard={showProjectOnCard}
+          />
         ) : null}
       </DragOverlay>
     </DndContext>

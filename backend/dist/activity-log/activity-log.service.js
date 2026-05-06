@@ -19,21 +19,32 @@ let ActivityLogReadService = class ActivityLogReadService {
         this.prisma = prisma;
     }
     async list(userId, role, q) {
+        const p = Math.max(1, parseInt(q.page || '1', 10) || 1);
+        const t = Math.min(100, Math.max(1, parseInt(q.take || '50', 10) || 50));
+        const where = {};
         const projectIdTrim = q.projectId?.trim() || '';
         if (projectIdTrim) {
             await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectIdTrim);
             if (role === 'viewer' || role === 'client') {
                 throw new common_1.ForbiddenException();
             }
-        }
-        else if (role !== 'admin') {
-            throw new common_1.ForbiddenException('projectId is required');
-        }
-        const p = Math.max(1, parseInt(q.page || '1', 10) || 1);
-        const t = Math.min(100, Math.max(1, parseInt(q.take || '50', 10) || 50));
-        const where = {};
-        if (projectIdTrim)
             where.projectId = projectIdTrim;
+        }
+        else {
+            if (role === 'viewer' || role === 'client') {
+                throw new common_1.ForbiddenException();
+            }
+            if (role !== 'admin') {
+                const memberProjectIds = (await this.prisma.projectMember.findMany({
+                    where: { userId },
+                    select: { projectId: true },
+                })).map((m) => m.projectId);
+                if (memberProjectIds.length === 0) {
+                    return { data: [], meta: { total: 0, page: p, take: t } };
+                }
+                where.projectId = { in: memberProjectIds };
+            }
+        }
         const typesCsv = q.entityTypes?.trim();
         if (typesCsv) {
             const parts = typesCsv
@@ -80,6 +91,7 @@ let ActivityLogReadService = class ActivityLogReadService {
                     metadata: true,
                     createdAt: true,
                     actor: { select: { id: true, name: true, image: true } },
+                    project: { select: { id: true, name: true, code: true } },
                 },
             }),
         ]);

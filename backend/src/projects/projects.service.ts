@@ -1,6 +1,11 @@
 import { randomBytes } from 'crypto';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, ProjectRole } from '@prisma/client';
+import {
+  buildListMeta,
+  parseListPage,
+  parseListPageSize,
+} from '../common/list-pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { assertProjectAccess } from '../lib/project-access';
@@ -132,8 +137,9 @@ export class ProjectsService {
   async list(userId: string, role: string) {
     const where =
       role === 'admin'
-        ? {}
+        ? { deletedAt: null }
         : {
+            deletedAt: null,
             members: { some: { userId } },
           };
     const rows = await this.prisma.project.findMany({
@@ -160,6 +166,82 @@ export class ProjectsService {
       const t = stats.get(r.id) ?? { taskDone: 0, taskTotal: 0 };
       return { ...r, taskDone: t.taskDone, taskTotal: t.taskTotal };
     });
+  }
+
+  async listPaged(
+    userId: string,
+    role: string,
+    q: {
+      page?: string;
+      take?: string;
+      search?: string;
+      status?: string;
+      phase?: string;
+      clientId?: string;
+    },
+  ) {
+    const page = parseListPage(q.page);
+    const take = parseListPageSize(q.take);
+
+    const accessible: Prisma.ProjectWhereInput =
+      role === 'admin'
+        ? { deletedAt: null }
+        : { deletedAt: null, members: { some: { userId } } };
+
+    const clauses: Prisma.ProjectWhereInput[] = [accessible];
+
+    if (q.status?.trim()) {
+      clauses.push({ status: q.status.trim() });
+    }
+    if (q.phase?.trim()) {
+      clauses.push({ phase: q.phase.trim() });
+    }
+    if (q.clientId?.trim()) {
+      clauses.push({ clientId: q.clientId.trim() });
+    }
+    const s = q.search?.trim();
+    if (s) {
+      clauses.push({
+        OR: [
+          { name: { contains: s, mode: 'insensitive' } },
+          { code: { contains: s, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    const where: Prisma.ProjectWhereInput =
+      clauses.length === 1 ? clauses[0]! : { AND: clauses };
+
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.project.count({ where }),
+      this.prisma.project.findMany({
+        where,
+        select: {
+          ...cardSelect,
+          description: true,
+          budget: true,
+          client: { select: { id: true, companyName: true, logo: true } },
+          members: {
+            take: 5,
+            select: {
+              user: {
+                select: { id: true, name: true, image: true },
+              },
+            },
+          },
+        },
+        orderBy: { name: 'asc' },
+        skip: (page - 1) * take,
+        take,
+      }),
+    ]);
+    const ids = rows.map((r) => r.id);
+    const stats = await taskCountsByProjectId(this.prisma, ids);
+    const data = rows.map((r) => {
+      const t = stats.get(r.id) ?? { taskDone: 0, taskTotal: 0 };
+      return { ...r, taskDone: t.taskDone, taskTotal: t.taskTotal };
+    });
+    return { data, meta: buildListMeta(total, page, take) };
   }
 
   async create(
@@ -220,8 +302,8 @@ export class ProjectsService {
 
   async getById(userId: string, role: string, id: string) {
     await assertProjectAccess(this.prisma, userId, role, id);
-    const p = await this.prisma.project.findUnique({
-      where: { id },
+    const p = await this.prisma.project.findFirst({
+      where: { id, deletedAt: null },
       select: {
         ...cardSelect,
         description: true,
@@ -260,10 +342,11 @@ export class ProjectsService {
       this.prisma.task.count({
         where: {
           projectId: id,
+          deletedAt: null,
           OR: [{ status: 'done' }, { status: 'completed' }],
         },
       }),
-      this.prisma.task.count({ where: { projectId: id } }),
+      this.prisma.task.count({ where: { projectId: id, deletedAt: null } }),
       this.prisma.maintenance.count({
         where: {
           projectId: id,
@@ -283,8 +366,8 @@ export class ProjectsService {
     if (session.role === 'viewer' || session.role === 'client') {
       throw new ForbiddenException();
     }
-    const prev = await this.prisma.project.findUnique({
-      where: { id },
+    const prev = await this.prisma.project.findFirst({
+      where: { id, deletedAt: null },
       select: {
         name: true,
         description: true,
@@ -407,7 +490,10 @@ export class ProjectsService {
     if (session.role !== 'admin' && session.role !== 'pm') {
       throw new ForbiddenException();
     }
-    await this.prisma.project.delete({ where: { id } });
+    await this.prisma.project.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
     return { ok: true };
   }
 
@@ -419,7 +505,7 @@ export class ProjectsService {
   ) {
     await assertProjectAccess(this.prisma, userId, role, projectId);
     const rows = await this.prisma.projectMember.findMany({
-      where: { projectId },
+      where: { projectId, user: { deletedAt: null } },
       select: {
         user: {
           select: { id: true, name: true, image: true, role: true },
@@ -448,6 +534,41 @@ export class ProjectsService {
         },
       },
     });
+  }
+
+  async listMembersPaged(
+    userId: string,
+    role: string,
+    projectId: string,
+    q: { page?: string; take?: string },
+  ) {
+    await assertProjectAccess(this.prisma, userId, role, projectId);
+    const page = parseListPage(q.page);
+    const take = parseListPageSize(q.take);
+    const where = { projectId };
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.projectMember.count({ where }),
+      this.prisma.projectMember.findMany({
+        where,
+        select: {
+          projectRole: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              username: true,
+              image: true,
+              role: true,
+            },
+          },
+        },
+        orderBy: { user: { name: 'asc' } },
+        skip: (page - 1) * take,
+        take,
+      }),
+    ]);
+    return { data: rows, meta: buildListMeta(total, page, take) };
   }
 
   async addMember(

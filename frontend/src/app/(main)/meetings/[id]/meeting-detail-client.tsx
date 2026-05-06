@@ -30,6 +30,7 @@ import {
   ListChecks,
   MapPin,
   Pencil,
+  UserRoundPen,
   Users,
   X,
 } from "lucide-react";
@@ -96,7 +97,7 @@ type MeetingDetail = {
     done: boolean;
     taskId: string | null;
   }[];
-  createdBy: { id: string; name: string };
+  createdBy: { id: string; name: string; image: string | null };
   notulensiAttachments: {
     id: string;
     url: string;
@@ -149,10 +150,13 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
     },
   });
 
-  const attendeeUsers = useMemo(
-    () => q.data?.attendees.map((a) => a.user) ?? [],
-    [q.data?.attendees],
-  );
+  const attendeeUsers = useMemo(() => {
+    if (!q.data) return [];
+    const creatorId = q.data.createdBy.id;
+    return q.data.attendees
+      .map((a) => a.user)
+      .filter((u) => u.id !== creatorId);
+  }, [q.data]);
 
   // ─── Mutations ──────────────────────────────────────────────────────────
 
@@ -304,8 +308,8 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
     !canManageMeeting &&
     canEdit &&
     !!userId &&
-    (m.createdBy.id === userId ||
-      m.attendees.some((a) => a.user.id === userId));
+    m.createdBy.id !== userId &&
+    m.attendees.some((a) => a.user.id === userId);
 
   const effStatus = canonicalMeetingStatus(m.status);
   const nextStatusAdvance =
@@ -329,11 +333,11 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
 
   const isClientMeeting = m.type === "client_meeting" || m.type === "client";
 
-  const internalAttendees = m.attendees.filter(
-    (a) => !a.user.clientId && a.user.role !== "client",
+  const internalInvitees = attendeeUsers.filter(
+    (u) => !u.clientId && u.role !== "client",
   );
-  const clientAttendees = m.attendees.filter(
-    (a) => a.user.clientId || a.user.role === "client",
+  const clientInvitees = attendeeUsers.filter(
+    (u) => u.clientId || u.role === "client",
   );
 
   return (
@@ -409,9 +413,6 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
               </span>
             ) : null}
           </div>
-          <p className="text-xs text-zinc-500">
-            Dibuat oleh {m.createdBy.name}
-          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           {canManageMeeting && nextStatusAdvance && nextStatusLabel ? (
@@ -682,61 +683,99 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
 
         {/* Right sidebar */}
         <aside className="min-w-0 space-y-6 lg:sticky lg:top-4">
-          {/* Attendees */}
+          <Card className="border-blue-200 bg-blue-50/40">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <UserRoundPen className="h-4 w-4 text-blue-700" />
+                Pembuat rapat
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center gap-3">
+                <Avatar className="size-10 shrink-0 ring-2 ring-blue-200">
+                  <AvatarImage
+                    src={m.createdBy.image ?? undefined}
+                    alt=""
+                  />
+                  <AvatarFallback className="bg-blue-100 text-[11px] font-medium text-blue-900">
+                    {initialsFromName(m.createdBy.name)}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0">
+                  <p className="font-semibold text-zinc-900">
+                    {m.createdBy.name}
+                  </p>
+                  <p className="text-xs text-zinc-600">
+                    Mengatur rapat ini sebagai pembuat; terpisah dari peserta
+                    yang diundang.
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Invitees — MeetingAttendee only (never the creator) */}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-base font-semibold">
                 <Users className="h-4 w-4 text-zinc-500" />
-                Peserta
+                Peserta undangan
               </CardTitle>
+              <p className="text-xs font-normal text-zinc-500">
+                Hanya yang ditambahkan sebagai undangan. Pembuat tidak muncul di
+                daftar ini.
+              </p>
             </CardHeader>
             <CardContent>
-              {attendeeUsers.length === 0 ? (
-                <p className="text-sm text-zinc-500">Tidak ada peserta.</p>
+              {internalInvitees.length === 0 && clientInvitees.length === 0 ? (
+                <p className="text-sm text-zinc-500">
+                  Belum ada peserta undangan.
+                </p>
               ) : (
                 <ul className="space-y-3">
-                  {internalAttendees.map((a) => (
+                  {internalInvitees.map((u) => (
                     <li
-                      key={a.user.id}
+                      key={u.id}
                       className="flex items-center gap-2 text-sm"
                     >
                       <Avatar className="size-8 shrink-0">
                         <AvatarImage
-                          src={a.user.image ?? undefined}
+                          src={u.image ?? undefined}
                           alt=""
                         />
                         <AvatarFallback className="text-[10px]">
-                          {initialsFromName(a.user.name)}
+                          {initialsFromName(u.name)}
                         </AvatarFallback>
                       </Avatar>
                       <span className="font-medium text-zinc-800">
-                        {a.user.name}
+                        {u.name}
                       </span>
                     </li>
                   ))}
-                  {clientAttendees.length > 0 && internalAttendees.length > 0 && (
+                  {clientInvitees.length > 0 &&
+                  internalInvitees.length > 0 ? (
                     <li className="border-t border-zinc-100 pt-2">
                       <p className="mb-2 text-xs font-medium text-zinc-500">
                         Dari client
                       </p>
                     </li>
-                  )}
-                  {clientAttendees.map((a) => (
+                  ) : null}
+                  {clientInvitees.map((u) => (
                     <li
-                      key={a.user.id}
+                      key={u.id}
                       className="flex items-center gap-2 text-sm"
                     >
                       <Avatar className="size-8 shrink-0">
                         <AvatarImage
-                          src={a.user.image ?? undefined}
+                          src={u.image ?? undefined}
                           alt=""
                         />
                         <AvatarFallback className="text-[10px] bg-violet-100 text-violet-700">
-                          {initialsFromName(a.user.name)}
+                          {initialsFromName(u.name)}
                         </AvatarFallback>
                       </Avatar>
                       <span className="font-medium text-zinc-800">
-                        {a.user.name}
+                        {u.name}
                       </span>
                     </li>
                   ))}

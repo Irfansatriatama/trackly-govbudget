@@ -1,4 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import {
+  buildListMeta,
+  parseListPage,
+  parseListPageSize,
+} from '../common/list-pagination';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -7,8 +13,41 @@ export class ClientsService {
 
   list() {
     return this.prisma.client.findMany({
+      where: { deletedAt: null },
       orderBy: { companyName: 'asc' },
     });
+  }
+
+  async listPaged(q: {
+    page?: string;
+    take?: string;
+    search?: string;
+    status?: string;
+    industry?: string;
+  }) {
+    const page = parseListPage(q.page);
+    const take = parseListPageSize(q.take);
+    const where: Prisma.ClientWhereInput = { deletedAt: null };
+    if (q.status?.trim()) where.status = q.status.trim();
+    if (q.industry?.trim()) where.industry = q.industry.trim();
+    const s = q.search?.trim();
+    if (s) {
+      where.OR = [
+        { companyName: { contains: s, mode: 'insensitive' } },
+        { contactPerson: { contains: s, mode: 'insensitive' } },
+        { contactEmail: { contains: s, mode: 'insensitive' } },
+      ];
+    }
+    const [total, data] = await this.prisma.$transaction([
+      this.prisma.client.count({ where }),
+      this.prisma.client.findMany({
+        where,
+        orderBy: { companyName: 'asc' },
+        skip: (page - 1) * take,
+        take,
+      }),
+    ]);
+    return { data, meta: buildListMeta(total, page, take) };
   }
 
   create(body: Record<string, unknown>) {
@@ -29,7 +68,9 @@ export class ClientsService {
   }
 
   get(id: string) {
-    return this.prisma.client.findUniqueOrThrow({ where: { id } });
+    return this.prisma.client.findFirstOrThrow({
+      where: { id, deletedAt: null },
+    });
   }
 
   update(id: string, body: Record<string, unknown>) {
@@ -44,7 +85,10 @@ export class ClientsService {
   }
 
   async remove(id: string) {
-    await this.prisma.client.delete({ where: { id } });
+    await this.prisma.client.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
     return { ok: true };
   }
 }

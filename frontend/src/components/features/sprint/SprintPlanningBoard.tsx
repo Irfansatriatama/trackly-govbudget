@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatKanbanTaskPublicId } from "@/components/features/board/board-task-utils";
+import { taskTypeLabel } from "@/lib/task-types";
 
 export type SprintPlanTask = {
   id: string;
@@ -116,7 +117,7 @@ function PlanCard({
           {formatKanbanTaskPublicId(task)}
         </span>
         <Badge variant="outline" className="text-[10px]">
-          {task.type}
+          {taskTypeLabel(task.type)}
         </Badge>
         <span className="font-medium text-zinc-600">{task.priority}</span>
         {task.storyPoints != null ? (

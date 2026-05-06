@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { uploadFile } from "@/lib/upload";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
 import { format } from "date-fns";
 import {
+  FolderKanban,
   BookOpen,
   Bug,
   CheckSquare,
@@ -25,6 +27,12 @@ import {
   CalendarDays,
   User2,
   RotateCcw,
+  Trash2,
+  Sparkles,
+  SlidersHorizontal,
+  LifeBuoy,
+  Database,
+  RefreshCw,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -35,12 +43,23 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import { taskTypeLabel } from "@/lib/task-types";
 import { isReadOnlyProjectRole } from "@/lib/project-detail-permissions";
 
 export type TaskDetailPayload = {
@@ -63,7 +82,7 @@ export type TaskDetailPayload = {
   pmReporterId: string | null;
   pmReporter: { id: string; name: string } | null;
   clientUser: { id: string; name: string } | null;
-  project: { id: string; code: string };
+  project: { id: string; code: string; name?: string };
   assignees: { user: { id: string; name: string; image: string | null } }[];
   attachments: {
     id: string;
@@ -120,6 +139,11 @@ const TASK_TYPE_ICONS: Record<string, typeof CheckSquare> = {
   enhancement: Zap,
   epic: Layers,
   task: CheckSquare,
+  new_feature: Sparkles,
+  adjustment: SlidersHorizontal,
+  troubleshooting: LifeBuoy,
+  inject_data: Database,
+  data_update: RefreshCw,
 };
 
 const PIPELINE_STATUSES = [
@@ -148,12 +172,11 @@ const PRIORITY_BADGE: Record<string, string> = {
 
 function formatTaskCode(project: { code: string } | undefined, taskNumber: number) {
   if (!project?.code || !taskNumber) return null;
-  return `${project.code}-${String(taskNumber).padStart(3, "0")}`;
+  return `${project.code}-${String(taskNumber).padStart(4, "0")}`;
 }
 
 function typeLabel(type: string) {
-  const map: Record<string, string> = { story: "Story", task: "Task", bug: "Bug", enhancement: "Enhancement", epic: "Epic" };
-  return map[type] ?? type;
+  return taskTypeLabel(type);
 }
 
 function describeActivity(log: ActivityLogRow): string {
@@ -174,14 +197,17 @@ export function TaskDetailSheet({
 }: Props) {
   const qc = useQueryClient();
   const { data: session } = useSession();
-  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const role = (session?.user as { role?: string; id?: string } | undefined)?.role ?? "";
+  const userId = session?.user?.id ?? "";
   const canComment = !isReadOnlyProjectRole(role);
   const canMutate = canComment;
+  const canDeleteTask = role === "admin" || role === "pm";
 
   const [commentText, setCommentText] = useState("");
   const [commentPendingFiles, setCommentPendingFiles] = useState<File[]>([]);
   const [checkText, setCheckText] = useState("");
   const [attBusy, setAttBusy] = useState(false);
+  const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
 
   const MAX_COMMENT_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -320,6 +346,36 @@ export function TaskDetailSheet({
     onError: () => toast.error("Gagal menghapus lampiran"),
   });
 
+  const deleteComment = useMutation({
+    mutationFn: async (commentId: string) => {
+      await api.delete(`/api/tasks/${taskId}/comments/${commentId}`);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] });
+      void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
+      toast.success("Komentar dihapus");
+    },
+    onError: () => toast.error("Gagal menghapus komentar"),
+  });
+
+  const deleteTask = useMutation({
+    mutationFn: async () => {
+      await api.delete(`/api/tasks/${taskId}`);
+    },
+    onSuccess: () => {
+      setDeleteTaskOpen(false);
+      toast.success("Tugas dihapus");
+      handleOpenChange(false);
+      invalidateTask();
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+        "Gagal menghapus tugas";
+      toast.error(msg);
+    },
+  });
+
   const t = taskQ.data;
   const TypeIcon = t ? (TASK_TYPE_ICONS[t.type] ?? CheckSquare) : CheckSquare;
   const taskCode = t ? formatTaskCode(t.project, t.taskNumber) : null;
@@ -333,6 +389,7 @@ export function TaskDetailSheet({
   const blockedDeps = (t?.dependsOn ?? []).filter((d) => !["completed", "done"].includes(d.dependsOn.status));
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex h-[92vh] w-full max-w-6xl flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl" showCloseButton={false}>
         <DialogDescription className="sr-only">Detail tugas</DialogDescription>
@@ -368,8 +425,43 @@ export function TaskDetailSheet({
                   )}
                 </div>
                 <h2 className="text-base font-semibold leading-snug text-zinc-900">{t.title}</h2>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <Link
+                    href={`/projects/${t.projectId}`}
+                    onClick={() => handleOpenChange(false)}
+                    className="text-primary inline-flex items-center gap-1.5 text-xs font-medium hover:underline"
+                  >
+                    <FolderKanban className="size-3.5 shrink-0" aria-hidden />
+                    Buka detail proyek
+                    {t.project.name?.trim() ? (
+                      <span className="text-zinc-600">
+                        · {t.project.name.trim()}
+                        {t.project.code ? (
+                          <span className="text-zinc-400">
+                            {" "}
+                            ({t.project.code})
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : t.project.code ? (
+                      <span className="text-zinc-600"> · {t.project.code}</span>
+                    ) : null}
+                  </Link>
+                </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                {canDeleteTask && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2.5 text-xs text-red-600 hover:border-red-200 hover:bg-red-50"
+                    onClick={() => setDeleteTaskOpen(true)}
+                  >
+                    <Trash2 className="size-3" />
+                    Hapus
+                  </Button>
+                )}
                 {canMutate && onRequestEdit && (
                   <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs" onClick={onRequestEdit}>
                     <Pencil className="size-3" />
@@ -617,9 +709,24 @@ export function TaskDetailSheet({
                             <AvatarFallback className="text-[10px]">{c.author.name.slice(0, 2).toUpperCase()}</AvatarFallback>
                           </Avatar>
                           <div className="flex-1 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-                            <div className="mb-1 flex items-baseline gap-2">
-                              <span className="text-xs font-semibold text-zinc-800">{c.author.name}</span>
-                              <span className="text-[11px] text-zinc-400">{format(new Date(c.createdAt), "PP · HH:mm")}</span>
+                            <div className="mb-1 flex items-baseline justify-between gap-2">
+                              <div className="flex items-baseline gap-2">
+                                <span className="text-xs font-semibold text-zinc-800">{c.author.name}</span>
+                                <span className="text-[11px] text-zinc-400">{format(new Date(c.createdAt), "PP · HH:mm")}</span>
+                              </div>
+                              {userId && c.authorId === userId && (
+                                <button
+                                  type="button"
+                                  className="shrink-0 text-[11px] font-medium text-red-600 hover:underline disabled:opacity-50"
+                                  disabled={deleteComment.isPending}
+                                  onClick={() => {
+                                    if (typeof window !== "undefined" && !window.confirm("Hapus komentar ini?")) return;
+                                    deleteComment.mutate(c.id);
+                                  }}
+                                >
+                                  Hapus
+                                </button>
+                              )}
                             </div>
                             <p className="whitespace-pre-wrap text-sm text-zinc-700">{c.content}</p>
                             {(c.attachments ?? []).length > 0 ? (
@@ -831,5 +938,28 @@ export function TaskDetailSheet({
         )}
       </DialogContent>
     </Dialog>
+    <AlertDialog open={deleteTaskOpen} onOpenChange={setDeleteTaskOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Hapus tugas?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Tugas akan disembunyikan secara permanen dari papan kerja (soft delete).
+            Nomor tugas (ID tampilan) akan diurutkan ulang. Turunan tugas aktif ikut terhapus.
+            Tindakan ini tercatat di audit trail.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Batal</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-red-600 text-white hover:bg-red-600/90"
+            disabled={deleteTask.isPending || !taskId}
+            onClick={() => deleteTask.mutate()}
+          >
+            {deleteTask.isPending ? "Menghapus…" : "Hapus"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

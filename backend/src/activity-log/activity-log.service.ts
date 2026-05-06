@@ -24,19 +24,34 @@ export class ActivityLogReadService {
       take?: string;
     },
   ) {
+    const p = Math.max(1, parseInt(q.page || '1', 10) || 1);
+    const t = Math.min(100, Math.max(1, parseInt(q.take || '50', 10) || 50));
+    const where: Record<string, unknown> = {};
+
     const projectIdTrim = q.projectId?.trim() || '';
     if (projectIdTrim) {
       await assertProjectAccess(this.prisma, userId, role, projectIdTrim);
       if (role === 'viewer' || role === 'client') {
         throw new ForbiddenException();
       }
-    } else if (role !== 'admin') {
-      throw new ForbiddenException('projectId is required');
+      where.projectId = projectIdTrim;
+    } else {
+      if (role === 'viewer' || role === 'client') {
+        throw new ForbiddenException();
+      }
+      if (role !== 'admin') {
+        const memberProjectIds = (
+          await this.prisma.projectMember.findMany({
+            where: { userId },
+            select: { projectId: true },
+          })
+        ).map((m) => m.projectId);
+        if (memberProjectIds.length === 0) {
+          return { data: [], meta: { total: 0, page: p, take: t } };
+        }
+        where.projectId = { in: memberProjectIds };
+      }
     }
-    const p = Math.max(1, parseInt(q.page || '1', 10) || 1);
-    const t = Math.min(100, Math.max(1, parseInt(q.take || '50', 10) || 50));
-    const where: Record<string, unknown> = {};
-    if (projectIdTrim) where.projectId = projectIdTrim;
     const typesCsv = q.entityTypes?.trim();
     if (typesCsv) {
       const parts = typesCsv
@@ -77,6 +92,7 @@ export class ActivityLogReadService {
           metadata: true,
           createdAt: true,
           actor: { select: { id: true, name: true, image: true } },
+          project: { select: { id: true, name: true, code: true } },
         },
       }),
     ]);

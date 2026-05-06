@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutGrid, List, Plus, Rows } from "lucide-react";
@@ -15,14 +15,10 @@ import {
 } from "@/components/features/board/KanbanBoard";
 import { BoardTaskListView } from "@/components/features/board/BoardTaskListView";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
-import {
-  compareTasksForList,
-  passesStalePreset,
-  type ListSortKey,
-  type StalePreset,
-} from "@/components/features/board/board-task-utils";
+import { type ListSortKey, type StalePreset } from "@/components/features/board/board-task-utils";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { Button } from "@/components/ui/button";
+import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import {
   FilterSheetBody,
   filterSheetContentClassName,
@@ -35,6 +31,10 @@ import {
 } from "@/components/ui/filter-sheet";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type ListPageSize,
+} from "@/lib/list-pagination";
 import {
   Select,
   SelectContent,
@@ -63,6 +63,11 @@ type MemberRow = {
 };
 
 type SprintRow = { id: string; name: string; status: string };
+
+type TaskListResponse = {
+  data: KanbanTask[];
+  meta: { total: number; page: number; take: number; pages: number };
+};
 
 const PRIORITY_OPTIONS = [
   { value: "low", label: "Low" },
@@ -128,16 +133,114 @@ export function BoardPageClient() {
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+  const [listPage, setListPage] = useState(1);
+  const [listPageSize, setListPageSize] = useState<ListPageSize>(
+    DEFAULT_LIST_PAGE_SIZE,
+  );
 
-  const q = useQuery({
-    queryKey: ["tasks", projectId, "board"],
+  const boardFilterParams = useMemo(() => {
+    const params: Record<string, string> = {
+      projectId,
+      kanban: "1",
+      take: "2000",
+      page: "1",
+    };
+    if (search.trim()) params.search = search.trim();
+    if (appliedAssignee) params.assigneeId = appliedAssignee;
+    if (appliedPriority) params.priority = appliedPriority;
+    if (appliedTag) params.tag = appliedTag;
+    if (appliedSprint) params.sprintId = appliedSprint;
+    return params;
+  }, [
+    projectId,
+    search,
+    appliedAssignee,
+    appliedPriority,
+    appliedTag,
+    appliedSprint,
+  ]);
+
+  const kanbanQ = useQuery({
+    queryKey: ["tasks", projectId, "board", "kanban", boardFilterParams],
     queryFn: async () => {
-      const res = await api.get<{ data: KanbanTask[] }>("/api/tasks", {
-        params: { projectId, page: "1", take: "200" },
+      const res = await api.get<TaskListResponse>("/api/tasks", {
+        params: boardFilterParams,
       });
       return res.data.data;
     },
+    enabled: boardView === "board",
   });
+
+  const listFilterKey = useMemo(
+    () => ({
+      projectId,
+      listPage,
+      listPageSize,
+      listSortKey,
+      listSortDir,
+      listStale,
+      search: search.trim(),
+      appliedAssignee,
+      appliedPriority,
+      appliedTag,
+      appliedSprint,
+    }),
+    [
+      projectId,
+      listPage,
+      listPageSize,
+      listSortKey,
+      listSortDir,
+      listStale,
+      search,
+      appliedAssignee,
+      appliedPriority,
+      appliedTag,
+      appliedSprint,
+    ],
+  );
+
+  const listQ = useQuery({
+    queryKey: ["tasks", projectId, "board-list", listFilterKey],
+    queryFn: async () => {
+      const params: Record<string, string> = {
+        projectId,
+        page: String(listPage),
+        take: String(listPageSize),
+        sortBy: listSortKey,
+        sortDir: listSortDir,
+      };
+      if (search.trim()) params.search = search.trim();
+      if (appliedAssignee) params.assigneeId = appliedAssignee;
+      if (appliedPriority) params.priority = appliedPriority;
+      if (appliedTag) params.tag = appliedTag;
+      if (appliedSprint) params.sprintId = appliedSprint;
+      if (listStale !== "none") params.stalePreset = listStale;
+      const res = await api.get<TaskListResponse>("/api/tasks", { params });
+      return res.data;
+    },
+    enabled: boardView === "list",
+  });
+
+  useEffect(() => {
+    setListPage(1);
+  }, [
+    search,
+    appliedAssignee,
+    appliedPriority,
+    appliedTag,
+    appliedSprint,
+    listSortKey,
+    listSortDir,
+    listStale,
+    listPageSize,
+    boardView,
+  ]);
+
+  useEffect(() => {
+    const p = listQ.data?.meta.pages ?? 1;
+    setListPage((cur) => (cur > p ? Math.max(1, p) : cur));
+  }, [listQ.data?.meta?.pages]);
 
   const membersQ = useQuery({
     queryKey: ["project-members", projectId],
@@ -161,11 +264,15 @@ export function BoardPageClient() {
 
   const allTags = useMemo(() => {
     const s = new Set<string>();
-    for (const t of q.data ?? []) {
+    const rows =
+      boardView === "board"
+        ? (kanbanQ.data ?? [])
+        : (listQ.data?.data ?? []);
+    for (const t of rows) {
       for (const tag of t.tags ?? []) s.add(tag);
     }
     return [...s].sort();
-  }, [q.data]);
+  }, [boardView, kanbanQ.data, listQ.data?.data]);
 
   const boardAssigneeFilterItems = useMemo(
     () => [
@@ -271,83 +378,26 @@ export function BoardPageClient() {
     if (id === "sprint") setAppliedSprint("");
   }
 
-  const filteredTasks = useMemo(() => {
-    let rows = q.data ?? [];
-    const qry = search.trim().toLowerCase();
-    if (qry) {
-      rows = rows.filter(
-        (t) =>
-          t.title.toLowerCase().includes(qry) ||
-          t.id.toLowerCase().includes(qry) ||
-          (t.tags ?? []).some((tag) => tag.toLowerCase().includes(qry)),
-      );
-    }
-    if (appliedAssignee) {
-      rows = rows.filter((t) =>
-        (t.assignees ?? []).some((a) => a.user.id === appliedAssignee),
-      );
-    }
-    if (appliedPriority) {
-      rows = rows.filter((t) => t.priority === appliedPriority);
-    }
-    if (appliedTag) {
-      rows = rows.filter((t) => (t.tags ?? []).includes(appliedTag));
-    }
-    if (appliedSprint) {
-      rows = rows.filter((t) => t.sprintId === appliedSprint);
-    }
-    return rows;
-  }, [
-    q.data,
-    search,
-    appliedAssignee,
-    appliedPriority,
-    appliedTag,
-    appliedSprint,
-  ]);
+  const kanbanTasks = kanbanQ.data ?? [];
+
+  const listMeta = listQ.data?.meta;
 
   const listDisplayTasks = useMemo(() => {
-    let rows = filteredTasks.map((t) => ({
+    const rows = listQ.data?.data ?? [];
+    return rows.map((t) => ({
       ...t,
       updatedAt: t.updatedAt ?? t.createdAt,
     }));
-    if (boardView === "list") {
-      rows = rows.filter((t) =>
-        passesStalePreset(listStale, {
-          status: t.status,
-          createdAt: t.createdAt,
-          updatedAt: t.updatedAt,
-        }),
-      );
-      rows = [...rows].sort((a, b) =>
-        compareTasksForList(a, b, listSortKey, listSortDir),
-      );
-    }
-    return rows;
-  }, [filteredTasks, boardView, listStale, listSortKey, listSortDir]);
+  }, [listQ.data?.data]);
+
+  const loadingBoard =
+    boardView === "board" ? kanbanQ.isPending : listQ.isPending;
 
   const mutate = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
       await api.patch(`/api/tasks/${id}`, { status });
     },
-    onMutate: async ({ id, status }) => {
-      await qc.cancelQueries({ queryKey: ["tasks", projectId, "board"] });
-      const prev = qc.getQueryData<KanbanTask[]>([
-        "tasks",
-        projectId,
-        "board",
-      ]);
-      qc.setQueryData<KanbanTask[]>(
-        ["tasks", projectId, "board"],
-        (old) =>
-          (old ?? []).map((t) => (t.id === id ? { ...t, status } : t)),
-      );
-      return { prev };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) {
-        qc.setQueryData(["tasks", projectId, "board"], ctx.prev);
-      }
+    onError: () => {
       toast.error("Could not update status");
     },
     onSuccess: () => {
@@ -640,7 +690,9 @@ export function BoardPageClient() {
         onOpenChange={setCreateModalOpen}
         projectId={projectId}
         defaultValues={{ status: formDefaultStatus }}
-        onSuccess={() => void q.refetch()}
+        onSuccess={() =>
+          void qc.invalidateQueries({ queryKey: ["tasks", projectId] })
+        }
       />
 
       {editTaskId && canOpenTaskEditor ? (
@@ -653,7 +705,9 @@ export function BoardPageClient() {
           }}
           projectId={projectId}
           taskId={editTaskId}
-          onSuccess={() => void q.refetch()}
+          onSuccess={() =>
+            void qc.invalidateQueries({ queryKey: ["tasks", projectId] })
+          }
         />
       ) : null}
 
@@ -665,17 +719,19 @@ export function BoardPageClient() {
           setDetailOpen(o);
           if (!o) setDetailTaskId(null);
         }}
-        onUpdated={() => void q.refetch()}
+        onUpdated={() =>
+          void qc.invalidateQueries({ queryKey: ["tasks", projectId] })
+        }
         presentation="trackly"
         onRequestEdit={
           canOpenTaskEditor ? openEditFromDetail : undefined
         }
       />
 
-      {q.isPending ? (
+      {loadingBoard ? (
         <Skeleton className="h-[420px] w-full rounded-lg" />
       ) : boardView === "list" ? (
-        listDisplayTasks.length === 0 ? (
+        !listMeta?.total ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 py-16 text-center">
             <p className="text-sm font-medium text-zinc-700">
               No tasks match list filters
@@ -685,13 +741,23 @@ export function BoardPageClient() {
             </p>
           </div>
         ) : (
-          <BoardTaskListView
-            tasks={listDisplayTasks}
-            readOnly={readOnly}
-            onOpenTask={openTaskDetail}
-          />
+          <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
+            <BoardTaskListView
+              tasks={listDisplayTasks}
+              readOnly={readOnly}
+              onOpenTask={openTaskDetail}
+            />
+            <ListPaginationBar
+              total={listMeta.total}
+              page={listPage}
+              pageSize={listPageSize}
+              onPageChange={setListPage}
+              onPageSizeChange={setListPageSize}
+              disabled={listQ.isFetching}
+            />
+          </div>
         )
-      ) : filteredTasks.length === 0 ? (
+      ) : kanbanTasks.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 py-16 text-center">
           <p className="text-sm font-medium text-zinc-700">No tasks to show</p>
           <p className="mt-1 max-w-sm text-xs text-zinc-500">
@@ -712,7 +778,7 @@ export function BoardPageClient() {
       ) : (
         <div className="overflow-x-auto pb-2">
           <KanbanBoard
-            tasks={filteredTasks}
+            tasks={kanbanTasks}
             readOnly={readOnly}
             swimlaneMode={swimlaneMode}
             onOpenTask={openTaskDetail}

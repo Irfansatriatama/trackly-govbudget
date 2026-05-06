@@ -5,11 +5,11 @@ import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
   FolderKanban,
+  ListTodo,
   Users,
   CalendarDays,
   Bell,
   FileText,
-  Settings,
   Building2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ import { useSession } from "@/lib/auth-client";
 const baseItems = [
   { href: "/dashboard", label: "Home", icon: LayoutDashboard },
   { href: "/projects", label: "Projects", icon: FolderKanban },
+  { href: "/my-tasks", label: "My tasks", icon: ListTodo },
   { href: "/clients", label: "Clients", icon: Building2, managementOnly: true },
   {
     href: "/members",
@@ -30,7 +31,6 @@ const baseItems = [
   { href: "/meetings", label: "Meetings", icon: CalendarDays },
   { href: "/notes", label: "Notes", icon: FileText },
   { href: "/notifications", label: "Alerts", icon: Bell },
-  { href: "/settings", label: "Settings", icon: Settings, managementOnly: true },
 ];
 
 export function MobileNav() {

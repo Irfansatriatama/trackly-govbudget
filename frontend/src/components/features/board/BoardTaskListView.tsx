@@ -7,6 +7,11 @@ import {
   Layers,
   MessageSquare,
   Zap,
+  Sparkles,
+  SlidersHorizontal,
+  LifeBuoy,
+  Database,
+  RefreshCw,
 } from "lucide-react";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +42,16 @@ function typeIcon(type: string) {
       return Zap;
     case "epic":
       return Layers;
+    case "new_feature":
+      return Sparkles;
+    case "adjustment":
+      return SlidersHorizontal;
+    case "troubleshooting":
+      return LifeBuoy;
+    case "inject_data":
+      return Database;
+    case "data_update":
+      return RefreshCw;
     default:
       return CheckSquare;
   }

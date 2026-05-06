@@ -9,7 +9,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AppModule = void 0;
 const common_1 = require("@nestjs/common");
 const config_1 = require("@nestjs/config");
-const nestjs_pdf_1 = require("@gboutte/nestjs-pdf");
 const serve_static_1 = require("@nestjs/serve-static");
 const nestjs_better_auth_1 = require("@thallesp/nestjs-better-auth");
 const path_1 = require("path");
@@ -42,15 +41,6 @@ exports.AppModule = AppModule = __decorate([
     (0, common_1.Module)({
         imports: [
             config_1.ConfigModule.forRoot({ isGlobal: true }),
-            nestjs_pdf_1.PdfModule.forRoot({
-                headless: true,
-                pdfOptions: {
-                    format: 'A4',
-                    landscape: true,
-                    printBackground: true,
-                    margin: { top: '10mm', bottom: '10mm', left: '8mm', right: '8mm' },
-                },
-            }),
             nestjs_better_auth_1.AuthModule.forRoot({
                 auth: auth_1.auth,
                 disableTrustedOriginsCors: true,

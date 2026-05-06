@@ -41,7 +41,7 @@ let TasksController = class TasksController {
             role: session.user.role,
         }, body);
     }
-    list(session, projectId, sprintId, status, statuses, priority, assigneeId, search, page, take, cursor, sortBy, sortDir, forGantt) {
+    list(session, projectId, sprintId, status, statuses, priority, assigneeId, search, page, take, cursor, sortBy, sortDir, forGantt, kanban, tag, stalePreset) {
         return this.tasks.list(session.user.id, session.user.role, {
             projectId,
             sprintId,
@@ -50,12 +50,32 @@ let TasksController = class TasksController {
             priority,
             assigneeId,
             search,
+            tag,
             page,
             take,
             cursor,
             sortBy,
             sortDir,
             forGantt,
+            kanban,
+            stalePreset,
+        });
+    }
+    listMy(session, projectIds, dueFrom, dueTo, assigneeId, search, page, take, status, statuses, sortBy, sortDir, stalePreset, kanban) {
+        return this.tasks.listMyTasks(session.user.id, session.user.role, {
+            projectIds,
+            dueFrom,
+            dueTo,
+            assigneeId,
+            search,
+            page,
+            take,
+            status,
+            statuses,
+            sortBy,
+            sortDir,
+            stalePreset,
+            kanban,
         });
     }
     create(session, dto) {
@@ -96,7 +116,11 @@ let TasksController = class TasksController {
         return this.tasks.updateComment({ id: session.user.id, role: session.user.role }, id, commentId, dto);
     }
     delComment(session, id, commentId) {
-        return this.tasks.removeComment({ id: session.user.id, role: session.user.role }, id, commentId);
+        return this.tasks.removeComment({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, commentId);
     }
     addCheck(session, id, dto) {
         return this.tasks.addChecklist({ id: session.user.id, role: session.user.role }, id, dto);
@@ -157,10 +181,33 @@ __decorate([
     __param(11, (0, common_1.Query)('sortBy')),
     __param(12, (0, common_1.Query)('sortDir')),
     __param(13, (0, common_1.Query)('forGantt')),
+    __param(14, (0, common_1.Query)('kanban')),
+    __param(15, (0, common_1.Query)('tag')),
+    __param(16, (0, common_1.Query)('stalePreset')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String]),
+    __metadata("design:returntype", void 0)
+], TasksController.prototype, "list", null);
+__decorate([
+    (0, common_1.Get)('my'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Query)('projectIds')),
+    __param(2, (0, common_1.Query)('dueFrom')),
+    __param(3, (0, common_1.Query)('dueTo')),
+    __param(4, (0, common_1.Query)('assigneeId')),
+    __param(5, (0, common_1.Query)('search')),
+    __param(6, (0, common_1.Query)('page')),
+    __param(7, (0, common_1.Query)('take')),
+    __param(8, (0, common_1.Query)('status')),
+    __param(9, (0, common_1.Query)('statuses')),
+    __param(10, (0, common_1.Query)('sortBy')),
+    __param(11, (0, common_1.Query)('sortDir')),
+    __param(12, (0, common_1.Query)('stalePreset')),
+    __param(13, (0, common_1.Query)('kanban')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
-], TasksController.prototype, "list", null);
+], TasksController.prototype, "listMy", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),

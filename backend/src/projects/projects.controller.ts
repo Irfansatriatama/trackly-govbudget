@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
@@ -27,7 +28,32 @@ export class ProjectsController {
   constructor(private readonly projects: ProjectsService) {}
 
   @Get()
-  list(@Session() session: UserSession<typeof auth>) {
+  list(
+    @Session() session: UserSession<typeof auth>,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('phase') phase?: string,
+    @Query('clientId') clientId?: string,
+  ) {
+    if (
+      page !== undefined ||
+      take !== undefined ||
+      (search ?? '').trim() !== '' ||
+      (status ?? '').trim() !== '' ||
+      (phase ?? '').trim() !== '' ||
+      (clientId ?? '').trim() !== ''
+    ) {
+      return this.projects.listPaged(session.user.id, session.user.role as string, {
+        page,
+        take,
+        search,
+        status,
+        phase,
+        clientId,
+      });
+    }
     return this.projects.list(session.user.id, session.user.role as string);
   }
 
@@ -50,7 +76,17 @@ export class ProjectsController {
   members(
     @Session() session: UserSession<typeof auth>,
     @Param('id') id: string,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
   ) {
+    if (page !== undefined || take !== undefined) {
+      return this.projects.listMembersPaged(
+        session.user.id,
+        session.user.role as string,
+        id,
+        { page, take },
+      );
+    }
     return this.projects.listMembers(
       session.user.id,
       session.user.role as string,

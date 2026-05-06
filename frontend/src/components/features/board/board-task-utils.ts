@@ -18,7 +18,7 @@ export function formatKanbanTaskPublicId(task: TaskPublicIdFields): string {
   const n = task.taskNumber;
   const code = task.project?.code?.trim();
   if (code && typeof n === "number" && n > 0) {
-    return `${code}-${String(n).padStart(3, "0")}`;
+    return `${code}-${String(n).padStart(4, "0")}`;
   }
   if (typeof n === "number" && n > 0) return `#${n}`;
   return "—";

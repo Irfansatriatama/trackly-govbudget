@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
@@ -28,7 +29,23 @@ export class ClientsController {
   ) {}
 
   @Get()
-  list(@Session() _session: UserSession<typeof auth>) {
+  list(
+    @Session() _session: UserSession<typeof auth>,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('industry') industry?: string,
+  ) {
+    if (page !== undefined || take !== undefined) {
+      return this.clients.listPaged({
+        page,
+        take,
+        search,
+        status,
+        industry,
+      });
+    }
     return this.clients.list();
   }
 

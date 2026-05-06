@@ -72,6 +72,7 @@ export function ProfilePageClient() {
   });
 
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [password, setPassword] = useState("");
@@ -96,6 +97,7 @@ export function ProfilePageClient() {
     if (!q.data) return;
     const u = q.data;
     setName(u.name ?? "");
+    setUsername((u.username ?? "").trim());
     setEmail(u.email ?? "");
     setPhoneNumber(u.phoneNumber ?? "");
     setPassword("");
@@ -132,8 +134,13 @@ export function ProfilePageClient() {
     mutationFn: async () => {
       if (!userId) throw new Error("Not signed in");
       const n = name.trim();
+      const un = username.trim().toLowerCase();
       const em = email.trim();
       if (!n) throw new Error("Full name is required");
+      if (!un) throw new Error("Username is required");
+      if (!/^[a-z0-9_.-]{3,30}$/i.test(un)) {
+        throw new Error("Username: 3–30 chars, letters, numbers, _ . - only");
+      }
       if (!em) throw new Error("Email is required");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
         throw new Error("Invalid email");
@@ -147,6 +154,7 @@ export function ProfilePageClient() {
 
       const patchBody: Record<string, unknown> = {
         name: n,
+        username: un,
         email: em,
         phoneNumber: phoneNumber.trim() || undefined,
         company: company.trim() || undefined,
@@ -242,13 +250,13 @@ export function ProfilePageClient() {
                 <Label htmlFor="pf-user">Username</Label>
                 <Input
                   id="pf-user"
-                  value={u.username ?? ""}
-                  readOnly
-                  className="bg-muted"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
                   spellCheck={false}
+                  autoComplete="username"
                 />
                 <p className="text-muted-foreground text-xs">
-                  Username cannot be changed after creation.
+                  Untuk masuk; 3–30 karakter (huruf, angka, _ . -). Harus unik.
                 </p>
               </FormGroup>
             </FormRow>

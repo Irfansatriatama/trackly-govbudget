@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   AlertTriangle,
@@ -82,14 +83,6 @@ export type DashboardExperienceData = {
   }[];
 };
 
-function greetingHour() {
-  const h = new Date().getHours();
-  if (h < 12) return "Selamat pagi";
-  if (h < 15) return "Selamat siang";
-  if (h < 19) return "Selamat sore";
-  return "Selamat malam";
-}
-
 function priorityDotClass(p: string) {
   switch (p.toLowerCase()) {
     case "critical":
@@ -161,6 +154,12 @@ const KPI_RINGS = [
   "ring-rose-500/20",
 ] as const;
 
+type LocalHeroClock = {
+  greeting: string;
+  time: string;
+  date: string;
+};
+
 export function DashboardExperience({
   userName,
   data,
@@ -169,7 +168,34 @@ export function DashboardExperience({
   data: DashboardExperienceData;
 }) {
   const displayName = userName?.trim() || "there";
-  const now = new Date();
+  const [localHero, setLocalHero] = useState<LocalHeroClock | null>(null);
+
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date();
+      const h = now.getHours();
+      let greeting = "Selamat malam";
+      if (h < 12) greeting = "Selamat pagi";
+      else if (h < 15) greeting = "Selamat siang";
+      else if (h < 19) greeting = "Selamat sore";
+      setLocalHero({
+        greeting,
+        time: now.toLocaleTimeString("id-ID", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        date: now.toLocaleDateString("id-ID", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }),
+      });
+    };
+    tick();
+    const id = setInterval(tick, 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   const kpiCards = data.kpiCards?.length
     ? data.kpiCards
@@ -213,7 +239,9 @@ export function DashboardExperience({
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0 space-y-2">
             <p className="text-sm font-medium text-indigo-100">
-              {greetingHour()}, {displayName}
+              {localHero
+                ? `${localHero.greeting}, ${displayName}`
+                : `Halo, ${displayName}`}
             </p>
             <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
               Ringkasan kerja hari ini
@@ -227,18 +255,10 @@ export function DashboardExperience({
             <div className="text-right">
               <p className="text-xs font-medium text-indigo-200">Waktu lokal</p>
               <p className="font-mono text-lg font-semibold tabular-nums">
-                {now.toLocaleTimeString("id-ID", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+                {localHero?.time ?? "--:--"}
               </p>
-              <p className="text-[11px] text-indigo-200/90">
-                {now.toLocaleDateString("id-ID", {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "long",
-                  year: "numeric",
-                })}
+              <p className="min-h-[14px] text-[11px] text-indigo-200/90">
+                {localHero?.date ?? "\u00a0"}
               </p>
             </div>
           </div>
@@ -306,8 +326,8 @@ export function DashboardExperience({
                 Gantt — proyek aktif
               </CardTitle>
               <p className="text-xs text-zinc-500">
-                Timeline tugas seperti di halaman proyek; filter ke satu
-                proyek atau gabungan semua yang Anda akses.
+                Pilih proyek dan filter assignee (anggota terdaftar). Admin dapat
+                mengakses semua proyek aktif; peran lain hanya proyek yang diikuti.
               </p>
             </div>
           </CardHeader>
