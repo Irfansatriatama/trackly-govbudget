@@ -59,3 +59,4 @@ uploads/clients/*
 !uploads/clients/.gitkeep
 backend/.cache
 ./backend/dist
+backend/dist/*
