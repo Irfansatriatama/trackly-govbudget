@@ -91,6 +91,51 @@ let TasksService = class TasksService {
             throw new common_1.ForbiddenException();
         }
     }
+    async assertDeveloperAssignee(taskId, userId) {
+        const m = await this.prisma.taskAssignee.findFirst({
+            where: { taskId, userId },
+            select: { taskId: true },
+        });
+        if (!m)
+            throw new common_1.ForbiddenException();
+    }
+    async assertCollaborativeTaskMutation(session, taskId) {
+        if (session.role === 'viewer' || session.role === 'client') {
+            throw new common_1.ForbiddenException();
+        }
+        if (session.role === 'developer') {
+            await this.assertDeveloperAssignee(taskId, session.id);
+            return;
+        }
+        this.assertPlanningMutableRole(session.role);
+    }
+    assertDeveloperTaskPatchAllowed(dto) {
+        const raw = dto;
+        const forbidden = [
+            'title',
+            'description',
+            'type',
+            'priority',
+            'sprintId',
+            'epicId',
+            'parentTaskId',
+            'storyPoints',
+            'startDate',
+            'dueDate',
+            'tags',
+            'assigneeIds',
+            'clientUserId',
+            'pmReporterId',
+        ];
+        for (const k of forbidden) {
+            if (raw[k] !== undefined) {
+                throw new common_1.ForbiddenException();
+            }
+        }
+        if (dto.status === undefined) {
+            throw new common_1.BadRequestException('Tidak ada field yang boleh diubah');
+        }
+    }
     buildTaskWhere(q) {
         const where = { projectId: q.projectId, deletedAt: null };
         if (q.sprintId)
@@ -598,7 +643,13 @@ let TasksService = class TasksService {
         if (!existing)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, existing.projectId);
-        this.assertPlanningMutableRole(session.role);
+        if (session.role === 'developer') {
+            await this.assertDeveloperAssignee(id, session.id);
+            this.assertDeveloperTaskPatchAllowed(dto);
+        }
+        else {
+            this.assertPlanningMutableRole(session.role);
+        }
         const progressStatuses = ['in_progress', 'awaiting_approval', 'on_check', 'need_revision', 'completed'];
         if (dto.status && progressStatuses.includes(dto.status) && existing.status !== dto.status) {
             const deps = await this.prisma.taskDependency.findMany({
@@ -973,7 +1024,7 @@ let TasksService = class TasksService {
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         const text = (dto.content ?? '').trim();
         const attIn = dto.attachments ?? [];
         if (!text && attIn.length === 0) {
@@ -1069,9 +1120,19 @@ let TasksService = class TasksService {
         if (!c || c.taskId !== taskId)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, c.task.projectId);
-        this.assertPlanningMutableRole(session.role);
-        if (c.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
+        if (session.role === 'viewer' || session.role === 'client') {
             throw new common_1.ForbiddenException();
+        }
+        if (session.role === 'developer') {
+            await this.assertDeveloperAssignee(taskId, session.id);
+            if (c.authorId !== session.id)
+                throw new common_1.ForbiddenException();
+        }
+        else {
+            this.assertPlanningMutableRole(session.role);
+            if (c.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
+                throw new common_1.ForbiddenException();
+            }
         }
         return this.prisma.taskComment.update({
             where: { id: commentId },
@@ -1090,7 +1151,7 @@ let TasksService = class TasksService {
         if (!c)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, c.task.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         if (c.authorId !== session.id) {
             throw new common_1.ForbiddenException();
         }
@@ -1120,7 +1181,7 @@ let TasksService = class TasksService {
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         return this.prisma.taskChecklist.create({
             data: {
                 taskId,
@@ -1137,7 +1198,7 @@ let TasksService = class TasksService {
         if (!row || row.taskId !== taskId)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         return this.prisma.taskChecklist.update({
             where: { id: checklistId },
             data: dto,
@@ -1151,7 +1212,7 @@ let TasksService = class TasksService {
         if (!row || row.taskId !== taskId)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         await this.prisma.taskChecklist.update({
             where: { id: checklistId },
             data: { deletedAt: new Date() },
@@ -1166,7 +1227,7 @@ let TasksService = class TasksService {
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         return this.prisma.task.update({
             where: { id: taskId },
             data: { timeLogged: (t.timeLogged ?? 0) + dto.hours },
@@ -1181,7 +1242,7 @@ let TasksService = class TasksService {
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         return this.prisma.taskAttachment.create({
             data: {
                 taskId,
@@ -1200,7 +1261,7 @@ let TasksService = class TasksService {
         if (!a || a.taskId !== taskId)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, a.task.projectId);
-        this.assertPlanningMutableRole(session.role);
+        await this.assertCollaborativeTaskMutation(session, taskId);
         await this.prisma.taskAttachment.update({
             where: { id: attachmentId },
             data: { deletedAt: new Date() },

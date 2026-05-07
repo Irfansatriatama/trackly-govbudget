@@ -9,10 +9,16 @@ export function isReadOnlyProjectRole(role: string): boolean {
 }
 
 /**
- * Tidak boleh mengubah task, sprint, metadata proyek, jadwal gantt — developer + viewer + client.
+ * Board / sprint / gantt per proyek: developer + viewer + client tidak menggeser kartu atau mengubah jadwal perencanaan.
+ * (Workflow tugas yang di-assign: status & kolaborasi lewat sheet detail / halaman My tasks — beda aturan backend.)
  */
 export function isTaskAndPlanningReadOnlyRole(role: string): boolean {
   return role === "developer" || isReadOnlyProjectRole(role);
+}
+
+/** Halaman My tasks: viewer/client saja yang tidak boleh geser kartu; developer boleh pada tugasnya sendiri. */
+export function isMyTasksBoardReadOnlyRole(role: string): boolean {
+  return isReadOnlyProjectRole(role);
 }
 
 /** Tombol/aksi yang membuat entitas baru: task, sprint, thread discussion, … */

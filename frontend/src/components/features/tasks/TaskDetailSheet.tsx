@@ -60,7 +60,7 @@ import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { taskTypeLabel } from "@/lib/task-types";
-import { isTaskAndPlanningReadOnlyRole } from "@/lib/project-detail-permissions";
+import { canParticipateInDiscussion } from "@/lib/project-detail-permissions";
 
 export type TaskDetailPayload = {
   id: string;
@@ -253,8 +253,6 @@ export function TaskDetailSheet({
   const { data: session } = useSession();
   const role = (session?.user as { role?: string; id?: string } | undefined)?.role ?? "";
   const userId = session?.user?.id ?? "";
-  const canComment = !isTaskAndPlanningReadOnlyRole(role);
-  const canMutate = canComment;
   const canViewTaskActivity = role === "admin" || role === "pm";
   const canDeleteTask = role === "admin" || role === "pm";
 
@@ -442,6 +440,14 @@ export function TaskDetailSheet({
   const nextStatus = currentPipelineIdx >= 0 && currentPipelineIdx < PIPELINE_STATUSES.length - 1 ? PIPELINE_STATUSES[currentPipelineIdx + 1] : null;
   const isParked = t ? ["on_hold", "cancelled"].includes(t.status) : false;
   const blockedDeps = (t?.dependsOn ?? []).filter((d) => !["completed", "done"].includes(d.dependsOn.status));
+
+  const isAssignee = Boolean(
+    userId && t?.assignees?.some((a) => a.user.id === userId),
+  );
+  const baseParticipate = canParticipateInDiscussion(role);
+  const canComment =
+    baseParticipate && (role !== "developer" || isAssignee);
+  const canMutate = canComment;
 
   return (
     <>

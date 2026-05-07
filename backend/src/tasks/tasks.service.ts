@@ -108,10 +108,63 @@ export class TasksService {
     }
   }
 
-  /** Admin & PM saja: mutasi isi task (komentar, checklist, lampiran, patch field, dll.). */
+  /** Admin & PM saja: pembuatan/hapus task, bulk ops, dependensi, patch bidang perencanaan penuh. */
   private assertPlanningMutableRole(role: string) {
     if (role === 'viewer' || role === 'client' || role === 'developer') {
       throw new ForbiddenException();
+    }
+  }
+
+  /** Developer hanya boleh berkolaborasi pada task yang di-assign kepadanya. */
+  private async assertDeveloperAssignee(taskId: string, userId: string) {
+    const m = await this.prisma.taskAssignee.findFirst({
+      where: { taskId, userId },
+      select: { taskId: true },
+    });
+    if (!m) throw new ForbiddenException();
+  }
+
+  /** Viewer/client diblokir; developer wajib assignee; admin/pm bebas (setelah assertProjectAccess). */
+  private async assertCollaborativeTaskMutation(
+    session: { id: string; role: string },
+    taskId: string,
+  ) {
+    if (session.role === 'viewer' || session.role === 'client') {
+      throw new ForbiddenException();
+    }
+    if (session.role === 'developer') {
+      await this.assertDeveloperAssignee(taskId, session.id);
+      return;
+    }
+    this.assertPlanningMutableRole(session.role);
+  }
+
+  /** PATCH oleh developer: hanya `status` (geser kanban / tombol workflow). */
+  private assertDeveloperTaskPatchAllowed(dto: UpdateTaskDto) {
+    const raw = dto as Record<string, unknown>;
+    const forbidden = [
+      'title',
+      'description',
+      'type',
+      'priority',
+      'sprintId',
+      'epicId',
+      'parentTaskId',
+      'storyPoints',
+      'startDate',
+      'dueDate',
+      'tags',
+      'assigneeIds',
+      'clientUserId',
+      'pmReporterId',
+    ] as const;
+    for (const k of forbidden) {
+      if (raw[k] !== undefined) {
+        throw new ForbiddenException();
+      }
+    }
+    if (dto.status === undefined) {
+      throw new BadRequestException('Tidak ada field yang boleh diubah');
     }
   }
 
@@ -741,7 +794,12 @@ export class TasksService {
     });
     if (!existing) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, existing.projectId);
-    this.assertPlanningMutableRole(session.role);
+    if (session.role === 'developer') {
+      await this.assertDeveloperAssignee(id, session.id);
+      this.assertDeveloperTaskPatchAllowed(dto);
+    } else {
+      this.assertPlanningMutableRole(session.role);
+    }
     const progressStatuses = ['in_progress', 'awaiting_approval', 'on_check', 'need_revision', 'completed'];
     if (dto.status && progressStatuses.includes(dto.status) && existing.status !== dto.status) {
       const deps = await this.prisma.taskDependency.findMany({
@@ -1153,7 +1211,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     const text = (dto.content ?? '').trim();
     const attIn = dto.attachments ?? [];
     if (!text && attIn.length === 0) {
@@ -1254,9 +1312,17 @@ export class TasksService {
     });
     if (!c || c.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, c.task.projectId);
-    this.assertPlanningMutableRole(session.role);
-    if (c.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
+    if (session.role === 'viewer' || session.role === 'client') {
       throw new ForbiddenException();
+    }
+    if (session.role === 'developer') {
+      await this.assertDeveloperAssignee(taskId, session.id);
+      if (c.authorId !== session.id) throw new ForbiddenException();
+    } else {
+      this.assertPlanningMutableRole(session.role);
+      if (c.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
+        throw new ForbiddenException();
+      }
     }
     return this.prisma.taskComment.update({
       where: { id: commentId },
@@ -1279,7 +1345,7 @@ export class TasksService {
     });
     if (!c) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, c.task.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     if (c.authorId !== session.id) {
       throw new ForbiddenException();
     }
@@ -1313,7 +1379,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     return this.prisma.taskChecklist.create({
       data: {
         taskId,
@@ -1335,7 +1401,7 @@ export class TasksService {
     });
     if (!row || row.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, row.task.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     return this.prisma.taskChecklist.update({
       where: { id: checklistId },
       data: dto,
@@ -1353,7 +1419,7 @@ export class TasksService {
     });
     if (!row || row.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, row.task.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     await this.prisma.taskChecklist.update({
       where: { id: checklistId },
       data: { deletedAt: new Date() },
@@ -1372,7 +1438,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     return this.prisma.task.update({
       where: { id: taskId },
       data: { timeLogged: (t.timeLogged ?? 0) + dto.hours },
@@ -1391,7 +1457,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     return this.prisma.taskAttachment.create({
       data: {
         taskId,
@@ -1414,7 +1480,7 @@ export class TasksService {
     });
     if (!a || a.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, a.task.projectId);
-    this.assertPlanningMutableRole(session.role);
+    await this.assertCollaborativeTaskMutation(session, taskId);
     await this.prisma.taskAttachment.update({
       where: { id: attachmentId },
       data: { deletedAt: new Date() },

@@ -55,7 +55,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {
   canOpenTaskFormEditor,
-  isTaskAndPlanningReadOnlyRole,
+  isMyTasksBoardReadOnlyRole,
 } from "@/lib/project-detail-permissions";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -95,7 +95,7 @@ export function MyTasksPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const readOnly = isTaskAndPlanningReadOnlyRole(role);
+  const readOnly = isMyTasksBoardReadOnlyRole(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
   const isAdmin = role === "admin";
 
