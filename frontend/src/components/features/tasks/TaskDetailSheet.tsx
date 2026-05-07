@@ -157,11 +157,40 @@ const PIPELINE_STATUSES = [
 ];
 
 const STATUS_LABEL_MAP: Record<string, string> = {
-  backlog: "Backlog", todo: "To Do", in_progress: "In Progress",
-  awaiting_approval: "Awaiting Approval", on_check: "On Check",
-  need_revision: "Need Revision", completed: "Completed",
-  on_hold: "On Hold", cancelled: "Cancelled",
+  backlog: "Backlog",
+  todo: "To Do",
+  in_progress: "In Progress",
+  awaiting_approval: "Awaiting Approval",
+  on_check: "On Check",
+  need_revision: "Need Revision",
+  completed: "Completed",
+  done: "Done",
+  on_hold: "On Hold",
+  cancelled: "Cancelled",
 };
+
+const PRIORITY_LABEL_MAP: Record<string, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  critical: "Critical",
+};
+
+function isBeforeAfter(v: unknown): v is { before: unknown; after: unknown } {
+  return v !== null && typeof v === "object" && "before" in v && "after" in v;
+}
+
+function formatActivityStatus(code: unknown): string {
+  if (code == null || code === "") return "—";
+  const s = String(code);
+  return STATUS_LABEL_MAP[s] ?? s;
+}
+
+function formatActivityPriority(p: unknown): string {
+  if (p == null || p === "") return "—";
+  const s = String(p);
+  return PRIORITY_LABEL_MAP[s] ?? s;
+}
 
 const PRIORITY_BADGE: Record<string, string> = {
   low: "bg-blue-50 text-blue-700 border-blue-200",
@@ -184,10 +213,35 @@ function describeActivity(log: ActivityLogRow): string {
   if (log.action === "deleted") return `Dihapus oleh ${log.actorName}`;
   if (log.action === "updated" && log.changes) {
     const ch = log.changes as Record<string, unknown>;
-    if (ch.status) return `Status → "${STATUS_LABEL_MAP[ch.status as string] ?? ch.status}" oleh ${log.actorName}`;
-    if (ch.priority) return `Prioritas → "${ch.priority}" oleh ${log.actorName}`;
-    if (ch.title) return `Judul diubah oleh ${log.actorName}`;
-    if (ch.assigneeIds) return `Assignee diperbarui oleh ${log.actorName}`;
+    if (ch.status) {
+      const s = ch.status;
+      if (isBeforeAfter(s)) {
+        return `Status: ${formatActivityStatus(s.before)} → ${formatActivityStatus(s.after)} oleh ${log.actorName}`;
+      }
+      return `Status → "${formatActivityStatus(s)}" oleh ${log.actorName}`;
+    }
+    if (ch.priority) {
+      const p = ch.priority;
+      if (isBeforeAfter(p)) {
+        return `Prioritas: ${formatActivityPriority(p.before)} → ${formatActivityPriority(p.after)} oleh ${log.actorName}`;
+      }
+      return `Prioritas → "${formatActivityPriority(p)}" oleh ${log.actorName}`;
+    }
+    if (ch.type) {
+      const t = ch.type;
+      if (isBeforeAfter(t)) {
+        return `Tipe: ${typeLabel(String(t.before))} → ${typeLabel(String(t.after))} oleh ${log.actorName}`;
+      }
+    }
+    if (ch.title && isBeforeAfter(ch.title)) {
+      return `Judul diubah oleh ${log.actorName}`;
+    }
+    if (ch.assignees && isBeforeAfter(ch.assignees)) {
+      return `Assignee diperbarui oleh ${log.actorName}`;
+    }
+    if (ch.assigneeIds && isBeforeAfter(ch.assigneeIds)) {
+      return `Assignee diperbarui oleh ${log.actorName}`;
+    }
   }
   return `Diperbarui oleh ${log.actorName}`;
 }

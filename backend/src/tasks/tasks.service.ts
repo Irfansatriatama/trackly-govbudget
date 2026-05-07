@@ -76,6 +76,9 @@ type TaskListRowWithEpic = TaskListRow & {
   epic: { id: string; title: string } | null;
 };
 
+/** Written to `ActivityLog.changes` for task `updated`; clients should read `before` / `after` per field key. */
+type TaskUpdateActivityChanges = Record<string, { before: unknown; after: unknown }>;
+
 @Injectable()
 export class TasksService {
   constructor(
@@ -807,8 +810,7 @@ export class TasksService {
           .join('|');
       const sortedIds = (ids: string[]) => [...ids].sort().join(',');
 
-      const changedFields: Record<string, { before: unknown; after: unknown }> =
-        {};
+      const changedFields: TaskUpdateActivityChanges = {};
       if (dto.status !== undefined && dto.status !== existing.status) {
         changedFields.status = { before: existing.status, after: dto.status };
       }
