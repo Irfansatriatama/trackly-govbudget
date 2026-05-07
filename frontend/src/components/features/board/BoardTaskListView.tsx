@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import {
   BookOpen,
   Bug,
@@ -31,6 +32,13 @@ import {
   formatTaskOpenDuration,
 } from "./board-task-utils";
 import { TASK_STATUS_OPTIONS } from "./BoardTaskModal";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import {
+  cmpOptionalDateDir,
+  cmpOptionalStringDir,
+  toggleColumnSort,
+} from "@/lib/column-sort";
+import type { SortDirection } from "@/lib/column-sort";
 
 function typeIcon(type: string) {
   switch (type) {
@@ -68,24 +76,130 @@ type Props = {
 };
 
 export function BoardTaskListView({ tasks, readOnly: _readOnly, onOpenTask }: Props) {
+  const [sortCol, setSortCol] = useState<string>("taskNo");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
+
+  const sorted = useMemo(() => {
+    const dir = sortDir;
+    const rows = [...tasks];
+    rows.sort((a, b) => {
+      switch (sortCol) {
+        case "title":
+          return cmpOptionalStringDir(a.title, b.title, dir);
+        case "status":
+          return cmpOptionalStringDir(a.status, b.status, dir);
+        case "priority":
+          return cmpOptionalStringDir(a.priority, b.priority, dir);
+        case "assignees": {
+          const la = (a.assignees ?? []).map((x) => x.user.name).join(", ");
+          const lb = (b.assignees ?? []).map((x) => x.user.name).join(", ");
+          return cmpOptionalStringDir(la, lb, dir);
+        }
+        case "openFor":
+          return cmpOptionalDateDir(a.createdAt, b.createdAt, dir);
+        case "lastUpdate":
+          return cmpOptionalDateDir(a.updatedAt ?? a.createdAt, b.updatedAt ?? b.createdAt, dir);
+        case "start":
+          return cmpOptionalDateDir(a.startDate, b.startDate, dir);
+        case "due":
+          return cmpOptionalDateDir(a.dueDate, b.dueDate, dir);
+        case "taskNo":
+        default: {
+          const sa = formatKanbanTaskPublicId(a);
+          const sb = formatKanbanTaskPublicId(b);
+          return cmpOptionalStringDir(sa, sb, dir);
+        }
+      }
+    });
+    return rows;
+  }, [tasks, sortCol, sortDir]);
+
+  function onSort(key: string) {
+    const next = toggleColumnSort(sortCol, sortDir, key);
+    setSortCol(next.key);
+    setSortDir(next.dir);
+  }
+
   return (
     <div className="rounded-xl border border-zinc-200 bg-white shadow-sm">
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="w-[108px]">No. task</TableHead>
-            <TableHead>Task</TableHead>
-            <TableHead className="w-[120px]">Status</TableHead>
-            <TableHead className="w-[100px]">Priority</TableHead>
-            <TableHead className="min-w-[120px]">Assignees</TableHead>
-            <TableHead className="w-[110px] text-right">Open for</TableHead>
-            <TableHead className="w-[110px] text-right">Last update</TableHead>
-            <TableHead className="w-[110px] whitespace-nowrap">Mulai</TableHead>
-            <TableHead className="w-[110px]">Due</TableHead>
+            <SortableTableHead
+              label="No. task"
+              columnKey="taskNo"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[108px]"
+            />
+            <SortableTableHead
+              label="Task"
+              columnKey="title"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+            />
+            <SortableTableHead
+              label="Status"
+              columnKey="status"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[120px]"
+            />
+            <SortableTableHead
+              label="Priority"
+              columnKey="priority"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[100px]"
+            />
+            <SortableTableHead
+              label="Assignees"
+              columnKey="assignees"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="min-w-[120px]"
+            />
+            <SortableTableHead
+              label="Open for"
+              columnKey="openFor"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[110px] text-right [&_button]:w-full [&_button]:justify-end"
+            />
+            <SortableTableHead
+              label="Last update"
+              columnKey="lastUpdate"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[110px] text-right [&_button]:w-full [&_button]:justify-end"
+            />
+            <SortableTableHead
+              label="Mulai"
+              columnKey="start"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[110px] whitespace-nowrap"
+            />
+            <SortableTableHead
+              label="Due"
+              columnKey="due"
+              activeSortKey={sortCol}
+              sortDirection={sortDir}
+              onSort={onSort}
+              className="w-[110px]"
+            />
           </TableRow>
         </TableHeader>
         <TableBody>
-          {tasks.map((t) => {
+          {sorted.map((t) => {
             const TypeIc = typeIcon(t.type);
             const assigneeNames = (t.assignees ?? [])
               .map((a) => a.user.name)

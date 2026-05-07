@@ -68,6 +68,9 @@ import {
   userStatusLabel,
 } from "@/lib/user-status-badge";
 import { cn } from "@/lib/utils";
+import type { SortDirection } from "@/lib/column-sort";
+import { toggleColumnSort } from "@/lib/column-sort";
+import { SortableNativeTh } from "@/components/ui/sortable-table-head";
 import { toast } from "sonner";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -117,6 +120,22 @@ const MEMBERS_STATUS_FILTER_ITEMS = [
   ...STATUSES.map((s) => ({ value: s, label: userStatusLabel(s) })),
 ];
 
+const MEMBERS_SORT_KEYS = [
+  "name",
+  "role",
+  "department",
+  "company",
+  "status",
+  "lastLogin",
+] as const;
+type MembersSortKey = (typeof MEMBERS_SORT_KEYS)[number];
+
+function memberSortApiField(key: string): MembersSortKey {
+  return MEMBERS_SORT_KEYS.includes(key as MembersSortKey)
+    ? (key as MembersSortKey)
+    : "name";
+}
+
 export function MembersPageClient() {
   const { data: session } = useSession();
   const actorId = session?.user?.id ?? "";
@@ -128,8 +147,12 @@ export function MembersPageClient() {
 
   const [appliedRole, setAppliedRole] = useState<string>("");
   const [appliedStatus, setAppliedStatus] = useState<string>("");
+  const [appliedCompany, setAppliedCompany] = useState<string>("");
   const [draftRole, setDraftRole] = useState<string>("");
   const [draftStatus, setDraftStatus] = useState<string>("");
+  const [draftCompany, setDraftCompany] = useState<string>("");
+  const [sortCol, setSortCol] = useState<string>("name");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
 
   const [deleteTarget, setDeleteTarget] = useState<MemberRow | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<MemberRow | null>(
@@ -142,6 +165,16 @@ export function MembersPageClient() {
     DEFAULT_LIST_PAGE_SIZE,
   );
 
+  const sortByApi = memberSortApiField(sortCol);
+
+  const companiesQ = useQuery({
+    queryKey: ["users", "meta", "company-options"],
+    queryFn: async () => {
+      const res = await api.get<string[]>("/api/users/meta/company-options");
+      return res.data;
+    },
+  });
+
   const q = useQuery({
     queryKey: [
       "users",
@@ -151,6 +184,9 @@ export function MembersPageClient() {
       search,
       appliedRole,
       appliedStatus,
+      appliedCompany,
+      sortByApi,
+      sortDir,
     ],
     queryFn: async () => {
       const res = await api.get<{
@@ -160,9 +196,12 @@ export function MembersPageClient() {
         params: {
           page: String(page),
           take: String(pageSize),
+          sortBy: sortByApi,
+          sortDir,
           ...(search.trim() ? { search: search.trim() } : {}),
           ...(appliedRole ? { role: appliedRole } : {}),
           ...(appliedStatus ? { status: appliedStatus } : {}),
+          ...(appliedCompany ? { company: appliedCompany } : {}),
         },
       });
       return res.data;
@@ -171,7 +210,7 @@ export function MembersPageClient() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, appliedRole, appliedStatus, pageSize]);
+  }, [search, appliedRole, appliedStatus, appliedCompany, pageSize, sortByApi, sortDir]);
 
   const meta = q.data?.meta;
   const rows = q.data?.data ?? [];
@@ -181,6 +220,14 @@ export function MembersPageClient() {
     const p = meta?.pages ?? 1;
     setPage((cur) => (cur > p ? Math.max(1, p) : cur));
   }, [meta?.pages]);
+
+  const MEMBERS_COMPANY_ITEMS = useMemo(() => {
+    const opts = companiesQ.data ?? [];
+    return [
+      { value: "__all__", label: "All companies" },
+      ...opts.map((c) => ({ value: c, label: c })),
+    ];
+  }, [companiesQ.data]);
 
   const chipItems = useMemo(() => {
     const items: { id: string; label: string }[] = [];
@@ -196,31 +243,51 @@ export function MembersPageClient() {
         label: `Status: ${userStatusLabel(appliedStatus)}`,
       });
     }
+    if (appliedCompany) {
+      items.push({
+        id: "company",
+        label: `Company: ${appliedCompany}`,
+      });
+    }
     return items;
-  }, [appliedRole, appliedStatus]);
+  }, [appliedRole, appliedStatus, appliedCompany]);
 
-  const filterCount = (appliedRole ? 1 : 0) + (appliedStatus ? 1 : 0);
+  const filterCount =
+    (appliedRole ? 1 : 0) +
+    (appliedStatus ? 1 : 0) +
+    (appliedCompany ? 1 : 0);
+
+  function headerSort(columnKey: string) {
+    const next = toggleColumnSort(sortCol, sortDir, columnKey);
+    setSortCol(next.key);
+    setSortDir(next.dir);
+    setPage(1);
+  }
 
   function openFilterSheet() {
     setDraftRole(appliedRole);
     setDraftStatus(appliedStatus);
+    setDraftCompany(appliedCompany);
     setFilterOpen(true);
   }
 
   function applyFilters() {
     setAppliedRole(draftRole);
     setAppliedStatus(draftStatus);
+    setAppliedCompany(draftCompany);
     setFilterOpen(false);
   }
 
   function resetFiltersInSheet() {
     setDraftRole("");
     setDraftStatus("");
+    setDraftCompany("");
   }
 
   function removeChip(id: string) {
     if (id === "role") setAppliedRole("");
     if (id === "status") setAppliedStatus("");
+    if (id === "company") setAppliedCompany("");
   }
 
   const patchStatus = useMutation({
@@ -357,7 +424,10 @@ export function MembersPageClient() {
 
       {total === 0 && !q.isFetching ? (
         <div className="text-muted-foreground rounded-xl border border-dashed py-16 text-center text-sm">
-          {search.trim() || appliedRole || appliedStatus ? (
+          {search.trim() ||
+          appliedRole ||
+          appliedStatus ||
+          appliedCompany ? (
             "No members match your filters"
           ) : (
             <div className="space-y-4">
@@ -378,24 +448,57 @@ export function MembersPageClient() {
       ) : (
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm ring-1 ring-foreground/10">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] border-collapse text-sm">
+            <table className="w-full min-w-[920px] border-collapse text-sm">
               <thead>
                 <tr className="bg-muted/40 border-b text-left">
-                  <th className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase">
-                    Member
-                  </th>
-                  <th className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase">
-                    Role
-                  </th>
-                  <th className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase">
-                    Department / Position
-                  </th>
-                  <th className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase">
-                    Status
-                  </th>
-                  <th className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase">
-                    Last Login
-                  </th>
+                  <SortableNativeTh
+                    label="Member"
+                    columnKey="name"
+                    activeSortKey={sortCol}
+                    sortDirection={sortDir}
+                    onSort={headerSort}
+                    className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase"
+                  />
+                  <SortableNativeTh
+                    label="Role"
+                    columnKey="role"
+                    activeSortKey={sortCol}
+                    sortDirection={sortDir}
+                    onSort={headerSort}
+                    className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase"
+                  />
+                  <SortableNativeTh
+                    label="Company"
+                    columnKey="company"
+                    activeSortKey={sortCol}
+                    sortDirection={sortDir}
+                    onSort={headerSort}
+                    className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase"
+                  />
+                  <SortableNativeTh
+                    label="Department / Position"
+                    columnKey="department"
+                    activeSortKey={sortCol}
+                    sortDirection={sortDir}
+                    onSort={headerSort}
+                    className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase"
+                  />
+                  <SortableNativeTh
+                    label="Status"
+                    columnKey="status"
+                    activeSortKey={sortCol}
+                    sortDirection={sortDir}
+                    onSort={headerSort}
+                    className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase"
+                  />
+                  <SortableNativeTh
+                    label="Last Login"
+                    columnKey="lastLogin"
+                    activeSortKey={sortCol}
+                    sortDirection={sortDir}
+                    onSort={headerSort}
+                    className="text-muted-foreground px-4 py-3 text-xs font-medium tracking-wide uppercase"
+                  />
                   <th className="text-muted-foreground w-36 px-4 py-3 text-xs font-medium tracking-wide uppercase" />
                 </tr>
               </thead>
@@ -430,6 +533,11 @@ export function MembersPageClient() {
                       >
                         {memberRoleLabel(u.role)}
                       </Badge>
+                    </td>
+                    <td className="text-muted-foreground max-w-[160px] px-4 py-3 align-middle text-sm">
+                      <span className="line-clamp-2 text-foreground">
+                        {u.company ?? "—"}
+                      </span>
                     </td>
                     <td className="text-muted-foreground max-w-[200px] px-4 py-3 align-middle">
                       <div className="flex flex-col gap-0.5 text-sm">
@@ -537,10 +645,31 @@ export function MembersPageClient() {
               Filter pengguna
             </SheetTitle>
             <SheetDescription className={filterSheetDescriptionClassName}>
-              Saring berdasarkan peran global dan status akun.
+              Saring berdasarkan perusahaan, peran global, dan status akun.
             </SheetDescription>
           </SheetHeader>
           <FilterSheetBody>
+            <div className={filterSheetFieldClassName}>
+              <Label className={filterSheetLabelClassName}>Perusahaan</Label>
+              <Select
+                value={draftCompany || "__all__"}
+                onValueChange={(v) =>
+                  setDraftCompany(v === "__all__" ? "" : (v ?? ""))
+                }
+                items={MEMBERS_COMPANY_ITEMS}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="All companies" />
+                </SelectTrigger>
+                <SelectContent>
+                  {MEMBERS_COMPANY_ITEMS.map((it) => (
+                    <SelectItem key={it.value} value={it.value}>
+                      {it.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className={filterSheetFieldClassName}>
               <Label className={filterSheetLabelClassName}>Peran</Label>
               <Select

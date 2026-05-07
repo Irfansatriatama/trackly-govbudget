@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import { cn } from "@/lib/utils";
 
 export type BacklogTaskRow = {
@@ -33,7 +34,9 @@ export type TaskSortKey =
   | "status"
   | "priority"
   | "dueDate"
-  | "createdAt";
+  | "createdAt"
+  | "epic"
+  | "assignee";
 
 type TaskTableProps = {
   rows: BacklogTaskRow[];
@@ -49,37 +52,6 @@ type TaskTableProps = {
   onOpenDetail: (id: string) => void;
   onOpenEdit: (id: string) => void;
 };
-
-function SortHead({
-  label,
-  colKey,
-  sortBy,
-  sortDir,
-  onSort,
-}: {
-  label: string;
-  colKey: TaskSortKey;
-  sortBy: TaskSortKey;
-  sortDir: "asc" | "desc";
-  onSort: (k: TaskSortKey) => void;
-}) {
-  const active = sortBy === colKey;
-  return (
-    <TableHead>
-      <button
-        type="button"
-        className={cn(
-          "inline-flex items-center gap-1 font-medium hover:text-zinc-900",
-          active && "text-zinc-900",
-        )}
-        onClick={() => onSort(colKey)}
-      >
-        {label}
-        {active ? (sortDir === "asc" ? " ↑" : " ↓") : null}
-      </button>
-    </TableHead>
-  );
-}
 
 function TaskRows({
   rows,
@@ -235,43 +207,62 @@ export function TaskTable({
                 />
               </TableHead>
             ) : null}
-            <SortHead
+            <SortableTableHead
               label="Judul"
-              colKey="title"
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={onSort}
+              columnKey="title"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800"
             />
-            <SortHead
+            <SortableTableHead
               label="Status"
-              colKey="status"
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={onSort}
+              columnKey="status"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800"
             />
-            <SortHead
+            <SortableTableHead
               label="Prioritas"
-              colKey="priority"
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={onSort}
+              columnKey="priority"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800"
             />
-            <TableHead>Epic</TableHead>
-            <SortHead
+            <SortableTableHead
+              label="Epic"
+              columnKey="epic"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800"
+            />
+            <SortableTableHead
               label="Deadline"
-              colKey="dueDate"
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={onSort}
+              columnKey="dueDate"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800 whitespace-nowrap"
             />
-            <SortHead
+            <SortableTableHead
               label="Dibuat"
-              colKey="createdAt"
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={onSort}
+              columnKey="createdAt"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800 whitespace-nowrap"
             />
-            <TableHead>Assignee</TableHead>
+            <SortableTableHead
+              label="Assignee"
+              columnKey="assignee"
+              activeSortKey={sortBy}
+              sortDirection={sortDir}
+              onSort={(k) => onSort(k as TaskSortKey)}
+              className="font-medium text-zinc-800"
+            />
             <TableHead className="w-[140px] text-right">Aksi</TableHead>
           </TableRow>
         </TableHeader>

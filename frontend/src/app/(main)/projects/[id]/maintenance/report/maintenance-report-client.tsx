@@ -39,6 +39,13 @@ import {
 } from "@/components/features/maintenance/maintenance-constants";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import type { SortDirection } from "@/lib/column-sort";
+import {
+  cmpOptionalDateDir,
+  cmpOptionalStringDir,
+  toggleColumnSort,
+} from "@/lib/column-sort";
 
 type ReportRow = {
   id: string;
@@ -91,6 +98,8 @@ export function MaintenanceReportClient({ projectId }: { projectId: string }) {
   const [searchInput, setSearchInput] = useState("");
   const [searchDebounced, setSearchDebounced] = useState("");
   const [filterDialogOpen, setFilterDialogOpen] = useState(false);
+  const [reportSortCol, setReportSortCol] = useState<string>("ticketNumber");
+  const [reportSortDir, setReportSortDir] = useState<SortDirection>("asc");
 
   useEffect(() => {
     const t = window.setTimeout(() => setSearchDebounced(searchInput), 300);
@@ -129,6 +138,42 @@ export function MaintenanceReportClient({ projectId }: { projectId: string }) {
     },
     enabled: role === "admin" || role === "pm",
   });
+
+  const sortedReportRows = useMemo(() => {
+    const raw = q.data?.rows ?? [];
+    const dir = reportSortDir;
+    const sorted = [...raw];
+    sorted.sort((a, b) => {
+      switch (reportSortCol) {
+        case "title":
+          return cmpOptionalStringDir(a.title, b.title, dir);
+        case "project":
+          return cmpOptionalStringDir(a.projectName, b.projectName, dir);
+        case "pic":
+          return cmpOptionalStringDir(a.picPemohon, b.picPemohon, dir);
+        case "status":
+          return cmpOptionalStringDir(a.statusLabel, b.statusLabel, dir);
+        case "assigned":
+          return cmpOptionalDateDir(a.assignedDate, b.assignedDate, dir);
+        case "due":
+          return cmpOptionalDateDir(a.dueDate, b.dueDate, dir);
+        case "priority":
+          return cmpOptionalStringDir(a.priorityLabel, b.priorityLabel, dir);
+        case "severity":
+          return cmpOptionalStringDir(a.severityLabel, b.severityLabel, dir);
+        case "ticketNumber":
+        default:
+          return cmpOptionalStringDir(a.ticketNumber, b.ticketNumber, dir);
+      }
+    });
+    return sorted;
+  }, [q.data?.rows, reportSortCol, reportSortDir]);
+
+  function onReportSort(key: string) {
+    const next = toggleColumnSort(reportSortCol, reportSortDir, key);
+    setReportSortCol(next.key);
+    setReportSortDir(next.dir);
+  }
 
   const buildExportObjects = useCallback(() => {
     return (q.data?.rows ?? []).map((r, idx) => ({
@@ -345,7 +390,6 @@ export function MaintenanceReportClient({ projectId }: { projectId: string }) {
     );
   }
 
-  const rows = q.data?.rows ?? [];
   const meta = q.data?.meta;
   const activeFilterCount = statuses.length + (includeSubProjects ? 1 : 0);
 
@@ -512,7 +556,7 @@ export function MaintenanceReportClient({ projectId }: { projectId: string }) {
 
               {q.isLoading ? (
                 <p className="text-sm text-zinc-500">Loading…</p>
-              ) : rows.length === 0 ? (
+              ) : sortedReportRows.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-200 py-16 text-center">
                   <p className="text-sm font-medium text-zinc-800">
                     No tickets in selected filter range
@@ -527,19 +571,80 @@ export function MaintenanceReportClient({ projectId }: { projectId: string }) {
                     <TableHeader>
                       <TableRow className="bg-zinc-50">
                         <TableHead className="w-10 text-center">No</TableHead>
-                        <TableHead className="w-[110px]">Ticket No</TableHead>
-                        <TableHead>Task Title</TableHead>
-                        <TableHead>Project</TableHead>
-                        <TableHead className="w-[120px]">PIC Pemohon</TableHead>
-                        <TableHead className="w-[130px]">Status</TableHead>
-                        <TableHead className="w-[120px]">Assign Date</TableHead>
-                        <TableHead className="w-[120px]">Due Date</TableHead>
-                        <TableHead className="w-[90px]">Priority</TableHead>
-                        <TableHead className="w-[80px]">Severity</TableHead>
+                        <SortableTableHead
+                          label="Ticket No"
+                          columnKey="ticketNumber"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[110px]"
+                        />
+                        <SortableTableHead
+                          label="Task Title"
+                          columnKey="title"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                        />
+                        <SortableTableHead
+                          label="Project"
+                          columnKey="project"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                        />
+                        <SortableTableHead
+                          label="PIC Pemohon"
+                          columnKey="pic"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[120px]"
+                        />
+                        <SortableTableHead
+                          label="Status"
+                          columnKey="status"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[130px]"
+                        />
+                        <SortableTableHead
+                          label="Assign Date"
+                          columnKey="assigned"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[120px] whitespace-nowrap"
+                        />
+                        <SortableTableHead
+                          label="Due Date"
+                          columnKey="due"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[120px] whitespace-nowrap"
+                        />
+                        <SortableTableHead
+                          label="Priority"
+                          columnKey="priority"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[90px]"
+                        />
+                        <SortableTableHead
+                          label="Severity"
+                          columnKey="severity"
+                          activeSortKey={reportSortCol}
+                          sortDirection={reportSortDir}
+                          onSort={onReportSort}
+                          className="w-[80px]"
+                        />
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {rows.map((r, idx) => (
+                      {sortedReportRows.map((r, idx) => (
                         <TableRow
                           key={r.id}
                           className={idx % 2 === 1 ? "bg-zinc-50/60" : ""}

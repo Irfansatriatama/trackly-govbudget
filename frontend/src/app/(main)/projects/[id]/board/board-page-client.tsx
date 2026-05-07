@@ -55,7 +55,7 @@ import { toast } from "sonner";
 import {
   canCreateInProjectContext,
   canOpenTaskFormEditor,
-  isReadOnlyProjectRole,
+  isTaskAndPlanningReadOnlyRole,
 } from "@/lib/project-detail-permissions";
 
 type MemberRow = {
@@ -107,7 +107,7 @@ export function BoardPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const readOnly = isReadOnlyProjectRole(role);
+  const readOnly = isTaskAndPlanningReadOnlyRole(role);
   const canCreateTask = canCreateInProjectContext(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
 

@@ -27,6 +27,11 @@ import { SetPasswordDto } from './dto/set-password.dto';
 export class UsersController {
   constructor(private readonly users: UsersService) {}
 
+  @Get('meta/company-options')
+  memberCompanyOptions(@Session() session: UserSession<typeof auth>) {
+    return this.users.distinctCompanyNames(session.user.role as string);
+  }
+
   @Get()
   list(
     @Session() session: UserSession<typeof auth>,
@@ -35,6 +40,9 @@ export class UsersController {
     @Query('search') search?: string,
     @Query('role') role?: string,
     @Query('status') status?: string,
+    @Query('company') company?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
   ) {
     const actorRole = session.user.role as string;
     if (page !== undefined || take !== undefined) {
@@ -44,6 +52,9 @@ export class UsersController {
         search,
         role,
         status,
+        company,
+        sortBy,
+        sortDir,
       });
     }
     return this.users.list(actorRole);

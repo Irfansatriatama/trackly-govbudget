@@ -25,13 +25,13 @@ let ActivityLogReadService = class ActivityLogReadService {
         const projectIdTrim = q.projectId?.trim() || '';
         if (projectIdTrim) {
             await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectIdTrim);
-            if (role === 'viewer' || role === 'client') {
+            if (role === 'viewer' || role === 'client' || role === 'developer') {
                 throw new common_1.ForbiddenException();
             }
             where.projectId = projectIdTrim;
         }
         else {
-            if (role === 'viewer' || role === 'client') {
+            if (role === 'viewer' || role === 'client' || role === 'developer') {
                 throw new common_1.ForbiddenException();
             }
             if (role !== 'admin') {

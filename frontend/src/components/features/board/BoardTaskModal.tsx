@@ -45,6 +45,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import { TASK_TYPE_OPTIONS, taskTypeLabel } from "@/lib/task-types";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 
 export const TASK_STATUS_OPTIONS = [
   { value: "backlog", label: "Backlog" },
@@ -379,35 +385,132 @@ export function BoardTaskModal({
     setDepIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
+  const boardTaskDraftKey =
+    open && projectId
+      ? mode === "create"
+        ? FormDraftKeys.taskCreate(projectId)
+        : taskId
+          ? FormDraftKeys.taskEdit(taskId)
+          : null
+      : null;
+
+  const wf = form.watch();
+
   useEffect(() => {
     if (!open) return;
-    if (mode === "create") {
-      setAssigneeIds([]);
+    if (mode !== "create") return;
+    const raw = boardTaskDraftKey
+      ? loadFormDraftEnvelope(boardTaskDraftKey)?.payload
+      : null;
+    if (raw && typeof raw === "object") {
+      const p = raw as {
+        values?: Partial<FormValues>;
+        extras?: { assigneeIds?: string[]; depIds?: string[] };
+      };
       setAssigneeSearch("");
       setAssigneeOpen(false);
-      setDepIds([]);
       setDepSearch("");
       setDepOpen(false);
       setPendingFiles([]);
-      form.reset({
-        title: "",
-        description: "",
-        type: "task",
-        status: defaultStatus,
-        priority: "medium",
-        sprintId: "",
-        startDate: "",
-        dueDate: "",
-        tagsInput: "",
-        parentTaskId: "",
-        pmReporterId: "",
-        clientUserId: "",
-      });
+      if (p.values && typeof p.values === "object") {
+        form.reset({
+          title: "",
+          description: "",
+          type: "task",
+          status: defaultStatus,
+          priority: "medium",
+          sprintId: "",
+          startDate: "",
+          dueDate: "",
+          tagsInput: "",
+          parentTaskId: "",
+          pmReporterId: "",
+          clientUserId: "",
+          ...p.values,
+        });
+      } else {
+        setAssigneeIds([]);
+        setDepIds([]);
+        form.reset({
+          title: "",
+          description: "",
+          type: "task",
+          status: defaultStatus,
+          priority: "medium",
+          sprintId: "",
+          startDate: "",
+          dueDate: "",
+          tagsInput: "",
+          parentTaskId: "",
+          pmReporterId: "",
+          clientUserId: "",
+        });
+      }
+      setAssigneeIds(Array.isArray(p.extras?.assigneeIds) ? p.extras!.assigneeIds! : []);
+      setDepIds(Array.isArray(p.extras?.depIds) ? p.extras!.depIds! : []);
+      return;
     }
-  }, [open, mode, defaultStatus, form]);
+    setAssigneeIds([]);
+    setAssigneeSearch("");
+    setAssigneeOpen(false);
+    setDepIds([]);
+    setDepSearch("");
+    setDepOpen(false);
+    setPendingFiles([]);
+    form.reset({
+      title: "",
+      description: "",
+      type: "task",
+      status: defaultStatus,
+      priority: "medium",
+      sprintId: "",
+      startDate: "",
+      dueDate: "",
+      tagsInput: "",
+      parentTaskId: "",
+      pmReporterId: "",
+      clientUserId: "",
+    });
+  }, [open, mode, defaultStatus, form, boardTaskDraftKey]);
 
   useEffect(() => {
-    if (!open || mode !== "edit" || !taskQ.data) return;
+    if (!open || mode !== "edit" || !taskQ.data || !taskId) return;
+    const raw = loadFormDraftEnvelope(FormDraftKeys.taskEdit(taskId))?.payload;
+    if (raw && typeof raw === "object") {
+      const p = raw as {
+        values?: Partial<FormValues>;
+        extras?: { assigneeIds?: string[]; depIds?: string[] };
+      };
+      const t = taskQ.data;
+      if (p.values && typeof p.values === "object") {
+        form.reset({
+          title: t.title,
+          description: t.description ?? "",
+          type: t.type || "task",
+          status: t.status,
+          priority: t.priority,
+          sprintId: t.sprintId ?? "",
+          startDate: dateInput(t.startDate),
+          dueDate: dateInput(t.dueDate),
+          tagsInput: (t.tags ?? []).join(", "),
+          parentTaskId: t.parentTaskId ?? "",
+          pmReporterId: t.pmReporterId ?? "",
+          clientUserId: t.clientUserId ?? "",
+          ...p.values,
+        });
+        setAssigneeIds(
+          Array.isArray(p.extras?.assigneeIds)
+            ? p.extras!.assigneeIds!
+            : t.assignees.map((a) => a.user.id),
+        );
+        setDepIds(
+          Array.isArray(p.extras?.depIds)
+            ? p.extras!.depIds!
+            : t.dependsOn.map((d) => d.dependsOn.id),
+        );
+        return;
+      }
+    }
     const t = taskQ.data;
     setAssigneeIds(t.assignees.map((a) => a.user.id));
     setDepIds(t.dependsOn.map((d) => d.dependsOn.id));
@@ -425,7 +528,33 @@ export function BoardTaskModal({
       pmReporterId: t.pmReporterId ?? "",
       clientUserId: t.clientUserId ?? "",
     });
-  }, [open, mode, taskQ.data, form]);
+  }, [open, mode, taskQ.data, form, taskId]);
+
+  useDebouncedFormDraftSave(
+    Boolean(open && boardTaskDraftKey),
+    boardTaskDraftKey,
+    () => {
+      const values = form.getValues();
+      const hasContent =
+        !!(values.title ?? "").trim() ||
+        !!(values.description ?? "").trim() ||
+        !!(values.tagsInput ?? "").trim() ||
+        assigneeIds.length > 0 ||
+        depIds.length > 0 ||
+        !!(values.sprintId ?? "").trim() ||
+        !!(values.parentTaskId ?? "").trim() ||
+        !!(values.pmReporterId ?? "").trim() ||
+        !!(values.clientUserId ?? "").trim() ||
+        !!(values.startDate ?? "").trim() ||
+        !!(values.dueDate ?? "").trim();
+      if (!hasContent) return undefined;
+      return {
+        values: form.getValues(),
+        extras: { assigneeIds, depIds },
+      };
+    },
+    [wf, assigneeIds, depIds],
+  );
 
   useEffect(() => {
     if (!assigneeOpen) setAssigneeSearch("");
@@ -552,6 +681,11 @@ export function BoardTaskModal({
       if (savedTaskId) {
         void qc.invalidateQueries({ queryKey: ["task", savedTaskId] });
       }
+      if (mode === "create" && projectId) {
+        clearFormDraft(FormDraftKeys.taskCreate(projectId));
+      } else if (taskId) {
+        clearFormDraft(FormDraftKeys.taskEdit(taskId));
+      }
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
@@ -575,6 +709,7 @@ export function BoardTaskModal({
       void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
       void qc.invalidateQueries({ queryKey: ["task", taskId ?? "", "board-modal"] });
       void qc.invalidateQueries({ queryKey: ["task", taskId ?? ""] });
+      if (taskId) clearFormDraft(FormDraftKeys.taskEdit(taskId));
       toast.success("Task deleted");
       onOpenChange(false);
       onSuccess?.();

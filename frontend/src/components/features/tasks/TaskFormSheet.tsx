@@ -55,6 +55,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 import { TASK_TYPE_OPTIONS } from "@/lib/task-types";
 
 const TASK_FORM_STATUS_ITEMS = [
@@ -414,25 +420,155 @@ export function TaskFormSheet({
     [allTasks],
   );
 
-  useEffect(() => {
-    if (!open || mode !== "create") return;
-    setAssigneeIds([]); setDepIds([]); setPendingFiles([]);
-    form.reset({ title: "", description: "", status: "backlog", priority: "medium", type: "task", startDate: "", dueDate: "", sprintId: "", tagsInput: "", parentTaskId: "", pmReporterId: "", clientUserId: "", ...defaultValues });
-  }, [open, mode, defaultValues, form]);
+  const taskDraftKey =
+    open && projectId
+      ? mode === "create"
+        ? FormDraftKeys.taskCreate(projectId)
+        : taskId
+          ? FormDraftKeys.taskEdit(taskId)
+          : null
+      : null;
+
+  const wf = form.watch();
+
+  function applyEmptyCreateFromDefaults() {
+    setAssigneeIds([]);
+    setDepIds([]);
+    setPendingFiles([]);
+    form.reset({
+      title: "",
+      description: "",
+      status: "backlog",
+      priority: "medium",
+      type: "task",
+      startDate: "",
+      dueDate: "",
+      sprintId: "",
+      tagsInput: "",
+      parentTaskId: "",
+      pmReporterId: "",
+      clientUserId: "",
+      ...defaultValues,
+    });
+  }
 
   useEffect(() => {
-    if (!open || mode !== "edit" || !taskDetail) return;
+    if (!open || mode !== "create" || !projectId) return;
+    const raw = taskDraftKey
+      ? loadFormDraftEnvelope(taskDraftKey)?.payload
+      : null;
+    if (raw && typeof raw === "object") {
+      const p = raw as {
+        values?: Partial<Values>;
+        extras?: { assigneeIds?: string[]; depIds?: string[] };
+      };
+      setPendingFiles([]);
+      if (p.values && typeof p.values === "object") {
+        form.reset({
+          title: "",
+          description: "",
+          status: "backlog",
+          priority: "medium",
+          type: "task",
+          startDate: "",
+          dueDate: "",
+          sprintId: "",
+          tagsInput: "",
+          parentTaskId: "",
+          pmReporterId: "",
+          clientUserId: "",
+          ...defaultValues,
+          ...p.values,
+        });
+      } else applyEmptyCreateFromDefaults();
+      setAssigneeIds(Array.isArray(p.extras?.assigneeIds) ? p.extras!.assigneeIds! : []);
+      setDepIds(Array.isArray(p.extras?.depIds) ? p.extras!.depIds! : []);
+      return;
+    }
+    applyEmptyCreateFromDefaults();
+  }, [open, mode, projectId, defaultValues, form, taskDraftKey]);
+
+  useEffect(() => {
+    if (!open || mode !== "edit" || !taskDetail || !taskId) return;
+    const editKey = FormDraftKeys.taskEdit(taskId);
+    const raw = loadFormDraftEnvelope(editKey)?.payload;
+    if (raw && typeof raw === "object") {
+      const p = raw as {
+        values?: Partial<Values>;
+        extras?: { assigneeIds?: string[]; depIds?: string[] };
+      };
+      if (p.values && typeof p.values === "object") {
+        form.reset({
+          title: taskDetail.title,
+          description: taskDetail.description ?? "",
+          status: taskDetail.status,
+          priority: taskDetail.priority,
+          type: taskDetail.type ?? "task",
+          startDate: dateInput(taskDetail.startDate),
+          dueDate: dateInput(taskDetail.dueDate),
+          sprintId: taskDetail.sprintId ?? "",
+          tagsInput: (taskDetail.tags ?? []).join(", "),
+          parentTaskId: taskDetail.parentTaskId ?? "",
+          pmReporterId: taskDetail.pmReporterId ?? "",
+          clientUserId: taskDetail.clientUserId ?? "",
+          ...p.values,
+        });
+        setAssigneeIds(
+          Array.isArray(p.extras?.assigneeIds)
+            ? p.extras!.assigneeIds!
+            : taskDetail.assignees.map((a) => a.user.id),
+        );
+        setDepIds(
+          Array.isArray(p.extras?.depIds)
+            ? p.extras!.depIds!
+            : taskDetail.dependsOn.map((d) => d.dependsOn.id),
+        );
+        return;
+      }
+    }
     setAssigneeIds(taskDetail.assignees.map((a) => a.user.id));
     setDepIds(taskDetail.dependsOn.map((d) => d.dependsOn.id));
     form.reset({
-      title: taskDetail.title, description: taskDetail.description ?? "",
-      status: taskDetail.status, priority: taskDetail.priority, type: taskDetail.type ?? "task",
-      startDate: dateInput(taskDetail.startDate), dueDate: dateInput(taskDetail.dueDate),
-      sprintId: taskDetail.sprintId ?? "", tagsInput: (taskDetail.tags ?? []).join(", "),
-      parentTaskId: taskDetail.parentTaskId ?? "", pmReporterId: taskDetail.pmReporterId ?? "",
+      title: taskDetail.title,
+      description: taskDetail.description ?? "",
+      status: taskDetail.status,
+      priority: taskDetail.priority,
+      type: taskDetail.type ?? "task",
+      startDate: dateInput(taskDetail.startDate),
+      dueDate: dateInput(taskDetail.dueDate),
+      sprintId: taskDetail.sprintId ?? "",
+      tagsInput: (taskDetail.tags ?? []).join(", "),
+      parentTaskId: taskDetail.parentTaskId ?? "",
+      pmReporterId: taskDetail.pmReporterId ?? "",
       clientUserId: taskDetail.clientUserId ?? "",
     });
-  }, [open, mode, taskDetail, form]);
+  }, [open, mode, taskDetail, form, taskId]);
+
+  useDebouncedFormDraftSave(
+    Boolean(open && taskDraftKey),
+    taskDraftKey,
+    () => {
+      const values = form.getValues();
+      const hasContent =
+        !!(values.title ?? "").trim() ||
+        !!(values.description ?? "").trim() ||
+        !!(values.tagsInput ?? "").trim() ||
+        assigneeIds.length > 0 ||
+        depIds.length > 0 ||
+        !!(values.sprintId ?? "").trim() ||
+        !!(values.parentTaskId ?? "").trim() ||
+        !!(values.pmReporterId ?? "").trim() ||
+        !!(values.clientUserId ?? "").trim() ||
+        !!(values.startDate ?? "").trim() ||
+        !!(values.dueDate ?? "").trim();
+      if (!hasContent) return undefined;
+      return {
+        values: form.getValues(),
+        extras: { assigneeIds, depIds },
+      };
+    },
+    [wf, assigneeIds, depIds],
+  );
 
   function toggleAssignee(id: string) {
     setAssigneeIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
@@ -495,6 +631,11 @@ export function TaskFormSheet({
       if (savedTaskId) {
         void qc.invalidateQueries({ queryKey: ["task", savedTaskId] });
       }
+      if (mode === "create" && projectId) {
+        clearFormDraft(FormDraftKeys.taskCreate(projectId));
+      } else if (taskId) {
+        clearFormDraft(FormDraftKeys.taskEdit(taskId));
+      }
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
@@ -515,6 +656,7 @@ export function TaskFormSheet({
       setDeleteTaskOpen(false);
       void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
       void qc.invalidateQueries({ queryKey: ["task", taskId ?? ""] });
+      if (taskId) clearFormDraft(FormDraftKeys.taskEdit(taskId));
       toast.success("Tugas dihapus");
       onOpenChange(false);
       onSuccess?.();

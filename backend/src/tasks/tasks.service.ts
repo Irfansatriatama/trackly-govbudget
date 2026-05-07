@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { NotificationService } from '../common/services/notification.service';
 import { assertProjectAccess } from '../lib/project-access';
+import { taskWhereDeveloperGanttInvolved } from '../lib/task-developer-scope';
 import { recalcProjectProgress } from '../lib/project-progress';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
@@ -104,6 +105,13 @@ export class TasksService {
     }
   }
 
+  /** Admin & PM saja: mutasi isi task (komentar, checklist, lampiran, patch field, dll.). */
+  private assertPlanningMutableRole(role: string) {
+    if (role === 'viewer' || role === 'client' || role === 'developer') {
+      throw new ForbiddenException();
+    }
+  }
+
   private buildTaskWhere(q: {
     projectId: string;
     sprintId?: string;
@@ -136,8 +144,8 @@ export class TasksService {
   }
 
   /**
-   * Developers only see tasks they are assigned to on board/list.
-   * Gantt timeline (`forGantt`) shows all tasks in the project so assignee filter can narrow scope.
+   * Board/list backlog: semua anggota proyek melihat task proyek yang sama (PM mengatur siapa yang mengerjakan).
+   * Gantt (`forGantt`): developer hanya task yang di-assign / dilaporkan / dikomentari olehnya.
    */
   private scopeTaskWhereForRole(
     role: string,
@@ -145,11 +153,14 @@ export class TasksService {
     where: Prisma.TaskWhereInput,
     forGantt: boolean,
   ): Prisma.TaskWhereInput {
-    if (forGantt) return where;
-    if (role !== 'developer') return where;
-    return {
-      AND: [where, { assignees: { some: { userId } } }],
-    };
+    if (!forGantt || role.toLowerCase() !== 'developer') {
+      return where;
+    }
+    const inv = taskWhereDeveloperGanttInvolved(userId);
+    if ('AND' in where && Array.isArray(where.AND)) {
+      return { AND: [...where.AND, inv] };
+    }
+    return { AND: [where, inv] };
   }
 
   /** Stale / aging presets for cross-project task list (`listMyTasks`). */
@@ -181,25 +192,6 @@ export class TasksService {
     return where;
   }
 
-  private async assertDeveloperIsAssignee(
-    role: string,
-    userId: string,
-    taskId: string,
-  ): Promise<void> {
-    if (role !== 'developer') return;
-    const alive = await this.prisma.task.findFirst({
-      where: { id: taskId, deletedAt: null },
-      select: { id: true },
-    });
-    if (!alive) throw new ForbiddenException();
-    const row = await this.prisma.taskAssignee.findFirst({
-      where: { taskId, userId },
-      select: { taskId: true },
-    });
-    if (!row) throw new ForbiddenException();
-  }
-
-  /** Semua task aktif di subtree (akar + turunan), urutan BFS. */
   private async collectActiveSubtreeIds(
     tx: Prisma.TransactionClient,
     rootId: string,
@@ -247,9 +239,12 @@ export class TasksService {
   ): Prisma.TaskOrderByWithRelationInput[] {
     const dir = sortDir === 'desc' ? 'desc' : 'asc';
     const allowed = new Set([
+      'taskNumber',
       'title',
+      'type',
       'status',
       'priority',
+      'startDate',
       'dueDate',
       'createdAt',
       'updatedAt',
@@ -260,7 +255,7 @@ export class TasksService {
         { id: dir },
       ];
     }
-    return [{ status: 'asc' }, { dueDate: 'asc' }, { id: 'asc' }];
+    return [{ taskNumber: 'asc' }, { id: 'asc' }];
   }
 
   private async attachEpicTitles(rows: TaskListRow[]): Promise<TaskListRowWithEpic[]> {
@@ -318,10 +313,14 @@ export class TasksService {
     const parsedStatuses = q.statuses
       ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
       : undefined;
+    const qForWhere =
+      forGantt && role.toLowerCase() === 'developer'
+        ? { ...q, assigneeId: undefined, statuses: parsedStatuses }
+        : { ...q, statuses: parsedStatuses };
     const scopedWhere = this.scopeTaskWhereForRole(
       role,
       userId,
-      this.buildTaskWhere({ ...q, statuses: parsedStatuses }),
+      this.buildTaskWhere(qForWhere),
       forGantt,
     );
     const where = q.stalePreset?.trim()
@@ -468,7 +467,7 @@ export class TasksService {
           total: 0,
           page,
           take,
-          pages: 0,
+          pages: 1,
           mode: 'offset' as const,
         },
       };
@@ -550,13 +549,7 @@ export class TasksService {
     dto: CreateTaskDto,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, dto.projectId);
-    if (
-      session.role === 'viewer' ||
-      session.role === 'client' ||
-      session.role === 'developer'
-    ) {
-      throw new ForbiddenException();
-    }
+    this.assertPlanningMutableRole(session.role);
     return this.prisma.$transaction(async (tx) => {
       await this.assertAssigneesInProject(tx, dto.projectId, dto.assigneeIds);
       const taskCount = await tx.task.count({
@@ -703,7 +696,6 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, userId, role, t.projectId);
-    await this.assertDeveloperIsAssignee(role, userId, id);
 
     // Enrich with PM/client reporter user info
     const [pmReporter, clientUser] = await Promise.all([
@@ -746,10 +738,7 @@ export class TasksService {
     });
     if (!existing) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, existing.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
-    await this.assertDeveloperIsAssignee(session.role, session.id, id);
+    this.assertPlanningMutableRole(session.role);
     const progressStatuses = ['in_progress', 'awaiting_approval', 'on_check', 'need_revision', 'completed'];
     if (dto.status && progressStatuses.includes(dto.status) && existing.status !== dto.status) {
       const deps = await this.prisma.taskDependency.findMany({
@@ -951,12 +940,7 @@ export class TasksService {
     });
     if (!existing) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, existing.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
-    if (session.role === 'developer') {
-      throw new ForbiddenException();
-    }
+    this.assertPlanningMutableRole(session.role);
     await this.prisma.$transaction(async (tx) => {
       const subtreeIds = await this.collectActiveSubtreeIds(tx, id);
       if (subtreeIds.length === 0) return;
@@ -1001,28 +985,13 @@ export class TasksService {
     session: { id: string; name: string; role: string },
     body: BulkUpdateDto,
   ) {
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
-    if (session.role === 'developer' && body.action === 'delete') {
-      throw new ForbiddenException();
-    }
+    this.assertPlanningMutableRole(session.role);
     const first = await this.prisma.task.findFirst({
       where: { id: { in: body.ids }, deletedAt: null },
       select: { projectId: true },
     });
     if (!first) throw new BadRequestException('No tasks');
     await assertProjectAccess(this.prisma, session.id, session.role, first.projectId);
-    if (session.role === 'developer') {
-      const n = await this.prisma.taskAssignee.count({
-        where: {
-          userId: session.id,
-          taskId: { in: body.ids },
-          task: { deletedAt: null },
-        },
-      });
-      if (n !== body.ids.length) throw new ForbiddenException();
-    }
     const sameProject = await this.prisma.task.count({
       where: {
         id: { in: body.ids },
@@ -1182,7 +1151,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     const text = (dto.content ?? '').trim();
     const attIn = dto.attachments ?? [];
     if (!text && attIn.length === 0) {
@@ -1233,7 +1202,6 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, userId, role, t.projectId);
-    await this.assertDeveloperIsAssignee(role, userId, taskId);
     const comments = await this.prisma.taskComment.findMany({
       where: { taskId, deletedAt: null },
       orderBy: { createdAt: 'asc' },
@@ -1284,7 +1252,7 @@ export class TasksService {
     });
     if (!c || c.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, c.task.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     if (c.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
       throw new ForbiddenException();
     }
@@ -1309,7 +1277,7 @@ export class TasksService {
     });
     if (!c) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, c.task.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     if (c.authorId !== session.id) {
       throw new ForbiddenException();
     }
@@ -1343,7 +1311,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     return this.prisma.taskChecklist.create({
       data: {
         taskId,
@@ -1365,7 +1333,7 @@ export class TasksService {
     });
     if (!row || row.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, row.task.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     return this.prisma.taskChecklist.update({
       where: { id: checklistId },
       data: dto,
@@ -1383,7 +1351,7 @@ export class TasksService {
     });
     if (!row || row.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, row.task.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     await this.prisma.taskChecklist.update({
       where: { id: checklistId },
       data: { deletedAt: new Date() },
@@ -1402,7 +1370,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     return this.prisma.task.update({
       where: { id: taskId },
       data: { timeLogged: (t.timeLogged ?? 0) + dto.hours },
@@ -1421,7 +1389,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     return this.prisma.taskAttachment.create({
       data: {
         taskId,
@@ -1444,7 +1412,7 @@ export class TasksService {
     });
     if (!a || a.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, a.task.projectId);
-    await this.assertDeveloperIsAssignee(session.role, session.id, taskId);
+    this.assertPlanningMutableRole(session.role);
     await this.prisma.taskAttachment.update({
       where: { id: attachmentId },
       data: { deletedAt: new Date() },
@@ -1463,9 +1431,7 @@ export class TasksService {
     });
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    if (session.role === 'developer') {
-      throw new ForbiddenException();
-    }
+    this.assertPlanningMutableRole(session.role);
     const dep = await this.prisma.task.findFirst({
       where: { id: dto.dependsOnId, deletedAt: null },
       select: { projectId: true },
@@ -1502,9 +1468,7 @@ export class TasksService {
     });
     if (!d || d.taskId !== taskId) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, d.task.projectId);
-    if (session.role === 'developer') {
-      throw new ForbiddenException();
-    }
+    this.assertPlanningMutableRole(session.role);
     await this.prisma.taskDependency.update({
       where: { id: depId },
       data: { deletedAt: new Date() },

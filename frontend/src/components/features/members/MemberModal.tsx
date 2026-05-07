@@ -29,6 +29,12 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
 import { uploadFile } from "@/lib/upload";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 import { ImageDropZone } from "@/components/ui/image-drop-zone";
 import { toast } from "sonner";
 export type MemberRow = {
@@ -154,39 +160,122 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
   useEffect(() => {
     if (!open) return;
     queueMicrotask(() => {
-      setShowPass(false);
-      setAvatarFile(null);
-      setRemoveAvatar(false);
-      if (member) {
-        setForm({
-          name: member.name,
-          username: member.username ?? "",
-          email: member.email,
-          phoneNumber: member.phoneNumber ?? "",
-          password: "",
-          confirmPassword: "",
-          role: member.role,
-          status: member.status,
-          clientId: member.clientId ?? "",
-          company: member.company ?? "",
-          department: member.department ?? "",
-          position: member.position ?? "",
-          campus: member.campus ?? "",
-          faculty: member.faculty ?? "",
-          major: member.major ?? "",
-          angkatan: member.angkatan ?? "",
-          yearsOfExperience: member.yearsOfExperience ?? "",
-          bio: member.bio ?? "",
-          linkedin: member.linkedin ?? "",
-          github: member.github ?? "",
-        });
-        setAvatarPreview(member.image);
-      } else {
-        setForm(empty);
-        setAvatarPreview(null);
+      const draftKey = member
+        ? FormDraftKeys.memberEdit(member.id)
+        : FormDraftKeys.memberCreate();
+      const env = loadFormDraftEnvelope(draftKey)?.payload;
+
+      function applyFromMember() {
+        setShowPass(false);
+        setAvatarFile(null);
+        setRemoveAvatar(false);
+        if (member) {
+          setForm({
+            name: member.name,
+            username: member.username ?? "",
+            email: member.email,
+            phoneNumber: member.phoneNumber ?? "",
+            password: "",
+            confirmPassword: "",
+            role: member.role,
+            status: member.status,
+            clientId: member.clientId ?? "",
+            company: member.company ?? "",
+            department: member.department ?? "",
+            position: member.position ?? "",
+            campus: member.campus ?? "",
+            faculty: member.faculty ?? "",
+            major: member.major ?? "",
+            angkatan: member.angkatan ?? "",
+            yearsOfExperience: member.yearsOfExperience ?? "",
+            bio: member.bio ?? "",
+            linkedin: member.linkedin ?? "",
+            github: member.github ?? "",
+          });
+          setAvatarPreview(member.image);
+        } else {
+          setForm(empty);
+          setAvatarPreview(null);
+        }
       }
+
+      if (env && typeof env === "object") {
+        const raw = env as {
+          form?: Partial<typeof empty>;
+          showPass?: boolean;
+          removeAvatar?: boolean;
+        };
+        if (raw.form && typeof raw.form === "object") {
+          setShowPass(Boolean(raw.showPass));
+          setAvatarFile(null);
+          setRemoveAvatar(Boolean(raw.removeAvatar));
+          const base =
+            member != null
+              ? {
+                  name: member.name,
+                  username: member.username ?? "",
+                  email: member.email,
+                  phoneNumber: member.phoneNumber ?? "",
+                  password: "",
+                  confirmPassword: "",
+                  role: member.role,
+                  status: member.status,
+                  clientId: member.clientId ?? "",
+                  company: member.company ?? "",
+                  department: member.department ?? "",
+                  position: member.position ?? "",
+                  campus: member.campus ?? "",
+                  faculty: member.faculty ?? "",
+                  major: member.major ?? "",
+                  angkatan: member.angkatan ?? "",
+                  yearsOfExperience: member.yearsOfExperience ?? "",
+                  bio: member.bio ?? "",
+                  linkedin: member.linkedin ?? "",
+                  github: member.github ?? "",
+                }
+              : { ...empty };
+          setForm({
+            ...base,
+            ...raw.form,
+            password: "",
+            confirmPassword: "",
+          });
+          setAvatarPreview(raw.removeAvatar ? null : member?.image ?? null);
+          return;
+        }
+      }
+      applyFromMember();
     });
   }, [open, member]);
+
+  const memberDraftKey = open
+    ? member
+      ? FormDraftKeys.memberEdit(member.id)
+      : FormDraftKeys.memberCreate()
+    : null;
+
+  useDebouncedFormDraftSave(
+    Boolean(memberDraftKey),
+    memberDraftKey,
+    () => {
+      const stripped = Object.entries(form).some(
+        ([k, v]) =>
+          typeof v === "string" &&
+          k !== "password" &&
+          k !== "confirmPassword" &&
+          v.trim().length > 0,
+      );
+      const hasPass = !!(form.password ?? "").trim().length;
+      if (!stripped && !hasPass && !showPass && !removeAvatar)
+        return undefined;
+      return {
+        form: { ...form, password: "", confirmPassword: "" },
+        showPass,
+        removeAvatar,
+      };
+    },
+    [form, showPass, removeAvatar],
+  );
 
   const saveM = useMutation({
     mutationFn: async () => {
@@ -292,6 +381,9 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["users", "admin-list"] });
       qc.invalidateQueries({ queryKey: ["users", "for-assets"] });
+      clearFormDraft(
+        member ? FormDraftKeys.memberEdit(member.id) : FormDraftKeys.memberCreate(),
+      );
       onOpenChange(false);
       toast.success(isEdit ? "Member updated" : "Member added");
     },

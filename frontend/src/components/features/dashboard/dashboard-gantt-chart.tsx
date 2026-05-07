@@ -16,6 +16,12 @@ import "gantt-task-react/dist/index.css";
 import { api } from "@/lib/api/client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -23,13 +29,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { RefreshCw } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { ChevronDown, RefreshCw } from "lucide-react";
 import {
   ganttBarRange,
   type GanttApiTask,
 } from "../gantt/gantt-export";
 import { narrowGanttTodayLine } from "../gantt/gantt-today-line";
 import type { AccessibleProject } from "./dashboard-widgets";
+import { useSession } from "@/lib/auth-client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -164,11 +172,20 @@ function DashboardGanttChartInner({
   accessibleProjects: AccessibleProject[];
   onProjectChange: (projectId: string) => void;
 }) {
+  const { data: session } = useSession();
+  const viewerRole =
+    (session?.user as { role?: string } | undefined)?.role ?? "";
+  const isDeveloper = viewerRole.toLowerCase() === "developer";
+
   const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.Day);
   const [viewDate] = useState(() => new Date());
   const [sprintFilter, setSprintFilter] = useState<string>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
+  const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
+  const [assigneePickerQuery, setAssigneePickerQuery] = useState("");
   const [ebKey, setEbKey] = useState(0);
+
+  const assigneeForQuery = isDeveloper ? "all" : assigneeFilter;
 
   const membersQ = useQuery({
     queryKey: ["dashboard-gantt-members", projectId],
@@ -178,7 +195,7 @@ function DashboardGanttChartInner({
       );
       return res.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && !isDeveloper,
   });
 
   const assigneeSelectItems = useMemo(() => {
@@ -189,9 +206,21 @@ function DashboardGanttChartInner({
     ];
   }, [membersQ.data]);
 
+  const assigneeTriggerLabel = useMemo(() => {
+    const hit = assigneeSelectItems.find((x) => x.value === assigneeFilter);
+    return hit?.label ?? "Anggota proyek";
+  }, [assigneeSelectItems, assigneeFilter]);
+
+  const filteredAssigneeMemberRows = useMemo(() => {
+    const rows = membersQ.data ?? [];
+    const q = assigneePickerQuery.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => r.user.name.toLowerCase().includes(q));
+  }, [membersQ.data, assigneePickerQuery]);
+
   // ── Tasks (endpoint sama dengan ProjectGanttChart) ──────────────────────
   const tasksQ = useQuery({
-    queryKey: ["dashboard-gantt-tasks", projectId, assigneeFilter],
+    queryKey: ["dashboard-gantt-tasks", projectId, assigneeForQuery],
     queryFn: async () => {
       const params: Record<string, string> = {
         projectId,
@@ -199,8 +228,8 @@ function DashboardGanttChartInner({
         take: "2000",
         forGantt: "1",
       };
-      if (assigneeFilter !== "all") {
-        params.assigneeId = assigneeFilter;
+      if (assigneeForQuery !== "all") {
+        params.assigneeId = assigneeForQuery;
       }
       const res = await api.get<{ data: ApiTask[] }>("/api/tasks", {
         params,
@@ -272,17 +301,20 @@ function DashboardGanttChartInner({
 
   return (
     <div className="space-y-3">
-      {/* ── Toolbar ────────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-3">
+      {/* ── Toolbar: filter cluster vs skala — hindari tabrakan horizontal ─ */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         {/* Project selector — tidak ada opsi "all" */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-zinc-500">Proyek:</span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs font-medium text-zinc-500">
+            Proyek:
+          </span>
           <Select
             value={projectId}
             onValueChange={(v) => v && onProjectChange(v)}
             items={dashboardGanttProjectSelectItems}
           >
-            <SelectTrigger className="h-9 w-[min(260px,100%)] text-sm">
+            <SelectTrigger className="h-9 w-[min(260px,100%)] max-w-[min(260px,100%)] min-w-[140px] text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -295,44 +327,146 @@ function DashboardGanttChartInner({
           </Select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-zinc-500">Assignee:</span>
-          <Select
-            value={assigneeFilter}
-            onValueChange={(v) => {
-              if (v) {
-                setAssigneeFilter(v);
-                setEbKey((k) => k + 1);
-              }
-            }}
-            items={assigneeSelectItems}
-          >
-            <SelectTrigger
-              className="h-9 w-[min(220px,100%)] text-sm"
-              disabled={membersQ.isPending || assigneeSelectItems.length <= 1}
+        {!isDeveloper ? (
+          <div className="flex min-w-0 max-w-full items-center gap-2">
+            <span className="shrink-0 text-xs font-medium text-zinc-500">
+              Assignee:
+            </span>
+            <div className="min-w-0 max-w-[220px] shrink">
+            <Popover
+              open={assigneePickerOpen}
+              onOpenChange={(open) => {
+                setAssigneePickerOpen(open);
+                if (!open) setAssigneePickerQuery("");
+              }}
             >
-              <SelectValue placeholder="Anggota proyek" />
-            </SelectTrigger>
-            <SelectContent>
-              {assigneeSelectItems.map((it) => (
-                <SelectItem key={it.value} value={it.value}>
-                  {it.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+              <PopoverTrigger
+                type="button"
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-9 w-full min-w-0 justify-between gap-2 px-3 text-sm font-normal"
+                    disabled={
+                      membersQ.isPending || assigneeSelectItems.length <= 1
+                    }
+                  />
+                }
+              >
+                <span
+                  className={cn(
+                    "truncate text-left",
+                    membersQ.isPending || membersQ.isError
+                      ? "text-muted-foreground"
+                      : "text-foreground",
+                  )}
+                >
+                  {membersQ.isPending
+                    ? "Memuat…"
+                    : membersQ.isError
+                      ? "Gagal memuat anggota"
+                      : assigneeTriggerLabel}
+                </span>
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="z-[200] w-[min(100vw-2rem,22rem)] border-zinc-200 p-0 shadow-lg ring-zinc-200/60"
+                sideOffset={4}
+              >
+                <div className="border-b border-zinc-100 p-2">
+                  <Input
+                    type="search"
+                    value={assigneePickerQuery}
+                    onChange={(e) => setAssigneePickerQuery(e.target.value)}
+                    placeholder="Cari nama…"
+                    className="h-8 text-xs"
+                    autoComplete="off"
+                    autoFocus
+                  />
+                </div>
+                <div
+                  className="max-h-56 overflow-y-auto p-1"
+                  role="listbox"
+                  aria-label="Filter assignee Gantt"
+                >
+                  {membersQ.isError ? (
+                    <p className="text-destructive px-2 py-3 text-center text-xs">
+                      Gagal memuat daftar anggota.
+                    </p>
+                  ) : (membersQ.data?.length ?? 0) === 0 ? (
+                    <p className="text-muted-foreground px-2 py-3 text-center text-xs">
+                      Tidak ada anggota.
+                    </p>
+                  ) : filteredAssigneeMemberRows.length === 0 ? (
+                    <p className="text-muted-foreground px-2 py-3 text-center text-xs">
+                      Tidak ada yang cocok.
+                    </p>
+                  ) : (
+                    <ul className="space-y-0.5">
+                      <li>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={assigneeFilter === "all"}
+                          className={cn(
+                            "hover:bg-muted/80 flex w-full rounded px-2 py-2 text-left text-sm",
+                            assigneeFilter === "all" &&
+                              "bg-muted/70 font-medium text-foreground",
+                          )}
+                          onClick={() => {
+                            setAssigneeFilter("all");
+                            setEbKey((k) => k + 1);
+                            setAssigneePickerOpen(false);
+                          }}
+                        >
+                          Semua anggota
+                        </button>
+                      </li>
+                      {filteredAssigneeMemberRows.map((r) => (
+                        <li key={r.user.id}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={assigneeFilter === r.user.id}
+                            className={cn(
+                              "hover:bg-muted/80 flex w-full rounded px-2 py-2 text-left text-sm",
+                              assigneeFilter === r.user.id &&
+                                "bg-muted/70 font-medium text-foreground",
+                            )}
+                            onClick={() => {
+                              setAssigneeFilter(r.user.id);
+                              setEbKey((k) => k + 1);
+                              setAssigneePickerOpen(false);
+                            }}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {r.user.name}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+            </div>
+          </div>
+        ) : null}
 
         {/* Sprint filter */}
         {sprints.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-zinc-500">Sprint:</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-xs font-medium text-zinc-500">
+              Sprint:
+            </span>
             <Select
               value={sprintFilter}
               onValueChange={(v) => v && setSprintFilter(v)}
               items={dashboardGanttSprintFilterItems}
             >
-              <SelectTrigger className="h-9 w-[min(200px,100%)] text-sm">
+              <SelectTrigger className="h-9 w-[min(200px,100%)] max-w-[min(200px,100%)] min-w-[120px] text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -345,9 +479,10 @@ function DashboardGanttChartInner({
             </Select>
           </div>
         )}
+        </div>
 
-        {/* Scale */}
-        <div className="flex items-center gap-1.5">
+        {/* Scale — grup terpisah agar tidak bertabrakan dengan assignee */}
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <span className="text-xs font-medium text-zinc-500">Skala:</span>
           {modeButtons.map(({ label, mode }) => (
             <Button
@@ -406,11 +541,13 @@ function DashboardGanttChartInner({
       ) : !tasksQ.data?.length ? (
         <div className="space-y-3 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
           <p>
-            {assigneeFilter !== "all"
+            {!isDeveloper && assigneeFilter !== "all"
               ? "Tidak ada tugas untuk assignee ini pada proyek terpilih."
-              : "Belum ada tugas dengan jadwal di proyek ini."}
+              : isDeveloper
+                ? "Belum ada tugas relevan (yang di-assign atau Anda ikuti) dengan jadwal di proyek ini."
+                : "Belum ada tugas dengan jadwal di proyek ini."}
           </p>
-          {assigneeFilter !== "all" ? (
+          {!isDeveloper && assigneeFilter !== "all" ? (
             <Button
               type="button"
               size="sm"
@@ -440,7 +577,7 @@ function DashboardGanttChartInner({
           key={ebKey}
           onReset={() => {
             setSprintFilter("all");
-            setAssigneeFilter("all");
+            if (!isDeveloper) setAssigneeFilter("all");
             setEbKey((k) => k + 1);
           }}
         >

@@ -214,7 +214,9 @@ let ProjectsService = class ProjectsService {
             throw new common_1.ForbiddenException();
         }
         return this.prisma.$transaction(async (tx) => {
-            const memberCreates = this.buildMemberCreates(session, session.role === 'admin' ? dto.members : undefined);
+            const memberCreates = this.buildMemberCreates(session, session.role === 'admin' || session.role === 'pm'
+                ? dto.members
+                : undefined);
             const code = await this.uniqueProjectCodeInTx(tx, dto.name);
             const p = await tx.project.create({
                 data: {
@@ -313,7 +315,9 @@ let ProjectsService = class ProjectsService {
     }
     async update(session, id, dto) {
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, id);
-        if (session.role === 'viewer' || session.role === 'client') {
+        if (session.role === 'viewer' ||
+            session.role === 'client' ||
+            session.role === 'developer') {
             throw new common_1.ForbiddenException();
         }
         const prev = await this.prisma.project.findFirst({
@@ -338,7 +342,7 @@ let ProjectsService = class ProjectsService {
         });
         if (!prev)
             throw new common_1.NotFoundException();
-        if (dto.members !== undefined && session.role !== 'admin') {
+        if (dto.members !== undefined && session.role !== 'admin' && session.role !== 'pm') {
             throw new common_1.ForbiddenException();
         }
         const prevMemberCount = dto.members !== undefined

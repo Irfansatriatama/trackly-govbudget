@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -14,6 +14,12 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 import { useSession } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -57,7 +63,7 @@ import {
 import { toast } from "sonner";
 import {
   canCreateSprintInProject,
-  isReadOnlyProjectRole,
+  isTaskAndPlanningReadOnlyRole,
 } from "@/lib/project-detail-permissions";
 
 type SprintRow = {
@@ -124,7 +130,7 @@ export function SprintPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "developer";
-  const readOnly = isReadOnlyProjectRole(role);
+  const readOnly = isTaskAndPlanningReadOnlyRole(role);
   const canCreateSprint = canCreateSprintInProject(role);
 
   const [tab, setTab] = useState("list");
@@ -137,6 +143,49 @@ export function SprintPageClient() {
   const [completeId, setCompleteId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [retroSprintId, setRetroSprintId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!newOpen || !projectId) return;
+    const env = loadFormDraftEnvelope(FormDraftKeys.sprintCreate(projectId))
+      ?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as {
+        name?: string;
+        goal?: string;
+        start?: string;
+        end?: string;
+      };
+      setNewName(raw.name ?? "");
+      setNewGoal(raw.goal ?? "");
+      setNewStart(raw.start ?? "");
+      setNewEnd(raw.end ?? "");
+      return;
+    }
+    setNewName("");
+    setNewGoal("");
+    setNewStart("");
+    setNewEnd("");
+  }, [newOpen, projectId]);
+
+  const sprintDraftKey =
+    newOpen && projectId ? FormDraftKeys.sprintCreate(projectId) : null;
+
+  useDebouncedFormDraftSave(Boolean(sprintDraftKey), sprintDraftKey, () => {
+    if (
+      !newName.trim() &&
+      !newGoal.trim() &&
+      !newStart.trim() &&
+      !newEnd.trim()
+    ) {
+      return undefined;
+    }
+    return {
+      name: newName,
+      goal: newGoal,
+      start: newStart,
+      end: newEnd,
+    };
+  }, [newName, newGoal, newStart, newEnd]);
 
   const sprintsQ = useQuery({
     queryKey: ["sprints", projectId],
@@ -231,6 +280,7 @@ export function SprintPageClient() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["sprints", projectId] });
       toast.success("Sprint dibuat");
+      clearFormDraft(FormDraftKeys.sprintCreate(projectId));
       setNewOpen(false);
       setNewName("");
       setNewGoal("");

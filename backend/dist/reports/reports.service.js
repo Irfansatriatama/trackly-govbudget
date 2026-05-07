@@ -20,6 +20,7 @@ const task_types_1 = require("../tasks/task-types");
 const prisma_service_1 = require("../prisma/prisma.service");
 const project_access_1 = require("../lib/project-access");
 const project_task_counts_1 = require("../lib/project-task-counts");
+const task_developer_scope_1 = require("../lib/task-developer-scope");
 const DONE_STATUSES = ['done', 'completed'];
 const CANCEL_STATUSES = ['cancelled', 'canceled'];
 function taskDistributionBucket(status) {
@@ -108,6 +109,24 @@ let ReportsService = class ReportsService {
             return;
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
     }
+    mergeDeveloperAssignedReportsScope(role, userId, base) {
+        if (role.toLowerCase() !== 'developer')
+            return base;
+        const a = (0, task_developer_scope_1.taskWhereDeveloperAssignedOnly)(userId);
+        if ('AND' in base && Array.isArray(base.AND)) {
+            return { AND: [...base.AND, a] };
+        }
+        return { AND: [base, a] };
+    }
+    mergeDeveloperGanttDashboardScope(role, userId, base) {
+        if (role.toLowerCase() !== 'developer')
+            return base;
+        const g = (0, task_developer_scope_1.taskWhereDeveloperGanttInvolved)(userId);
+        if ('AND' in base && Array.isArray(base.AND)) {
+            return { AND: [...base.AND, g] };
+        }
+        return { AND: [base, g] };
+    }
     async taskWhereForDashboardScope(userId, role, projectIdParam) {
         const activeTask = { deletedAt: null };
         const all = !projectIdParam || projectIdParam === 'all';
@@ -122,7 +141,7 @@ let ReportsService = class ReportsService {
         return { AND: [{ projectId: { in: ids } }, activeTask] };
     }
     async dashboardTaskDistribution(userId, role, projectIdParam) {
-        const base = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
+        const base = this.mergeDeveloperAssignedReportsScope(role, userId, await this.taskWhereForDashboardScope(userId, role, projectIdParam));
         const rows = await this.prisma.task.groupBy({
             by: ['status'],
             where: base,
@@ -165,7 +184,7 @@ let ReportsService = class ReportsService {
         return { buckets: list, total };
     }
     async dashboardProgressOverview(userId, role, projectIdParam) {
-        const base = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
+        const base = this.mergeDeveloperAssignedReportsScope(role, userId, await this.taskWhereForDashboardScope(userId, role, projectIdParam));
         const tasks = await this.prisma.task.findMany({
             where: base,
             select: { status: true, priority: true, dueDate: true },
@@ -220,7 +239,7 @@ let ReportsService = class ReportsService {
         };
     }
     async dashboardUpcomingDeadlines(userId, role, projectIdParam) {
-        const base = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
+        const base = this.mergeDeveloperAssignedReportsScope(role, userId, await this.taskWhereForDashboardScope(userId, role, projectIdParam));
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         const tasks = await this.prisma.task.findMany({
@@ -564,18 +583,80 @@ let ReportsService = class ReportsService {
                 },
             ];
         }
-        const [totalTasks, openTasks, needRevision, completed] = await this.prisma.$transaction([
-            this.prisma.task.count({ where: taskInScope }),
+        if (role.toLowerCase() !== 'developer') {
+            const [totalTasks, openTasks, needRevision, completed] = await this.prisma.$transaction([
+                this.prisma.task.count({ where: taskInScope }),
+                this.prisma.task.count({
+                    where: { ...taskInScope, status: notDone },
+                }),
+                this.prisma.task.count({
+                    where: { ...taskInScope, status: 'need_revision' },
+                }),
+                this.prisma.task.count({
+                    where: {
+                        ...taskInScope,
+                        status: { in: [...DONE_STATUSES] },
+                    },
+                }),
+            ]);
+            return [
+                {
+                    id: 'total_tasks',
+                    label: 'Total task',
+                    value: totalTasks,
+                    sub: 'Pada proyek aktif yang Anda akses',
+                },
+                {
+                    id: 'open_tasks',
+                    label: 'Task terbuka',
+                    value: openTasks,
+                    sub: 'Belum selesai atau dibatalkan',
+                },
+                {
+                    id: 'need_revision',
+                    label: 'Task need revision',
+                    value: needRevision,
+                    sub: 'Perlu perbaikan',
+                },
+                {
+                    id: 'completed_tasks',
+                    label: 'Task completed',
+                    value: completed,
+                    sub: 'Selesai',
+                },
+            ];
+        }
+        const devAssigned = {
+            AND: [taskInScope, (0, task_developer_scope_1.taskWhereDeveloperAssignedOnly)(userId)],
+        };
+        const devTotalWhere = {
+            AND: [
+                taskInScope,
+                (0, task_developer_scope_1.taskWhereDeveloperAssignedOnly)(userId),
+                { status: { notIn: [...CANCEL_STATUSES] } },
+            ],
+        };
+        const [totalTasks, openTasks, inProgress, needRevision, completed] = await this.prisma.$transaction([
+            this.prisma.task.count({ where: devTotalWhere }),
             this.prisma.task.count({
-                where: { ...taskInScope, status: notDone },
-            }),
-            this.prisma.task.count({
-                where: { ...taskInScope, status: 'need_revision' },
+                where: { AND: [devAssigned, { status: notDone }] },
             }),
             this.prisma.task.count({
                 where: {
-                    ...taskInScope,
-                    status: { in: [...DONE_STATUSES] },
+                    AND: [devAssigned, { status: 'in_progress' }],
+                },
+            }),
+            this.prisma.task.count({
+                where: {
+                    AND: [devAssigned, { status: 'need_revision' }],
+                },
+            }),
+            this.prisma.task.count({
+                where: {
+                    AND: [
+                        devAssigned,
+                        { status: { in: [...DONE_STATUSES] } },
+                    ],
                 },
             }),
         ]);
@@ -584,13 +665,19 @@ let ReportsService = class ReportsService {
                 id: 'total_tasks',
                 label: 'Total task',
                 value: totalTasks,
-                sub: 'Pada proyek aktif yang Anda akses',
+                sub: 'Task yang di-assign ke Anda (tanpa dibatalkan)',
             },
             {
                 id: 'open_tasks',
                 label: 'Task terbuka',
                 value: openTasks,
-                sub: 'Belum selesai atau dibatalkan',
+                sub: 'Di-assign ke Anda, belum selesai',
+            },
+            {
+                id: 'tasks_in_progress',
+                label: 'Task in progress',
+                value: inProgress,
+                sub: 'Di-assign ke Anda, sedang dikerjakan',
             },
             {
                 id: 'need_revision',
@@ -607,12 +694,14 @@ let ReportsService = class ReportsService {
         ];
     }
     async dashboard(userId, role) {
+        const r = role.toLowerCase();
         const projectFilter = this.projectWhereForDashboard(userId, role);
         const notDone = { notIn: [...DONE_STATUSES, ...CANCEL_STATUSES] };
         const openTaskWhere = {
             status: notDone,
             project: projectFilter,
             deletedAt: null,
+            ...(r === 'developer' ? { assignees: { some: { userId } } } : {}),
         };
         const [projectCount, clientCount, userCount, openTasksCount, myTasks, accessibleProjects, recentProjects, assigneeRows,] = await this.prisma.$transaction([
             this.prisma.project.count({ where: projectFilter }),
@@ -712,7 +801,8 @@ let ReportsService = class ReportsService {
         };
     }
     async dashboardGanttBundle(userId, role, projectIdParam) {
-        const base = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
+        const baseRaw = await this.taskWhereForDashboardScope(userId, role, projectIdParam);
+        const base = this.mergeDeveloperGanttDashboardScope(role, userId, baseRaw);
         const { blocked, projectIds: scopeProjectIds } = taskDashboardScopeParts(base);
         if (blocked) {
             return {
@@ -819,7 +909,7 @@ let ReportsService = class ReportsService {
                     select: { name: true },
                 },
             },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             take: 2000,
         });
         const userIds = [

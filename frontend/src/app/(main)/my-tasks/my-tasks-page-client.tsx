@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, List, Rows } from "lucide-react";
+import { ChevronDown, LayoutGrid, List, Rows } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
@@ -21,16 +21,28 @@ import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   FilterSheetBody,
-  filterSheetContentClassName,
+  filterDialogContentClassName,
+  filterDialogFooterClassName,
+  filterDialogHeaderClassName,
   filterSheetDescriptionClassName,
   filterSheetFieldClassName,
-  filterSheetFooterClassName,
-  filterSheetHeaderClassName,
   filterSheetLabelClassName,
   filterSheetTitleClassName,
 } from "@/components/ui/filter-sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
   Select,
@@ -39,19 +51,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import {
   canOpenTaskFormEditor,
-  isReadOnlyProjectRole,
+  isTaskAndPlanningReadOnlyRole,
 } from "@/lib/project-detail-permissions";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -91,7 +95,7 @@ export function MyTasksPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
-  const readOnly = isReadOnlyProjectRole(role);
+  const readOnly = isTaskAndPlanningReadOnlyRole(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
   const isAdmin = role === "admin";
 
@@ -128,6 +132,9 @@ export function MyTasksPageClient() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
+
+  const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
+  const [assigneePickerQuery, setAssigneePickerQuery] = useState("");
 
   const listFilters = useMemo(
     () => ({
@@ -283,6 +290,13 @@ export function MyTasksPageClient() {
     enabled: isAdmin,
   });
 
+  useEffect(() => {
+    if (!filterOpen) {
+      setAssigneePickerOpen(false);
+      setAssigneePickerQuery("");
+    }
+  }, [filterOpen]);
+
   const openFilter = useCallback(() => {
     setDraftProjectIds([...appliedProjectIds]);
     setDraftDueFrom(appliedDueFrom);
@@ -310,6 +324,8 @@ export function MyTasksPageClient() {
     setAppliedAssigneeId("");
     setSearchInput("");
     setDebouncedSearch("");
+    setAssigneePickerOpen(false);
+    setAssigneePickerQuery("");
   }, []);
 
   const filterCount =
@@ -318,13 +334,18 @@ export function MyTasksPageClient() {
     (appliedDueTo ? 1 : 0) +
     (isAdmin && appliedAssigneeId ? 1 : 0);
 
-  const adminAssigneeSelectItems = useMemo(
-    () => [
-      { value: "__all__", label: "Semua user" },
-      ...(usersQ.data ?? []).map((u) => ({ value: u.id, label: u.name })),
-    ],
-    [usersQ.data],
-  );
+  const draftAssigneeLabel = useMemo(() => {
+    if (!draftAssigneeId) return "Semua user";
+    const u = usersQ.data?.find((x) => x.id === draftAssigneeId);
+    return u?.name ?? (draftAssigneeId.length > 10 ? `${draftAssigneeId.slice(0, 8)}…` : draftAssigneeId);
+  }, [draftAssigneeId, usersQ.data]);
+
+  const filteredAssigneePickerRows = useMemo(() => {
+    const all = usersQ.data ?? [];
+    const q = assigneePickerQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((u) => u.name.toLowerCase().includes(q));
+  }, [usersQ.data, assigneePickerQuery]);
 
   const chipItems = useMemo(() => {
     const items: { id: string; label: string }[] = [];
@@ -609,19 +630,19 @@ export function MyTasksPageClient() {
         </div>
       ) : null}
 
-      <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
-        <SheetContent side="right" className={filterSheetContentClassName}>
-          <SheetHeader className={filterSheetHeaderClassName}>
-            <SheetTitle className={filterSheetTitleClassName}>
+      <Dialog open={filterOpen} onOpenChange={setFilterOpen}>
+        <DialogContent className={filterDialogContentClassName}>
+          <DialogHeader className={filterDialogHeaderClassName}>
+            <DialogTitle className={filterSheetTitleClassName}>
               Filter My tasks
-            </SheetTitle>
-            <SheetDescription className={filterSheetDescriptionClassName}>
+            </DialogTitle>
+            <DialogDescription className={filterSheetDescriptionClassName}>
               Proyek, rentang due date{isAdmin ? ", dan assignee (admin)" : ""}.
               Kosongkan proyek untuk semua proyek yang Anda ikuti
               {isAdmin ? " atau seluruh sistem (admin)" : ""}.
-            </SheetDescription>
-          </SheetHeader>
-          <FilterSheetBody>
+            </DialogDescription>
+          </DialogHeader>
+          <FilterSheetBody className="px-6 py-5">
             <div className={filterSheetFieldClassName}>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <Label className={filterSheetLabelClassName}>Proyek</Label>
@@ -650,7 +671,7 @@ export function MyTasksPageClient() {
                   </Button>
                 </div>
               </div>
-              <div className="max-h-52 space-y-2 overflow-y-auto rounded-md border border-zinc-200 bg-white p-2">
+              <div className="max-h-[min(16rem,calc(90dvh-20rem))] space-y-2 overflow-y-auto rounded-md border border-zinc-200 bg-zinc-50/40 p-2 sm:max-h-60">
                 {(projectsQ.data ?? []).length === 0 ? (
                   <p className="text-muted-foreground text-xs">
                     Tidak ada proyek.
@@ -699,38 +720,135 @@ export function MyTasksPageClient() {
                 <Label className={filterSheetLabelClassName}>
                   Assignee (filter)
                 </Label>
-                <Select
-                  value={draftAssigneeId || "__all__"}
-                  onValueChange={(v) =>
-                    setDraftAssigneeId(v === "__all__" ? "" : (v ?? ""))
-                  }
-                  items={adminAssigneeSelectItems}
+                <Popover
+                  open={assigneePickerOpen}
+                  onOpenChange={(open) => {
+                    setAssigneePickerOpen(open);
+                    if (!open) setAssigneePickerQuery("");
+                  }}
                 >
-                  <SelectTrigger className="w-full min-w-0">
-                    <SelectValue placeholder="Semua user" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">Semua user</SelectItem>
-                    {(usersQ.data ?? []).map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <PopoverTrigger
+                    type="button"
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-9 w-full min-w-0 justify-between gap-2 font-normal"
+                        disabled={usersQ.isPending}
+                      />
+                    }
+                  >
+                    <span
+                      className={cn(
+                        "truncate text-left text-sm",
+                        usersQ.isPending || usersQ.isError
+                          ? "text-muted-foreground"
+                          : "text-foreground",
+                      )}
+                    >
+                      {usersQ.isPending
+                        ? "Memuat…"
+                        : usersQ.isError
+                          ? "Gagal memuat user"
+                          : draftAssigneeLabel}
+                    </span>
+                    <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="z-[200] w-[min(100vw-2rem,22rem)] border-zinc-200 p-0 shadow-lg ring-zinc-200/60"
+                    sideOffset={4}
+                  >
+                    <div className="border-b border-zinc-100 p-2">
+                      <Input
+                        type="search"
+                        value={assigneePickerQuery}
+                        onChange={(e) =>
+                          setAssigneePickerQuery(e.target.value)
+                        }
+                        placeholder="Cari nama…"
+                        className="h-8 text-xs"
+                        autoComplete="off"
+                        autoFocus
+                      />
+                    </div>
+                    <div
+                      className="max-h-56 overflow-y-auto p-1"
+                      role="listbox"
+                      aria-label="Pilih assignee"
+                    >
+                      {usersQ.isError ? (
+                        <p className="text-destructive px-2 py-3 text-center text-xs">
+                          Gagal memuat daftar user.
+                        </p>
+                      ) : (usersQ.data?.length ?? 0) === 0 ? (
+                        <p className="text-muted-foreground px-2 py-3 text-center text-xs">
+                          Tidak ada user.
+                        </p>
+                      ) : filteredAssigneePickerRows.length === 0 ? (
+                        <p className="text-muted-foreground px-2 py-3 text-center text-xs">
+                          Tidak ada yang cocok.
+                        </p>
+                      ) : (
+                        <ul className="space-y-0.5">
+                          <li>
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={draftAssigneeId === ""}
+                              className={cn(
+                                "hover:bg-muted/80 flex w-full rounded px-2 py-2 text-left text-sm",
+                                draftAssigneeId === "" &&
+                                  "bg-muted/70 font-medium text-foreground",
+                              )}
+                              onClick={() => {
+                                setDraftAssigneeId("");
+                                setAssigneePickerOpen(false);
+                              }}
+                            >
+                              Semua user
+                            </button>
+                          </li>
+                          {filteredAssigneePickerRows.map((u) => (
+                            <li key={u.id}>
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={draftAssigneeId === u.id}
+                                className={cn(
+                                  "hover:bg-muted/80 flex w-full rounded px-2 py-2 text-left text-sm",
+                                  draftAssigneeId === u.id &&
+                                    "bg-muted/70 font-medium text-foreground",
+                                )}
+                                onClick={() => {
+                                  setDraftAssigneeId(u.id);
+                                  setAssigneePickerOpen(false);
+                                }}
+                              >
+                                <span className="min-w-0 flex-1 truncate">
+                                  {u.name}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </PopoverContent>
+                </Popover>
               </div>
             ) : null}
           </FilterSheetBody>
-          <SheetFooter
+          <div
             className={cn(
-              filterSheetFooterClassName,
-              "flex-col sm:flex-row sm:justify-between",
+              filterDialogFooterClassName,
+              "flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between",
             )}
           >
             <Button type="button" variant="ghost" onClick={clearFilters}>
               Clear all
             </Button>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -742,9 +860,9 @@ export function MyTasksPageClient() {
                 Terapkan
               </Button>
             </div>
-          </SheetFooter>
-        </SheetContent>
-      </Sheet>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {editTaskId && editProjectId && canOpenTaskEditor ? (
         <TaskFormSheet

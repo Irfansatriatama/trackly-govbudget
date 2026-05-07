@@ -50,6 +50,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 
 type ProjectOption = { id: string; name: string; code: string };
 
@@ -197,6 +203,43 @@ export function MeetingFormDialog({
   useEffect(() => {
     if (!open) return;
     if (mode === "create") {
+      const env = loadFormDraftEnvelope(FormDraftKeys.meetingCreate())?.payload;
+      if (env && typeof env === "object") {
+        const raw = env as {
+          title?: string;
+          description?: string;
+          type?: string;
+          status?: string;
+          date?: string;
+          startTime?: string;
+          endTime?: string;
+          location?: string;
+          clientId?: string;
+          selectedProjectIds?: string[];
+          selectedAttendeeIds?: string[];
+          selectedClientUserIds?: string[];
+          agendaRows?: { id: string; text: string }[];
+        };
+        setTitle(raw.title ?? "");
+        setDescription(raw.description ?? "");
+        setType(raw.type ?? "internal");
+        setStatus(raw.status ?? "scheduled");
+        setDate(raw.date ?? defaultDateYmd ?? toYmd(new Date()));
+        setStartTime(raw.startTime ?? "09:00");
+        setEndTime(raw.endTime ?? "10:00");
+        setLocation(raw.location ?? "");
+        setClientId(raw.clientId ?? "");
+        setSelectedProjectIds(new Set(raw.selectedProjectIds ?? []));
+        setSelectedAttendeeIds(new Set(raw.selectedAttendeeIds ?? []));
+        setSelectedClientUserIds(new Set(raw.selectedClientUserIds ?? []));
+        setAgendaRows(
+          Array.isArray(raw.agendaRows) && raw.agendaRows.length
+            ? raw.agendaRows
+            : [],
+        );
+        initialAgendaServerIds.current = new Set();
+        return;
+      }
       setTitle("");
       setDescription("");
       setType("internal");
@@ -214,39 +257,154 @@ export function MeetingFormDialog({
       return;
     }
     const m = detailQ.data;
-    if (!m) return;
-    setTitle(m.title);
-    setDescription(m.description ?? "");
-    setType(normalizeMeetingTypeForForm(m.type));
-    setStatus(
-      m.status === "completed"
-        ? "done"
-        : m.status === "canceled"
-          ? "cancelled"
-          : m.status,
-    );
-    setDate(ymdFromIso(m.date));
-    setStartTime(m.startTime);
-    setEndTime(m.endTime);
-    setLocation(m.location ?? "");
-    setClientId(m.clientId ?? "");
-    setSelectedProjectIds(new Set(m.projects.map((p) => p.project.id)));
-    // Creator is not stored as MeetingAttendee — filter legacy duplicates
-    setSelectedAttendeeIds(
-      new Set(
-        m.attendees
-          .map((a) => a.user.id)
-          .filter((uid) => uid !== m.createdBy.id),
-      ),
-    );
-    setSelectedClientUserIds(new Set());
-    const sorted = [...m.agendaItems].sort(
-      (a, b) => a.order - b.order || a.id.localeCompare(b.id),
-    );
-    const rows = sorted.map((i) => ({ id: i.id, text: i.text }));
-    setAgendaRows(rows);
-    initialAgendaServerIds.current = new Set(sorted.map((i) => i.id));
-  }, [open, mode, defaultDateYmd, detailQ.data]);
+    if (!m || !meetingId) return;
+
+    const applyMeetingDetailSeed = (meeting: MeetingDetailForForm) => {
+      setTitle(meeting.title);
+      setDescription(meeting.description ?? "");
+      setType(normalizeMeetingTypeForForm(meeting.type));
+      setStatus(
+        meeting.status === "completed"
+          ? "done"
+          : meeting.status === "canceled"
+            ? "cancelled"
+            : meeting.status,
+      );
+      setDate(ymdFromIso(meeting.date));
+      setStartTime(meeting.startTime);
+      setEndTime(meeting.endTime);
+      setLocation(meeting.location ?? "");
+      setClientId(meeting.clientId ?? "");
+      setSelectedProjectIds(new Set(meeting.projects.map((p) => p.project.id)));
+      setSelectedAttendeeIds(
+        new Set(
+          meeting.attendees
+            .map((a) => a.user.id)
+            .filter((uid) => uid !== meeting.createdBy.id),
+        ),
+      );
+      setSelectedClientUserIds(new Set());
+      const sorted = [...meeting.agendaItems].sort(
+        (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+      );
+      const rows = sorted.map((i) => ({ id: i.id, text: i.text }));
+      setAgendaRows(rows);
+      initialAgendaServerIds.current = new Set(sorted.map((i) => i.id));
+    };
+
+    const env = loadFormDraftEnvelope(
+      FormDraftKeys.meetingEdit(meetingId),
+    )?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as {
+        title?: string;
+        description?: string;
+        type?: string;
+        status?: string;
+        date?: string;
+        startTime?: string;
+        endTime?: string;
+        location?: string;
+        clientId?: string;
+        selectedProjectIds?: string[];
+        selectedAttendeeIds?: string[];
+        selectedClientUserIds?: string[];
+        agendaRows?: { id: string; text: string }[];
+        initialAgendaServerIdsList?: string[];
+      };
+      const sortedServer = [...m.agendaItems].sort(
+        (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+      );
+      const fallbackRows = sortedServer.map((i) => ({ id: i.id, text: i.text }));
+
+      setTitle(raw.title ?? m.title);
+      setDescription(raw.description ?? m.description ?? "");
+      setType(raw.type ?? normalizeMeetingTypeForForm(m.type));
+      setStatus(
+        raw.status ??
+          (m.status === "completed"
+            ? "done"
+            : m.status === "canceled"
+              ? "cancelled"
+              : m.status),
+      );
+      setDate(raw.date ?? ymdFromIso(m.date));
+      setStartTime(raw.startTime ?? m.startTime);
+      setEndTime(raw.endTime ?? m.endTime);
+      setLocation(raw.location ?? m.location ?? "");
+      setClientId(raw.clientId ?? m.clientId ?? "");
+      setSelectedProjectIds(
+        new Set(
+          raw.selectedProjectIds ??
+            m.projects.map((p) => p.project.id),
+        ),
+      );
+      setSelectedAttendeeIds(
+        new Set(
+          raw.selectedAttendeeIds ??
+            m.attendees
+              .map((a) => a.user.id)
+              .filter((uid) => uid !== m.createdBy.id),
+        ),
+      );
+      setSelectedClientUserIds(
+        new Set(raw.selectedClientUserIds ?? []),
+      );
+      setAgendaRows(
+        raw.agendaRows?.length ? raw.agendaRows : fallbackRows,
+      );
+      initialAgendaServerIds.current = new Set(
+        raw.initialAgendaServerIdsList?.length
+          ? raw.initialAgendaServerIdsList
+          : sortedServer.map((i) => i.id),
+      );
+      return;
+    }
+    applyMeetingDetailSeed(m);
+  }, [open, mode, defaultDateYmd, detailQ.data, meetingId]);
+
+  const meetingDraftKey =
+    open && mode === "create"
+      ? FormDraftKeys.meetingCreate()
+      : open && mode === "edit" && meetingId
+        ? FormDraftKeys.meetingEdit(meetingId)
+        : null;
+
+  const meetingDraftBump = `${title}|${description}|${type}|${status}|${date}|${startTime}|${endTime}|${location}|${clientId}|${[...selectedProjectIds].sort().join(",")}|${[...selectedAttendeeIds].sort().join(",")}|${[...selectedClientUserIds].sort().join(",")}|${JSON.stringify(agendaRows)}`;
+
+  useDebouncedFormDraftSave(
+    Boolean(meetingDraftKey),
+    meetingDraftKey,
+    () => {
+      const hasContent =
+        title.trim().length > 0 ||
+        description.trim().length > 0 ||
+        location.trim().length > 0 ||
+        selectedProjectIds.size > 0 ||
+        selectedAttendeeIds.size > 0 ||
+        selectedClientUserIds.size > 0 ||
+        agendaRows.some((r) => r.text.trim());
+      if (!hasContent) return undefined;
+      return {
+        title,
+        description,
+        type,
+        status,
+        date,
+        startTime,
+        endTime,
+        location,
+        clientId,
+        selectedProjectIds: [...selectedProjectIds],
+        selectedAttendeeIds: [...selectedAttendeeIds],
+        selectedClientUserIds: [...selectedClientUserIds],
+        agendaRows,
+        initialAgendaServerIdsList:
+          mode === "edit" ? [...initialAgendaServerIds.current] : undefined,
+      };
+    },
+    [meetingDraftBump, mode],
+  );
 
   const projectsQ = useQuery({
     queryKey: ["projects"],
@@ -360,6 +518,7 @@ export function MeetingFormDialog({
     onSuccess: async () => {
       toast.success("Meeting dibuat");
       await qc.invalidateQueries({ queryKey: ["meetings"] });
+      clearFormDraft(FormDraftKeys.meetingCreate());
       onOpenChange(false);
     },
     onError: () => toast.error("Gagal membuat meeting"),
@@ -411,6 +570,7 @@ export function MeetingFormDialog({
       toast.success("Meeting diperbarui");
       await qc.invalidateQueries({ queryKey: ["meetings"] });
       await qc.invalidateQueries({ queryKey: ["meeting", meetingId] });
+      if (meetingId) clearFormDraft(FormDraftKeys.meetingEdit(meetingId));
       onOpenChange(false);
     },
     onError: () => toast.error("Gagal menyimpan meeting"),

@@ -52,7 +52,9 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { cn } from "@/lib/utils";
+import { cmpOptionalDateDir, cmpOptionalStringDir, toggleColumnSort } from "@/lib/column-sort";
+import type { SortDirection } from "@/lib/column-sort";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import {
   Table,
   TableBody,
@@ -63,8 +65,15 @@ import {
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 import { useSession } from "@/lib/auth-client";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
 type AssetRow = {
   id: string;
@@ -188,6 +197,9 @@ export function AssetsPageClient() {
   const [draftAssignedTo, setDraftAssignedTo] = useState<string>("");
 
   const [search, setSearch] = useState("");
+
+  const [assetSortKey, setAssetSortKey] = useState<string>("name");
+  const [assetSortDir, setAssetSortDir] = useState<SortDirection>("asc");
 
   const q = useQuery({
     queryKey: ["assets"],
@@ -317,6 +329,54 @@ export function AssetsPageClient() {
     return rows;
   }, [q.data, search, appliedStatus, appliedCategory, appliedAssignedTo]);
 
+  const sortedFiltered = useMemo(() => {
+    const dir = assetSortDir;
+    const rows = [...filtered];
+    rows.sort((a, b) => {
+      switch (assetSortKey) {
+        case "category":
+          return cmpOptionalStringDir(a.category, b.category, dir);
+        case "assigned": {
+          const la = a.assignedUser?.name ?? "";
+          const lb = b.assignedUser?.name ?? "";
+          return cmpOptionalStringDir(la, lb, dir);
+        }
+        case "status":
+          return cmpOptionalStringDir(a.status, b.status, dir);
+        case "warranty":
+          return cmpOptionalDateDir(a.warrantyExpiry, b.warrantyExpiry, dir);
+        case "purchase": {
+          const na =
+            typeof a.purchasePrice === "number"
+              ? a.purchasePrice
+              : parseFloat(String(a.purchasePrice ?? ""));
+          const nb =
+            typeof b.purchasePrice === "number"
+              ? b.purchasePrice
+              : parseFloat(String(b.purchasePrice ?? ""));
+          const va = Number.isFinite(na) ? na : null;
+          const vb = Number.isFinite(nb) ? nb : null;
+          if (va == null && vb == null)
+            return cmpOptionalDateDir(a.purchaseDate, b.purchaseDate, dir);
+          if (va == null) return dir === "asc" ? 1 : -1;
+          if (vb == null) return dir === "asc" ? -1 : 1;
+          const raw = va - vb;
+          return dir === "asc" ? raw : -raw;
+        }
+        case "name":
+        default:
+          return cmpOptionalStringDir(a.name, b.name, dir);
+      }
+    });
+    return rows;
+  }, [filtered, assetSortKey, assetSortDir]);
+
+  function onAssetSort(key: string) {
+    const next = toggleColumnSort(assetSortKey, assetSortDir, key);
+    setAssetSortKey(next.key);
+    setAssetSortDir(next.dir);
+  }
+
   const userNameById = useMemo(() => {
     const m = new Map<string, string>();
     for (const u of usersQ.data ?? []) {
@@ -370,12 +430,49 @@ export function AssetsPageClient() {
 
   function openCreate() {
     setEditing(null);
+    const env = loadFormDraftEnvelope(FormDraftKeys.assetCreate())?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as { form?: Partial<typeof emptyForm> };
+      if (raw.form) {
+        setForm({ ...emptyForm, ...raw.form });
+        setDialogOpen(true);
+        return;
+      }
+    }
     setForm(emptyForm);
     setDialogOpen(true);
   }
 
   function openEdit(row: AssetRow) {
     setEditing(row);
+    const env = loadFormDraftEnvelope(FormDraftKeys.assetEdit(row.id))?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as { form?: Partial<typeof emptyForm> };
+      if (raw.form) {
+        setForm({
+          name: raw.form.name ?? row.name,
+          category: raw.form.category ?? row.category ?? "",
+          description: raw.form.description ?? row.description ?? "",
+          serialNumber: raw.form.serialNumber ?? row.serialNumber ?? "",
+          status: raw.form.status ?? row.status,
+          notes: raw.form.notes ?? row.notes ?? "",
+          vendor: raw.form.vendor ?? row.vendor ?? "",
+          purchaseDate:
+            raw.form.purchaseDate ?? toDateInput(row.purchaseDate),
+          purchasePrice:
+            raw.form.purchasePrice ??
+            (row.purchasePrice != null && row.purchasePrice !== ""
+              ? String(row.purchasePrice)
+              : ""),
+          warrantyExpiry:
+            raw.form.warrantyExpiry ?? toDateInput(row.warrantyExpiry),
+          assignedTo: raw.form.assignedTo ?? row.assignedTo ?? "",
+          projectId: raw.form.projectId ?? row.projectId ?? "",
+        });
+        setDialogOpen(true);
+        return;
+      }
+    }
     setForm({
       name: row.name,
       category: row.category ?? "",
@@ -426,11 +523,30 @@ export function AssetsPageClient() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["assets"] });
+      clearFormDraft(
+        editing
+          ? FormDraftKeys.assetEdit(editing.id)
+          : FormDraftKeys.assetCreate(),
+      );
       setDialogOpen(false);
       toast.success(editing ? "Asset updated" : "Asset created");
     },
     onError: () => toast.error("Save failed"),
   });
+
+  const assetDraftKey: string | null = dialogOpen
+    ? editing
+      ? FormDraftKeys.assetEdit(editing.id)
+      : FormDraftKeys.assetCreate()
+    : null;
+
+  useDebouncedFormDraftSave(Boolean(assetDraftKey), assetDraftKey, () => {
+      const filled = Object.values(form).some((v) => String(v).trim().length > 0);
+      if (!filled) return undefined;
+      return { form };
+    },
+    [form],
+  );
 
   const delM = useMutation({
     mutationFn: async (id: string) => {
@@ -526,7 +642,7 @@ export function AssetsPageClient() {
 
       <ActiveFilterChips items={chipItems} onRemove={removeChip} />
 
-      {filtered.length === 0 ? (
+      {sortedFiltered.length === 0 ? (
         <div className="text-muted-foreground rounded-xl border border-dashed py-16 text-center text-sm">
           {q.data?.length
             ? "Tidak ada aset yang cocok dengan pencarian atau filter."
@@ -537,19 +653,57 @@ export function AssetsPageClient() {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead>Asset</TableHead>
-                <TableHead>Category</TableHead>
-                <TableHead>Assigned to</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="whitespace-nowrap">Warranty</TableHead>
-                <TableHead className="whitespace-nowrap">Purchase</TableHead>
+                <SortableTableHead
+                  label="Asset"
+                  columnKey="name"
+                  activeSortKey={assetSortKey}
+                  sortDirection={assetSortDir}
+                  onSort={onAssetSort}
+                />
+                <SortableTableHead
+                  label="Category"
+                  columnKey="category"
+                  activeSortKey={assetSortKey}
+                  sortDirection={assetSortDir}
+                  onSort={onAssetSort}
+                />
+                <SortableTableHead
+                  label="Assigned to"
+                  columnKey="assigned"
+                  activeSortKey={assetSortKey}
+                  sortDirection={assetSortDir}
+                  onSort={onAssetSort}
+                />
+                <SortableTableHead
+                  label="Status"
+                  columnKey="status"
+                  activeSortKey={assetSortKey}
+                  sortDirection={assetSortDir}
+                  onSort={onAssetSort}
+                />
+                <SortableTableHead
+                  label="Warranty"
+                  columnKey="warranty"
+                  activeSortKey={assetSortKey}
+                  sortDirection={assetSortDir}
+                  onSort={onAssetSort}
+                  className="whitespace-nowrap"
+                />
+                <SortableTableHead
+                  label="Purchase"
+                  columnKey="purchase"
+                  activeSortKey={assetSortKey}
+                  sortDirection={assetSortDir}
+                  onSort={onAssetSort}
+                  className="whitespace-nowrap"
+                />
                 {canMutate ? (
                   <TableHead className="w-[100px] text-right">Actions</TableHead>
                 ) : null}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((a) => (
+              {sortedFiltered.map((a) => (
                 <TableRow key={a.id}>
                   <TableCell>
                     <div className="min-w-0">

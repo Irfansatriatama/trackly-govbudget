@@ -76,6 +76,13 @@ import {
   formatDateID,
 } from "@/components/features/maintenance/maintenance-constants";
 import { toast } from "sonner";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
+import type { SortDirection } from "@/lib/column-sort";
+import {
+  cmpOptionalDateDir,
+  cmpOptionalStringDir,
+  toggleColumnSort,
+} from "@/lib/column-sort";
 import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -188,6 +195,8 @@ export function MaintenancePageClient() {
   const [listPageSize, setListPageSize] = useState<ListPageSize>(
     DEFAULT_LIST_PAGE_SIZE,
   );
+  const [listSortCol, setListSortCol] = useState<string>("ticketNumber");
+  const [listSortDir, setListSortDir] = useState<SortDirection>("asc");
 
   useEffect(() => {
     try {
@@ -382,22 +391,68 @@ export function MaintenancePageClient() {
     });
   }, [q.data, searchQuery, listFilters]);
 
+  const listSorted = useMemo(() => {
+    const dir = listSortDir;
+    const rows = [...listFiltered];
+    rows.sort((a, b) => {
+      switch (listSortCol) {
+        case "title":
+          return cmpOptionalStringDir(a.title, b.title, dir);
+        case "type":
+          return cmpOptionalStringDir(a.type, b.type, dir);
+        case "severity":
+          return cmpOptionalStringDir(a.severity, b.severity, dir);
+        case "priority":
+          return cmpOptionalStringDir(a.priority, b.priority, dir);
+        case "status":
+          return cmpOptionalStringDir(a.status, b.status, dir);
+        case "pic": {
+          const da = (a.picDevs ?? []).map((p) => p.user.name).join(", ");
+          const db = (b.picDevs ?? []).map((p) => p.user.name).join(", ");
+          return cmpOptionalStringDir(da, db, dir);
+        }
+        case "due":
+          return cmpOptionalDateDir(a.dueDate, b.dueDate, dir);
+        case "hours": {
+          const na = a.actualHours ?? a.estimatedHours;
+          const nb = b.actualHours ?? b.estimatedHours;
+          if (na == null && nb == null) return 0;
+          if (na == null) return dir === "asc" ? 1 : -1;
+          if (nb == null) return dir === "asc" ? -1 : 1;
+          const raw = na - nb;
+          return dir === "asc" ? raw : -raw;
+        }
+        case "ticketNumber":
+        default:
+          return cmpOptionalStringDir(a.ticketNumber, b.ticketNumber, dir);
+      }
+    });
+    return rows;
+  }, [listFiltered, listSortCol, listSortDir]);
+
   useEffect(() => {
     setListPage(1);
   }, [searchQuery, listFilters, listPageSize]);
 
+  function onMaintenanceListSort(key: string) {
+    const next = toggleColumnSort(listSortCol, listSortDir, key);
+    setListSortCol(next.key);
+    setListSortDir(next.dir);
+    setListPage(1);
+  }
+
   const listPageRows = useMemo(() => {
     const start = (listPage - 1) * listPageSize;
-    return listFiltered.slice(start, start + listPageSize);
-  }, [listFiltered, listPage, listPageSize]);
+    return listSorted.slice(start, start + listPageSize);
+  }, [listSorted, listPage, listPageSize]);
 
   useEffect(() => {
     const pages = Math.max(
       1,
-      Math.ceil(listFiltered.length / listPageSize) || 1,
+      Math.ceil(listSorted.length / listPageSize) || 1,
     );
     setListPage((p) => (p > pages ? Math.max(1, pages) : p));
-  }, [listFiltered.length, listPageSize]);
+  }, [listSorted.length, listPageSize]);
 
   const boardTicketsFiltered = useMemo(() => {
     let rows = q.data ?? [];
@@ -869,7 +924,7 @@ export function MaintenancePageClient() {
                 onOpenDetail={openDetail}
               />
             </>
-          ) : listFiltered.length === 0 ? (
+          ) : listSorted.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 py-16 text-center">
               <p className="text-sm font-medium text-zinc-800">
                 {(q.data ?? []).length === 0
@@ -888,15 +943,77 @@ export function MaintenancePageClient() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[110px]">ID</TableHead>
-                    <TableHead>Title</TableHead>
-                    <TableHead className="w-[90px]">Type</TableHead>
-                    <TableHead className="w-[90px]">Severity</TableHead>
-                    <TableHead className="w-[100px]">Priority</TableHead>
-                    <TableHead className="w-[140px]">Status</TableHead>
-                    <TableHead className="w-[130px]">PIC dev</TableHead>
-                    <TableHead className="w-[110px]">Due date</TableHead>
-                    <TableHead className="w-[80px]">Hours</TableHead>
+                    <SortableTableHead
+                      label="ID"
+                      columnKey="ticketNumber"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[110px]"
+                    />
+                    <SortableTableHead
+                      label="Title"
+                      columnKey="title"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                    />
+                    <SortableTableHead
+                      label="Type"
+                      columnKey="type"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[90px]"
+                    />
+                    <SortableTableHead
+                      label="Severity"
+                      columnKey="severity"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[90px]"
+                    />
+                    <SortableTableHead
+                      label="Priority"
+                      columnKey="priority"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[100px]"
+                    />
+                    <SortableTableHead
+                      label="Status"
+                      columnKey="status"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[140px]"
+                    />
+                    <SortableTableHead
+                      label="PIC dev"
+                      columnKey="pic"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[130px]"
+                    />
+                    <SortableTableHead
+                      label="Due date"
+                      columnKey="due"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[110px]"
+                    />
+                    <SortableTableHead
+                      label="Hours"
+                      columnKey="hours"
+                      activeSortKey={listSortCol}
+                      sortDirection={listSortDir}
+                      onSort={onMaintenanceListSort}
+                      className="w-[80px]"
+                    />
                     <TableHead className="w-[100px] text-right">
                       Actions
                     </TableHead>
@@ -1001,7 +1118,7 @@ export function MaintenancePageClient() {
               </Table>
               </div>
               <ListPaginationBar
-                total={listFiltered.length}
+                total={listSorted.length}
                 page={listPage}
                 pageSize={listPageSize}
                 onPageChange={setListPage}

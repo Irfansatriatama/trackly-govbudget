@@ -18,8 +18,9 @@ export default function GanttPage() {
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">Gantt</h2>
       <p className="text-sm text-zinc-600">
-        Timeline tugas proyek. Gunakan mode Edit untuk menggeser jadwal, atau
-        ekspor Excel / PDF dari toolbar chart.
+        Timeline tugas proyek. Peran Admin/PM dapat menggunakan mode Edit untuk
+        menggeser jadwal dan mengekspor Excel/PDF dari toolbar chart; peran lain
+        hanya melihat.
       </p>
       <ProjectGanttChart projectId={projectId} />
     </div>

@@ -114,6 +114,51 @@ export class UsersService {
     });
   }
 
+  /** Distinct non-empty company names for member filters (admin/pm). */
+  async distinctCompanyNames(actorRole: string) {
+    this.assertAdminOrPm(actorRole);
+    const rows = await this.prisma.user.findMany({
+      where: {
+        deletedAt: null,
+        company: { not: null },
+      },
+      select: { company: true },
+      distinct: ['company'],
+      orderBy: { company: 'asc' },
+    });
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const c = r.company?.trim();
+      if (!c || seen.has(c.toLowerCase())) continue;
+      seen.add(c.toLowerCase());
+      out.push(c);
+    }
+    return out;
+  }
+
+  private buildUserListOrderBy(
+    sortBy?: string,
+    sortDir?: string,
+  ): Prisma.UserOrderByWithRelationInput {
+    const dir = sortDir === 'desc' ? 'desc' : 'asc';
+    const allowed = new Set([
+      'name',
+      'email',
+      'username',
+      'role',
+      'company',
+      'department',
+      'position',
+      'status',
+      'lastLogin',
+    ]);
+    if (sortBy && allowed.has(sortBy)) {
+      return { [sortBy]: dir } as Prisma.UserOrderByWithRelationInput;
+    }
+    return { name: 'asc' };
+  }
+
   /** Paginated list for /members UI (filters align with searchable columns there). */
   async listPaged(
     actorRole: string,
@@ -123,6 +168,9 @@ export class UsersService {
       search?: string;
       role?: string;
       status?: string;
+      company?: string;
+      sortBy?: string;
+      sortDir?: string;
     },
   ) {
     this.assertAdminOrPm(actorRole);
@@ -134,6 +182,10 @@ export class UsersService {
     }
     if (q.status?.trim()) {
       parts.push({ status: q.status.trim() });
+    }
+    const co = q.company?.trim();
+    if (co) {
+      parts.push({ company: { equals: co, mode: 'insensitive' } });
     }
     const s = q.search?.trim();
     if (s) {
@@ -148,17 +200,19 @@ export class UsersService {
           { faculty: { contains: s, mode: 'insensitive' } },
           { major: { contains: s, mode: 'insensitive' } },
           { angkatan: { contains: s, mode: 'insensitive' } },
+          { company: { contains: s, mode: 'insensitive' } },
         ],
       });
     }
     const where: Prisma.UserWhereInput =
       parts.length === 1 ? parts[0]! : { AND: parts };
+    const orderBy = this.buildUserListOrderBy(q.sortBy, q.sortDir);
     const [total, data] = await this.prisma.$transaction([
       this.prisma.user.count({ where }),
       this.prisma.user.findMany({
         where,
         select: userSelect,
-        orderBy: { name: 'asc' },
+        orderBy,
         skip: (page - 1) * take,
         take,
       }),

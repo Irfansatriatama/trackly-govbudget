@@ -333,7 +333,7 @@ export function ProjectsPageClient({
     (session?.user as { role?: string } | undefined)?.role ?? "developer";
   const canCreate = role === "admin" || role === "pm";
   const canDelete = role === "admin" || role === "pm";
-  const canAuditTrail = role !== "viewer" && role !== "client";
+  const canAuditTrail = role === "admin" || role === "pm";
 
   const [createOpen, setCreateOpen] = useState(false);
   const [auditTrailOpen, setAuditTrailOpen] = useState(false);

@@ -24,6 +24,21 @@ let ClientsService = class ClientsService {
             orderBy: { companyName: 'asc' },
         });
     }
+    buildClientListOrderBy(sortBy, sortDir) {
+        const dir = sortDir === 'desc' ? 'desc' : 'asc';
+        const allowed = new Set([
+            'companyName',
+            'contactPerson',
+            'contactEmail',
+            'industry',
+            'status',
+            'createdAt',
+        ]);
+        if (sortBy && allowed.has(sortBy)) {
+            return { [sortBy]: dir };
+        }
+        return { companyName: 'asc' };
+    }
     async listPaged(q) {
         const page = (0, list_pagination_1.parseListPage)(q.page);
         const take = (0, list_pagination_1.parseListPageSize)(q.take);
@@ -40,11 +55,12 @@ let ClientsService = class ClientsService {
                 { contactEmail: { contains: s, mode: 'insensitive' } },
             ];
         }
+        const orderBy = this.buildClientListOrderBy(q.sortBy, q.sortDir);
         const [total, data] = await this.prisma.$transaction([
             this.prisma.client.count({ where }),
             this.prisma.client.findMany({
                 where,
-                orderBy: { companyName: 'asc' },
+                orderBy,
                 skip: (page - 1) * take,
                 take,
             }),

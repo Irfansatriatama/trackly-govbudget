@@ -60,7 +60,7 @@ import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { taskTypeLabel } from "@/lib/task-types";
-import { isReadOnlyProjectRole } from "@/lib/project-detail-permissions";
+import { isTaskAndPlanningReadOnlyRole } from "@/lib/project-detail-permissions";
 
 export type TaskDetailPayload = {
   id: string;
@@ -199,8 +199,9 @@ export function TaskDetailSheet({
   const { data: session } = useSession();
   const role = (session?.user as { role?: string; id?: string } | undefined)?.role ?? "";
   const userId = session?.user?.id ?? "";
-  const canComment = !isReadOnlyProjectRole(role);
+  const canComment = !isTaskAndPlanningReadOnlyRole(role);
   const canMutate = canComment;
+  const canViewTaskActivity = role === "admin" || role === "pm";
   const canDeleteTask = role === "admin" || role === "pm";
 
   const [commentText, setCommentText] = useState("");
@@ -237,7 +238,7 @@ export function TaskDetailSheet({
       });
       return res.data.data;
     },
-    enabled: open && Boolean(taskId),
+    enabled: open && Boolean(taskId) && canViewTaskActivity,
   });
 
   function handleOpenChange(next: boolean) {
@@ -668,6 +669,7 @@ export function TaskDetailSheet({
                 </div>
 
                 {/* Activity Log */}
+                {canViewTaskActivity ? (
                 <div>
                     <div className="mb-3 flex items-center gap-1.5">
                       <Activity className="size-3.5 text-zinc-400" />
@@ -691,6 +693,7 @@ export function TaskDetailSheet({
                       )}
                     </div>
                 </div>
+                ) : null}
 
                 {/* Comments */}
                 <div>

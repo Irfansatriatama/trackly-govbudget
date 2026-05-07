@@ -38,11 +38,7 @@ export class SprintsService {
     dto: CreateSprintDto,
   ) {
     await assertProjectAccess(this.prisma, session.id, session.role, dto.projectId);
-    if (
-      session.role === 'viewer' ||
-      session.role === 'client' ||
-      session.role === 'developer'
-    ) {
+    if (['viewer', 'client', 'developer'].includes(session.role)) {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {
@@ -108,7 +104,7 @@ export class SprintsService {
     });
     if (!s) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, s.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
+    if (['viewer', 'client', 'developer'].includes(session.role)) {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {
@@ -152,7 +148,7 @@ export class SprintsService {
     });
     if (!s) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, s.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
+    if (['viewer', 'client', 'developer'].includes(session.role)) {
       throw new ForbiddenException();
     }
     await this.prisma.$transaction(async (tx) => {
@@ -184,7 +180,7 @@ export class SprintsService {
     });
     if (!s) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, s.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
+    if (['viewer', 'client', 'developer'].includes(session.role)) {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {
@@ -219,7 +215,7 @@ export class SprintsService {
     });
     if (!s) throw new NotFoundException();
     await assertProjectAccess(this.prisma, session.id, session.role, s.projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
+    if (['viewer', 'client', 'developer'].includes(session.role)) {
       throw new ForbiddenException();
     }
     return this.prisma.$transaction(async (tx) => {

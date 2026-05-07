@@ -1,0 +1,5 @@
+# Origin NestJS (tanpa trailing slash). Default: http://127.0.0.1:3001
+BACKEND_ORIGIN=http://127.0.0.1:3001
+
+# Untuk serverFetch / SSR memanggil API lewat origin Next (bukan localhost langsung)
+NEXT_PUBLIC_APP_URL=http://localhost:3000

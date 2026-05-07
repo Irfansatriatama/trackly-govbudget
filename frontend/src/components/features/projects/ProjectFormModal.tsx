@@ -33,7 +33,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { canAccessGlobalMembersAdmin } from "@/lib/project-detail-permissions";
+import { canPickProjectMembersInProjectForm } from "@/lib/project-detail-permissions";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 import {
   COVER_COLORS,
   PROJECT_PHASE_OPTIONS,
@@ -201,7 +207,7 @@ export function ProjectFormModal({
   const sessionUserId = session?.user?.id ?? "";
   const appRole =
     (session?.user as { role?: string } | undefined)?.role ?? "developer";
-  const canEditProjectMembers = canAccessGlobalMembersAdmin(appRole);
+  const canPickMembersForProjectForm = canPickProjectMembersInProjectForm(appRole);
 
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [selectedClientMemberIds, setSelectedClientMemberIds] = useState<string[]>([]);
@@ -262,7 +268,7 @@ export function ProjectFormModal({
       const res = await api.get<UserRow[]>("/api/users");
       return res.data;
     },
-    enabled: open && canEditProjectMembers,
+    enabled: open && canPickMembersForProjectForm,
     retry: false,
   });
 
@@ -276,7 +282,7 @@ export function ProjectFormModal({
   });
 
   const canPickMembers =
-    canEditProjectMembers && Boolean(usersQ.data?.length) && !usersQ.isError;
+    canPickMembersForProjectForm && Boolean(usersQ.data?.length) && !usersQ.isError;
 
   const clientIdWatch = form.watch("clientId");
 
@@ -341,36 +347,127 @@ export function ProjectFormModal({
 
   useEffect(() => {
     if (!open) return;
-    if (mode === "create") {
-      revokeBannerObjectUrl();
-      form.reset({
-        name: "",
-        code: "",
-        description: "",
-        clientId: "__none__",
-        parentId: "__none__",
-        phase: "",
-        priority: "medium",
-        status: "planning",
-        startDate: "",
-        endDate: "",
-        actualEndDate: "",
-        budget: "",
-        actualCost: "",
-        coverColor: COVER_COLORS[0],
-        tags: "",
-      });
-      setSelectedMemberIds(sessionUserId ? [sessionUserId] : []);
-      setSelectedClientMemberIds([]);
+    if (mode !== "create") return;
+    const env = loadFormDraftEnvelope(FormDraftKeys.projectCreate())?.payload;
+    revokeBannerObjectUrl();
+    const createDefaults = {
+      name: "",
+      code: "",
+      description: "",
+      clientId: "__none__" as string,
+      parentId: "__none__" as string,
+      phase: "",
+      priority: "medium",
+      status: "planning",
+      startDate: "",
+      endDate: "",
+      actualEndDate: "",
+      budget: "",
+      actualCost: "",
+      coverColor: COVER_COLORS[0],
+      tags: "",
+    };
+    if (env && typeof env === "object") {
+      const raw = env as {
+        values?: Partial<FormValues>;
+        extras?: {
+          selectedMemberIds?: string[];
+          selectedClientMemberIds?: string[];
+        };
+      };
+      if (raw.values && typeof raw.values === "object") {
+        form.reset({ ...createDefaults, ...raw.values });
+      } else {
+        form.reset(createDefaults);
+      }
+      const team =
+        raw.extras && Array.isArray(raw.extras.selectedMemberIds)
+          ? raw.extras.selectedMemberIds
+          : sessionUserId
+            ? [sessionUserId]
+            : [];
+      const clientMem =
+        raw.extras && Array.isArray(raw.extras.selectedClientMemberIds)
+          ? raw.extras.selectedClientMemberIds
+          : [];
+      setSelectedMemberIds(team);
+      setSelectedClientMemberIds(clientMem);
       setBannerFile(null);
       setBannerPreview(null);
+      return;
     }
+    form.reset(createDefaults);
+    setSelectedMemberIds(sessionUserId ? [sessionUserId] : []);
+    setSelectedClientMemberIds([]);
+    setBannerFile(null);
+    setBannerPreview(null);
   }, [open, mode, form, sessionUserId]);
 
   useEffect(() => {
-    if (!open || mode !== "edit" || !detailQ.data) return;
+    if (!open || mode !== "edit" || !detailQ.data || !projectId) return;
     const p = detailQ.data;
-    if (projectId && p.id !== projectId) return;
+    if (p.id !== projectId) return;
+
+    function applyMembersFromProject() {
+      const pClientId = p.clientId ?? null;
+      const allMemberIds = p.members.map((m) => m.user.id);
+      const clientMemberIds = allMemberIds.filter((id) => {
+        const u = usersQ.data?.find((x) => x.id === id);
+        return u?.role === "client" && u?.clientId === pClientId;
+      });
+      setSelectedMemberIds(
+        allMemberIds.filter((id) => !clientMemberIds.includes(id)),
+      );
+      setSelectedClientMemberIds(clientMemberIds);
+    }
+
+    const env = loadFormDraftEnvelope(
+      FormDraftKeys.projectEdit(projectId),
+    )?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as {
+        values?: Partial<FormValues>;
+        extras?: {
+          selectedMemberIds?: string[];
+          selectedClientMemberIds?: string[];
+        };
+      };
+      if (raw.values && typeof raw.values === "object") {
+        form.reset({
+          name: p.name,
+          code: p.code,
+          description: p.description ?? "",
+          clientId: p.clientId ?? "__none__",
+          parentId: p.parentId ?? "__none__",
+          phase: p.phase ?? "",
+          priority: p.priority ?? "medium",
+          status: p.status,
+          startDate: dateInput(p.startDate),
+          endDate: dateInput(p.endDate),
+          actualEndDate: dateInput(p.actualEndDate),
+          budget: decStr(p.budget),
+          actualCost: decStr(p.actualCost),
+          coverColor: p.coverColor?.trim() || COVER_COLORS[0],
+          tags: (p.tags ?? []).join(", "),
+          ...raw.values,
+        });
+        if (
+          raw.extras &&
+          Array.isArray(raw.extras.selectedMemberIds) &&
+          Array.isArray(raw.extras.selectedClientMemberIds)
+        ) {
+          setSelectedMemberIds(raw.extras.selectedMemberIds);
+          setSelectedClientMemberIds(raw.extras.selectedClientMemberIds);
+        } else {
+          applyMembersFromProject();
+        }
+        revokeBannerObjectUrl();
+        setBannerFile(null);
+        setBannerPreview(p.coverImageUrl ?? null);
+        return;
+      }
+    }
+
     form.reset({
       name: p.name,
       code: p.code,
@@ -388,18 +485,55 @@ export function ProjectFormModal({
       coverColor: p.coverColor?.trim() || COVER_COLORS[0],
       tags: (p.tags ?? []).join(", "),
     });
-    const pClientId = p.clientId ?? null;
-    const allMemberIds = p.members.map((m) => m.user.id);
-    const clientMemberIds = allMemberIds.filter((id) => {
-      const u = usersQ.data?.find((x) => x.id === id);
-      return u?.role === "client" && u?.clientId === pClientId;
-    });
-    setSelectedMemberIds(allMemberIds.filter((id) => !clientMemberIds.includes(id)));
-    setSelectedClientMemberIds(clientMemberIds);
+    applyMembersFromProject();
     revokeBannerObjectUrl();
     setBannerFile(null);
     setBannerPreview(p.coverImageUrl ?? null);
   }, [open, mode, projectId, detailQ.data, form, usersQ.data]);
+
+  const projectDraftKey =
+    open && mode === "create"
+      ? FormDraftKeys.projectCreate()
+      : open && mode === "edit" && projectId
+        ? FormDraftKeys.projectEdit(projectId)
+        : null;
+
+  const wfProject = form.watch();
+
+  useDebouncedFormDraftSave(
+    Boolean(projectDraftKey),
+    projectDraftKey,
+    () => {
+      const v = form.getValues();
+      const extrasCount =
+        selectedMemberIds.length + selectedClientMemberIds.length;
+      const has =
+        !!(v.name ?? "").trim() ||
+        !!(v.description ?? "").trim() ||
+        !!(v.tags ?? "").trim() ||
+        extrasCount > (sessionUserId ? 1 : 0) ||
+        ((v.clientId ?? "") !== "" && v.clientId !== "__none__") ||
+        ((v.parentId ?? "") !== "" && v.parentId !== "__none__") ||
+        !!(v.phase ?? "").trim() ||
+        !!(v.coverColor ?? "").trim() ||
+        !!(v.budget ?? "").trim() ||
+        !!(v.actualCost ?? "").trim();
+      if (!has) return undefined;
+      return {
+        values: form.getValues(),
+        extras: {
+          selectedMemberIds: [...selectedMemberIds],
+          selectedClientMemberIds: [...selectedClientMemberIds],
+        },
+      };
+    },
+    [
+      wfProject,
+      selectedMemberIds,
+      selectedClientMemberIds,
+      sessionUserId,
+    ],
+  );
 
   const parentChoices = useMemo(() => {
     const list = projectsQ.data ?? [];
@@ -467,7 +601,7 @@ export function ProjectFormModal({
       : [];
 
     const membersPayload =
-      canEditProjectMembers && canPickMembers && usersQ.data
+      canPickMembersForProjectForm && canPickMembers && usersQ.data
         ? [...new Set([...selectedMemberIds, ...selectedClientMemberIds])].map(
             (userId) => {
               const u = usersQ.data.find((x) => x.id === userId);
@@ -533,9 +667,11 @@ export function ProjectFormModal({
       if (mode === "create") {
         await api.post("/api/projects", payload);
         toast.success(`Project "${values.name.trim()}" created successfully.`);
+        clearFormDraft(FormDraftKeys.projectCreate());
       } else if (projectId) {
         await api.patch(`/api/projects/${projectId}`, payload);
         toast.success(`Project "${values.name.trim()}" updated.`);
+        clearFormDraft(FormDraftKeys.projectEdit(projectId));
       }
       onOpenChange(false);
       onSuccess?.();
@@ -918,11 +1054,10 @@ export function ProjectFormModal({
                   <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                     Team Members
                   </p>
-                  {!canEditProjectMembers ? (
+                  {!canPickMembersForProjectForm ? (
                     <p className="text-sm text-muted-foreground">
-                      Hanya administrator yang dapat menambah atau mengubah anggota
-                      proyek. Penggunaan menu Anggota (global) dan tim proyek
-                      dikelola oleh admin.
+                      Hanya <strong>Admin</strong> dan <strong>PM</strong> yang dapat
+                      menambah atau mengubah anggota tim dan anggota client pada proyek ini.
                     </p>
                   ) : !canPickMembers ? (
                     <p className="text-sm text-muted-foreground">
@@ -972,7 +1107,7 @@ export function ProjectFormModal({
                   )}
                 </section>
 
-                {canEditProjectMembers &&
+                {canPickMembersForProjectForm &&
                   projectClientId &&
                   clientMemberChoices.length > 0 && (
                   <section className="space-y-3">

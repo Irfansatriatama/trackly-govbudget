@@ -41,6 +41,12 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
+import {
   MNT_TYPE_OPTIONS,
   MNT_PRIORITY_OPTIONS,
   MNT_SEVERITY_OPTIONS,
@@ -263,8 +269,114 @@ export function TicketFormSheet({
   });
 
   useEffect(() => {
+    if (!open) return;
+    if (mode === "create") {
+      const env = loadFormDraftEnvelope(
+        FormDraftKeys.ticketCreate(projectId),
+      )?.payload;
+      const createDefaults = {
+        title: "",
+        description: "",
+        type: "bug",
+        severity: "__none__",
+        priority: "medium",
+        status: "backlog",
+        dueDate: "",
+        assignedDate: "",
+        assignedTo: "__none__",
+        reportedBy: "",
+        reportedDate: todayInput(),
+        orderedBy: "__none__",
+        picClient: "__none__",
+        estimatedHours: "",
+        actualHours: "",
+        costEstimate: "",
+        notes: "",
+        resolutionNotes: "",
+      };
+      if (env && typeof env === "object") {
+        const raw = env as {
+          values?: Partial<Values>;
+          extras?: {
+            picDevIds?: string[];
+            picDevQuery?: string;
+            attUrl?: string;
+            attName?: string;
+          };
+        };
+        form.reset({
+          ...createDefaults,
+          ...(raw.values ?? {}),
+        });
+        setPicIds(
+          new Set(
+            Array.isArray(raw.extras?.picDevIds) ? raw.extras!.picDevIds! : [],
+          ),
+        );
+        setPicDevQuery(raw.extras?.picDevQuery ?? "");
+        setAttUrl(raw.extras?.attUrl ?? "");
+        setAttName(raw.extras?.attName ?? "");
+        return;
+      }
+      form.reset(createDefaults);
+      setPicIds(new Set());
+      setPicDevQuery("");
+      setAttUrl("");
+      setAttName("");
+      return;
+    }
     const d = detailQ.data;
-    if (!d || !open) return;
+    if (!d || !ticketId) return;
+    const env = loadFormDraftEnvelope(
+      FormDraftKeys.ticketEdit(ticketId),
+    )?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as {
+        values?: Partial<Values>;
+        extras?: {
+          picDevIds?: string[];
+          picDevQuery?: string;
+          attUrl?: string;
+          attName?: string;
+        };
+      };
+      form.reset({
+        title: d.title,
+        description: d.description ?? "",
+        type: d.type,
+        severity: d.severity ? d.severity : "__none__",
+        priority: d.priority,
+        status: d.status,
+        dueDate: dateInput(d.dueDate),
+        assignedDate: dateInput(d.assignedDate),
+        assignedTo: d.assignedTo ?? "__none__",
+        reportedBy: d.reportedBy ?? "",
+        reportedDate: dateInput(d.reportedDate),
+        orderedBy: d.orderedBy ?? "__none__",
+        picClient: d.picClient ?? "__none__",
+        estimatedHours:
+          d.estimatedHours != null ? String(d.estimatedHours) : "",
+        actualHours: d.actualHours != null ? String(d.actualHours) : "",
+        costEstimate:
+          d.costEstimate != null && d.costEstimate !== ""
+            ? String(d.costEstimate)
+            : "",
+        notes: d.notes ?? "",
+        resolutionNotes: d.resolutionNotes ?? "",
+        ...(raw.values ?? {}),
+      });
+      setPicIds(
+        new Set(
+          Array.isArray(raw.extras?.picDevIds)
+            ? raw.extras!.picDevIds!
+            : d.picDevs.map((p) => p.user.id),
+        ),
+      );
+      setPicDevQuery(raw.extras?.picDevQuery ?? "");
+      setAttUrl(raw.extras?.attUrl ?? "");
+      setAttName(raw.extras?.attName ?? "");
+      return;
+    }
     form.reset({
       title: d.title,
       description: d.description ?? "",
@@ -290,34 +402,41 @@ export function TicketFormSheet({
       resolutionNotes: d.resolutionNotes ?? "",
     });
     setPicIds(new Set(d.picDevs.map((p) => p.user.id)));
-  }, [detailQ.data, open, form]);
+  }, [detailQ.data, open, form, mode, projectId, ticketId]);
 
-  useEffect(() => {
-    if (open && mode === "create") {
-      form.reset({
-        title: "",
-        description: "",
-        type: "bug",
-        severity: "__none__",
-        priority: "medium",
-        status: "backlog",
-        dueDate: "",
-        assignedDate: "",
-        assignedTo: "__none__",
-        reportedBy: "",
-        reportedDate: todayInput(),
-        orderedBy: "__none__",
-        picClient: "__none__",
-        estimatedHours: "",
-        actualHours: "",
-        costEstimate: "",
-        notes: "",
-        resolutionNotes: "",
-      });
-      setPicIds(new Set());
-      setPicDevQuery("");
-    }
-  }, [open, mode, form]);
+  const ticketDraftKey =
+    open && mode === "create"
+      ? FormDraftKeys.ticketCreate(projectId)
+      : open && mode === "edit" && ticketId
+        ? FormDraftKeys.ticketEdit(ticketId)
+        : null;
+
+  const wfTicket = form.watch();
+
+  useDebouncedFormDraftSave(
+    Boolean(ticketDraftKey),
+    ticketDraftKey,
+    () => {
+      const v = form.getValues();
+      const has =
+        !!(v.title ?? "").trim() ||
+        !!(v.description ?? "").trim() ||
+        picIds.size > 0 ||
+        !!(v.notes ?? "").trim() ||
+        !!(v.resolutionNotes ?? "").trim();
+      if (!has) return undefined;
+      return {
+        values: form.getValues(),
+        extras: {
+          picDevIds: [...picIds],
+          picDevQuery,
+          attUrl,
+          attName,
+        },
+      };
+    },
+    [wfTicket, picIds, picDevQuery, attUrl, attName],
+  );
 
   const filteredDevs = useMemo(() => {
     const q = picDevQuery.trim().toLowerCase();
@@ -374,9 +493,11 @@ export function TicketFormSheet({
       if (mode === "create") {
         await api.post("/api/maintenance", { ...payload, projectId });
         toast.success("Ticket created");
+        clearFormDraft(FormDraftKeys.ticketCreate(projectId));
       } else if (ticketId) {
         await api.patch(`/api/maintenance/${ticketId}`, payload);
         toast.success("Ticket updated");
+        clearFormDraft(FormDraftKeys.ticketEdit(ticketId));
       }
       onOpenChange(false);
       onSuccess?.();

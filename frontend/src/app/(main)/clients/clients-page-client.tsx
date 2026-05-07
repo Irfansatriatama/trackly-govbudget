@@ -86,9 +86,15 @@ import {
   ClientPortalUserDetailDialog,
   type PortalUserDetailRow,
 } from "@/components/features/clients/client-portal-user-detail-dialog";
-import { api } from "@/lib/api/client";
+import {
+  cmpOptionalStringDir,
+  toggleColumnSort,
+} from "@/lib/column-sort";
+import type { SortDirection } from "@/lib/column-sort";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import { uploadFile } from "@/lib/upload";
 import { ImageDropZone } from "@/components/ui/image-drop-zone";
+import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
   memberRoleBadgeVariant,
@@ -103,6 +109,12 @@ import {
   type ListPageSize,
 } from "@/lib/list-pagination";
 import { toast } from "sonner";
+import {
+  FormDraftKeys,
+  clearFormDraft,
+  loadFormDraftEnvelope,
+} from "@/lib/form-draft-storage";
+import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 
 type ClientRow = {
   id: string;
@@ -272,6 +284,10 @@ export function ClientsPageClient() {
   const [pageSize, setPageSize] = useState<ListPageSize>(
     DEFAULT_LIST_PAGE_SIZE,
   );
+  const [clientSortCol, setClientSortCol] = useState<string>("companyName");
+  const [clientSortDir, setClientSortDir] = useState<SortDirection>("asc");
+  const [portalSortCol, setPortalSortCol] = useState<string>("name");
+  const [portalSortDir, setPortalSortDir] = useState<SortDirection>("asc");
 
   const q = useQuery({
     queryKey: [
@@ -282,6 +298,8 @@ export function ClientsPageClient() {
       search,
       appliedStatus,
       appliedIndustry,
+      clientSortCol,
+      clientSortDir,
     ],
     queryFn: async () => {
       const res = await api.get<{
@@ -291,6 +309,8 @@ export function ClientsPageClient() {
         params: {
           page: String(page),
           take: String(pageSize),
+          sortBy: clientSortCol,
+          sortDir: clientSortDir,
           ...(search.trim() ? { search: search.trim() } : {}),
           ...(appliedStatus ? { status: appliedStatus } : {}),
           ...(appliedIndustry ? { industry: appliedIndustry } : {}),
@@ -302,7 +322,27 @@ export function ClientsPageClient() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, appliedStatus, appliedIndustry, pageSize]);
+  }, [
+    search,
+    appliedStatus,
+    appliedIndustry,
+    pageSize,
+    clientSortCol,
+    clientSortDir,
+  ]);
+
+  function onClientTableSort(columnKey: string) {
+    const next = toggleColumnSort(clientSortCol, clientSortDir, columnKey);
+    setClientSortCol(next.key);
+    setClientSortDir(next.dir);
+    setPage(1);
+  }
+
+  function onPortalSort(columnKey: string) {
+    const next = toggleColumnSort(portalSortCol, portalSortDir, columnKey);
+    setPortalSortCol(next.key);
+    setPortalSortDir(next.dir);
+  }
 
   const meta = q.data?.meta;
   const rows = q.data?.data ?? [];
@@ -342,6 +382,25 @@ export function ClientsPageClient() {
     },
     enabled: !!detailClient,
   });
+
+  const portalUsersSorted = useMemo(() => {
+    const dir = portalSortDir;
+    const rows = [...(portalUsersQ.data ?? [])];
+    rows.sort((a, b) => {
+      switch (portalSortCol) {
+        case "email":
+          return cmpOptionalStringDir(a.email, b.email, dir);
+        case "role":
+          return cmpOptionalStringDir(a.role, b.role, dir);
+        case "status":
+          return cmpOptionalStringDir(a.status, b.status, dir);
+        case "name":
+        default:
+          return cmpOptionalStringDir(a.name, b.name, dir);
+      }
+    });
+    return rows;
+  }, [portalUsersQ.data, portalSortCol, portalSortDir]);
 
   const filterCount =
     (appliedStatus ? 1 : 0) + (appliedIndustry ? 1 : 0);
@@ -398,6 +457,33 @@ export function ClientsPageClient() {
 
   function openCreate() {
     setEditing(null);
+    const env = loadFormDraftEnvelope(FormDraftKeys.clientCreate())?.payload;
+    if (env && typeof env === "object") {
+      const raw = env as {
+        form?: Partial<typeof emptyForm> & typeof emptyForm;
+        industryCustom?: boolean;
+        logoRemoved?: boolean;
+        logoPreviewPersist?: string | null;
+      };
+      resetLogoState();
+      if (raw.form) {
+        setForm({ ...emptyForm, ...raw.form });
+        setIndustryCustom(Boolean(raw.industryCustom));
+        setLogoRemoved(Boolean(raw.logoRemoved));
+        if (
+          raw.logoPreviewPersist &&
+          !raw.logoPreviewPersist.startsWith("blob:")
+        ) {
+          setLogoPreview(raw.logoPreviewPersist);
+        }
+      } else {
+        setForm(emptyForm);
+        setIndustryCustom(false);
+        resetLogoState();
+      }
+      setDialogOpen(true);
+      return;
+    }
     setForm(emptyForm);
     setIndustryCustom(false);
     resetLogoState();
@@ -406,6 +492,48 @@ export function ClientsPageClient() {
 
   function openEdit(row: ClientRow) {
     setEditing(row);
+    const env = loadFormDraftEnvelope(FormDraftKeys.clientEdit(row.id))?.payload;
+    resetLogoState();
+    if (env && typeof env === "object") {
+      const raw = env as {
+        form?: Partial<typeof emptyForm> & typeof emptyForm;
+        industryCustom?: boolean;
+        logoRemoved?: boolean;
+        logoPreviewPersist?: string | null;
+      };
+      if (raw.form) {
+        setForm({
+          companyName: raw.form.companyName ?? row.companyName,
+          industry: raw.form.industry ?? row.industry ?? "",
+          contactPerson: raw.form.contactPerson ?? row.contactPerson ?? "",
+          contactEmail: raw.form.contactEmail ?? row.contactEmail ?? "",
+          contactPhone: raw.form.contactPhone ?? row.contactPhone ?? "",
+          address: raw.form.address ?? row.address ?? "",
+          website: raw.form.website ?? row.website ?? "",
+          notes: raw.form.notes ?? row.notes ?? "",
+          status: raw.form.status ?? row.status,
+        });
+        const ind = raw.form.industry ?? row.industry ?? "";
+        setIndustryCustom(
+          typeof raw.industryCustom === "boolean"
+            ? raw.industryCustom
+            : !!ind && !isPresetIndustry(ind),
+        );
+        setLogoRemoved(Boolean(raw.logoRemoved));
+        if (raw.logoRemoved) {
+          setLogoPreview(null);
+        } else if (
+          raw.logoPreviewPersist &&
+          !raw.logoPreviewPersist.startsWith("blob:")
+        ) {
+          setLogoPreview(raw.logoPreviewPersist);
+        } else {
+          setLogoPreview(row.logo);
+        }
+        setDialogOpen(true);
+        return;
+      }
+    }
     const ind = row.industry ?? "";
     setForm({
       companyName: row.companyName,
@@ -419,7 +547,6 @@ export function ClientsPageClient() {
       status: row.status,
     });
     setIndustryCustom(!!ind && !isPresetIndustry(ind));
-    resetLogoState();
     setLogoPreview(row.logo);
     setDialogOpen(true);
   }
@@ -464,11 +591,48 @@ export function ClientsPageClient() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["clients"] });
+      clearFormDraft(
+        editing
+          ? FormDraftKeys.clientEdit(editing.id)
+          : FormDraftKeys.clientCreate(),
+      );
       setDialogOpen(false);
       toast.success(editing ? "Client updated" : "Client created");
     },
     onError: (e: Error) => toast.error(e.message || "Save failed"),
   });
+
+  const clientDraftKey: string | null = dialogOpen
+    ? editing
+      ? FormDraftKeys.clientEdit(editing.id)
+      : FormDraftKeys.clientCreate()
+    : null;
+
+  useDebouncedFormDraftSave(Boolean(clientDraftKey), clientDraftKey, () => {
+      const has =
+        form.companyName.trim().length > 0 ||
+        form.industry.trim().length > 0 ||
+        form.contactPerson.trim().length > 0 ||
+        form.contactEmail.trim().length > 0 ||
+        form.contactPhone.trim().length > 0 ||
+        form.address.trim().length > 0 ||
+        form.website.trim().length > 0 ||
+        form.notes.trim().length > 0 ||
+        industryCustom ||
+        logoRemoved;
+      if (!has) return undefined;
+      return {
+        form,
+        industryCustom,
+        logoRemoved,
+        logoPreviewPersist:
+          logoPreview && !logoPreview.startsWith("blob:")
+            ? logoPreview
+            : null,
+      };
+    },
+    [form, industryCustom, logoRemoved, logoPreview],
+  );
 
   const delM = useMutation({
     mutationFn: async (id: string) => {
@@ -685,11 +849,42 @@ export function ClientsPageClient() {
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <TableHead>Company</TableHead>
-                    <TableHead>Contact</TableHead>
-                    <TableHead>Industry</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="whitespace-nowrap">Since</TableHead>
+                    <SortableTableHead
+                      label="Company"
+                      columnKey="companyName"
+                      activeSortKey={clientSortCol}
+                      sortDirection={clientSortDir}
+                      onSort={onClientTableSort}
+                    />
+                    <SortableTableHead
+                      label="Contact"
+                      columnKey="contactPerson"
+                      activeSortKey={clientSortCol}
+                      sortDirection={clientSortDir}
+                      onSort={onClientTableSort}
+                    />
+                    <SortableTableHead
+                      label="Industry"
+                      columnKey="industry"
+                      activeSortKey={clientSortCol}
+                      sortDirection={clientSortDir}
+                      onSort={onClientTableSort}
+                    />
+                    <SortableTableHead
+                      label="Status"
+                      columnKey="status"
+                      activeSortKey={clientSortCol}
+                      sortDirection={clientSortDir}
+                      onSort={onClientTableSort}
+                    />
+                    <SortableTableHead
+                      label="Since"
+                      columnKey="createdAt"
+                      activeSortKey={clientSortCol}
+                      sortDirection={clientSortDir}
+                      onSort={onClientTableSort}
+                      className="whitespace-nowrap"
+                    />
                     <TableHead className="w-32 text-right" />
                   </TableRow>
                 </TableHeader>
@@ -1180,22 +1375,42 @@ export function ClientsPageClient() {
                       <Table>
                         <TableHeader className="bg-muted/35">
                           <TableRow className="hover:bg-transparent">
-                            <TableHead className="h-11 py-2.5 font-medium">
-                              Name
-                            </TableHead>
-                            <TableHead className="h-11 py-2.5 font-medium">
-                              Email
-                            </TableHead>
-                            <TableHead className="h-11 py-2.5 font-medium">
-                              Role
-                            </TableHead>
-                            <TableHead className="h-11 py-2.5 font-medium">
-                              Status
-                            </TableHead>
+                            <SortableTableHead
+                              label="Name"
+                              columnKey="name"
+                              activeSortKey={portalSortCol}
+                              sortDirection={portalSortDir}
+                              onSort={onPortalSort}
+                              className="h-11 py-2.5 font-medium"
+                            />
+                            <SortableTableHead
+                              label="Email"
+                              columnKey="email"
+                              activeSortKey={portalSortCol}
+                              sortDirection={portalSortDir}
+                              onSort={onPortalSort}
+                              className="h-11 py-2.5 font-medium"
+                            />
+                            <SortableTableHead
+                              label="Role"
+                              columnKey="role"
+                              activeSortKey={portalSortCol}
+                              sortDirection={portalSortDir}
+                              onSort={onPortalSort}
+                              className="h-11 py-2.5 font-medium"
+                            />
+                            <SortableTableHead
+                              label="Status"
+                              columnKey="status"
+                              activeSortKey={portalSortCol}
+                              sortDirection={portalSortDir}
+                              onSort={onPortalSort}
+                              className="h-11 py-2.5 font-medium"
+                            />
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {portalUsersQ.data.map((u) => (
+                          {portalUsersSorted.map((u) => (
                             <TableRow
                               key={u.id}
                               className="hover:bg-muted/60 cursor-pointer border-border/80"

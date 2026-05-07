@@ -31,12 +31,12 @@ export class ActivityLogReadService {
     const projectIdTrim = q.projectId?.trim() || '';
     if (projectIdTrim) {
       await assertProjectAccess(this.prisma, userId, role, projectIdTrim);
-      if (role === 'viewer' || role === 'client') {
+      if (role === 'viewer' || role === 'client' || role === 'developer') {
         throw new ForbiddenException();
       }
       where.projectId = projectIdTrim;
     } else {
-      if (role === 'viewer' || role === 'client') {
+      if (role === 'viewer' || role === 'client' || role === 'developer') {
         throw new ForbiddenException();
       }
       if (role !== 'admin') {

@@ -129,6 +129,7 @@ export function ProjectDetailShell({ children }: { children: React.ReactNode }) 
 
   const nav = useMemo(() => {
     const base = `/projects/${project.id}`;
+    const canAccessReportsAndLog = userRole === "admin" || userRole === "pm";
     const items: {
       href: string;
       label: string;
@@ -173,24 +174,27 @@ export function ProjectDetailShell({ children }: { children: React.ReactNode }) 
       },
       // Maintenance tab hidden — feature not active for project workflow
     ];
-    if (userRole === "admin" || userRole === "pm") {
-      items.push({
-        href: `${base}/reports`,
-        label: "Reports",
-        icon: FileBarChart,
-        match: (p) => p.startsWith(`${base}/reports`),
-      });
-    }
-    if (userRole !== "viewer" && userRole !== "client") {
-      items.push({
-        href: `${base}/log`,
-        label: "Log",
-        icon: ScrollText,
-        match: (p) => p.startsWith(`${base}/log`),
-      });
+    if (canAccessReportsAndLog) {
+      items.push(
+        {
+          href: `${base}/reports`,
+          label: "Reports",
+          icon: FileBarChart,
+          match: (p) => p.startsWith(`${base}/reports`),
+        },
+        {
+          href: `${base}/log`,
+          label: "Log",
+          icon: ScrollText,
+          match: (p) => p.startsWith(`${base}/log`),
+        },
+      );
     }
     return items;
   }, [project.id, userRole]);
+
+  const canEditProjectBanner = userRole === "admin" || userRole === "pm";
+  const canOpenAuditTrailPanel = canEditProjectBanner;
 
   const auditFeatureScope = useMemo(
     () => projectPathToAuditScope(pathname, project.id),
@@ -404,7 +408,7 @@ export function ProjectDetailShell({ children }: { children: React.ReactNode }) 
               </div>
             </div>
 
-            {userRole !== "viewer" && userRole !== "client" ? (
+            {canEditProjectBanner ? (
               <button
                 type="button"
                 onClick={() => setEditOpen(true)}
@@ -449,7 +453,7 @@ export function ProjectDetailShell({ children }: { children: React.ReactNode }) 
         </div>
 
         {/* Audit Trail button — always visible for non-viewer/client */}
-        {userRole !== "viewer" && userRole !== "client" && (
+        {canOpenAuditTrailPanel && (
           <button
             type="button"
             onClick={() => setAuditOpen(true)}

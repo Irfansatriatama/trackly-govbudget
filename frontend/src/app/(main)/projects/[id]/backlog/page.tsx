@@ -66,6 +66,7 @@ import {
   LIST_PAGE_SIZES,
   type ListPageSize,
 } from "@/lib/list-pagination";
+import { cmpOptionalStringDir } from "@/lib/column-sort";
 
 type ListMetaOffset = {
   mode: "offset";
@@ -136,7 +137,7 @@ export default function BacklogPage() {
   const canExportTasks = canMutateTasksFully;
 
   const [page, setPage] = useState(1);
-  const [sortBy, setSortBy] = useState<TaskSortKey>("dueDate");
+  const [sortBy, setSortBy] = useState<TaskSortKey>("title");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [paginationMode, setPaginationMode] = useState<"offset" | "cursor">(
     "offset",
@@ -186,6 +187,10 @@ export default function BacklogPage() {
     resetPagination();
   }, [pageSize]);
 
+  const isClientSort = sortBy === "epic" || sortBy === "assignee";
+  const apiSortBy = isClientSort ? "taskNumber" : sortBy;
+  const apiSortDir = isClientSort ? "asc" : sortDir;
+
   const q = useQuery({
     queryKey: [
       "tasks",
@@ -193,8 +198,8 @@ export default function BacklogPage() {
       paginationMode,
       pageSize,
       paginationMode === "offset" ? page : cursorNav.current,
-      paginationMode === "offset" ? sortBy : "cursor",
-      paginationMode === "offset" ? sortDir : "cursor",
+      paginationMode === "offset" ? apiSortBy : "cursor",
+      paginationMode === "offset" ? apiSortDir : "cursor",
       statusF,
       priorityF,
       search,
@@ -228,8 +233,8 @@ export default function BacklogPage() {
         params: {
           ...base,
           page: String(page),
-          sortBy,
-          sortDir,
+          sortBy: apiSortBy,
+          sortDir: apiSortDir,
         },
       });
       return res.data;
@@ -262,10 +267,27 @@ export default function BacklogPage() {
   const rowsRaw = q.data?.data ?? [];
   /** Default backlog view: hanya backlog + to do — filter client-side agar konsisten jika ada data menyimpang */
   const rows = useMemo(() => {
-    if (statusF !== "__backlog_view__") return rowsRaw;
-    const ok = new Set(["backlog", "todo"]);
-    return rowsRaw.filter((r) => ok.has(r.status));
-  }, [rowsRaw, statusF]);
+    let r = rowsRaw;
+    if (statusF === "__backlog_view__") {
+      const ok = new Set(["backlog", "todo"]);
+      r = r.filter((row) => ok.has(row.status));
+    }
+    if (paginationMode !== "offset" || !isClientSort) return r;
+    if (sortBy === "epic") {
+      return [...r].sort((a, b) =>
+        cmpOptionalStringDir(a.epic?.title, b.epic?.title, sortDir),
+      );
+    }
+    if (sortBy === "assignee") {
+      const key = (t: BacklogTaskRow) =>
+        (t.assignees ?? []).map((x) => x.user.name).join(", ");
+      return [...r].sort((a, b) =>
+        cmpOptionalStringDir(key(a), key(b), sortDir),
+      );
+    }
+    return r;
+  }, [rowsRaw, statusF, paginationMode, isClientSort, sortBy, sortDir]);
+
   const meta = q.data?.meta;
 
   const pageIds = useMemo(() => new Set(rows.map((r) => r.id)), [rows]);

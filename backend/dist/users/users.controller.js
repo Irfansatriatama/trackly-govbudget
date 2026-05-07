@@ -26,7 +26,10 @@ let UsersController = class UsersController {
     constructor(users) {
         this.users = users;
     }
-    list(session, page, take, search, role, status) {
+    memberCompanyOptions(session) {
+        return this.users.distinctCompanyNames(session.user.role);
+    }
+    list(session, page, take, search, role, status, company, sortBy, sortDir) {
         const actorRole = session.user.role;
         if (page !== undefined || take !== undefined) {
             return this.users.listPaged(actorRole, {
@@ -35,6 +38,9 @@ let UsersController = class UsersController {
                 search,
                 role,
                 status,
+                company,
+                sortBy,
+                sortDir,
             });
         }
         return this.users.list(actorRole);
@@ -81,6 +87,13 @@ let UsersController = class UsersController {
 };
 exports.UsersController = UsersController;
 __decorate([
+    (0, common_1.Get)('meta/company-options'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], UsersController.prototype, "memberCompanyOptions", null);
+__decorate([
     (0, common_1.Get)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),
     __param(1, (0, common_1.Query)('page')),
@@ -88,8 +101,11 @@ __decorate([
     __param(3, (0, common_1.Query)('search')),
     __param(4, (0, common_1.Query)('role')),
     __param(5, (0, common_1.Query)('status')),
+    __param(6, (0, common_1.Query)('company')),
+    __param(7, (0, common_1.Query)('sortBy')),
+    __param(8, (0, common_1.Query)('sortDir')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], UsersController.prototype, "list", null);
 __decorate([

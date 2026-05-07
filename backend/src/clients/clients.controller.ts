@@ -30,13 +30,16 @@ export class ClientsController {
 
   @Get()
   list(
-    @Session() _session: UserSession<typeof auth>,
+    @Session() session: UserSession<typeof auth>,
     @Query('page') page?: string,
     @Query('take') take?: string,
     @Query('search') search?: string,
     @Query('status') status?: string,
     @Query('industry') industry?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
   ) {
+    assertPmOrAdmin(session.user.role as string);
     if (page !== undefined || take !== undefined) {
       return this.clients.listPaged({
         page,
@@ -44,6 +47,8 @@ export class ClientsController {
         search,
         status,
         industry,
+        sortBy,
+        sortDir,
       });
     }
     return this.clients.list();

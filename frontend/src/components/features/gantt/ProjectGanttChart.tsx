@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button, buttonVariants } from "@/components/ui/button";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { isTaskAndPlanningReadOnlyRole } from "@/lib/project-detail-permissions";
 import {
   Select,
   SelectContent,
@@ -156,7 +157,8 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   const { data: session } = useSession();
   const role =
     (session?.user as { role?: string } | undefined)?.role ?? "";
-  const readOnlyRole = role === "viewer" || role === "client";
+  const isDeveloper = role.toLowerCase() === "developer";
+  const readOnlyRole = isTaskAndPlanningReadOnlyRole(role);
 
   const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.Day);
   const [viewDate, setViewDate] = useState(() => new Date());
@@ -168,6 +170,8 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   const [scheduleMode, setScheduleMode] = useState<ScheduleMode>("read");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
 
+  const assigneeForQuery = isDeveloper ? "all" : assigneeFilter;
+
   const barsLocked = readOnlyRole || scheduleMode === "read";
 
   const membersQ = useQuery({
@@ -178,7 +182,7 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
       );
       return res.data;
     },
-    enabled: !!projectId,
+    enabled: !!projectId && !isDeveloper,
   });
 
   const assigneeSelectItems = useMemo(() => {
@@ -207,7 +211,7 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   });
 
   const q = useQuery({
-    queryKey: ["tasks", projectId, "gantt", assigneeFilter],
+    queryKey: ["tasks", projectId, "gantt", assigneeForQuery],
     queryFn: async () => {
       const params: Record<string, string> = {
         projectId,
@@ -215,8 +219,8 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
         take: "2000",
         forGantt: "1",
       };
-      if (assigneeFilter !== "all") {
-        params.assigneeId = assigneeFilter;
+      if (assigneeForQuery !== "all") {
+        params.assigneeId = assigneeForQuery;
       }
       const res = await api.get<{ data: ApiTask[] }>("/api/tasks", {
         params,
@@ -281,7 +285,8 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
   );
 
   const ganttFilterCount =
-    (sprintFilter !== "all" ? 1 : 0) + (assigneeFilter !== "all" ? 1 : 0);
+    (sprintFilter !== "all" ? 1 : 0) +
+    (!isDeveloper && assigneeFilter !== "all" ? 1 : 0);
 
   const patchDates = useMutation({
     mutationFn: async (input: {
@@ -325,7 +330,11 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
       ["Filter sprint", sprintChipLabel || "Semua sprint"],
       [
         "Filter assignee",
-        assigneeFilter === "all" ? "Semua anggota" : assigneeChipLabel || "—",
+        isDeveloper
+          ? "Tidak ditampilkan (developer)"
+          : assigneeFilter === "all"
+            ? "Semua anggota"
+            : assigneeChipLabel || "—",
       ],
       ["Diekspor (UTC lokal)", format(new Date(), "yyyy-MM-dd HH:mm:ss")],
       [],
@@ -394,11 +403,13 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
     return (
       <div className="space-y-2 text-sm text-zinc-600">
         <p>
-          {assigneeFilter !== "all"
+          {!isDeveloper && assigneeFilter !== "all"
             ? "No tasks for this assignee on the timeline."
-            : "Belum ada tugas untuk ditampilkan di Gantt."}
+            : isDeveloper
+              ? "Belum ada tugas relevan untuk Anda di timeline ini."
+              : "Belum ada tugas untuk ditampilkan di Gantt."}
         </p>
-        {assigneeFilter !== "all" ? (
+        {!isDeveloper && assigneeFilter !== "all" ? (
           <Button
             type="button"
             size="sm"
@@ -432,7 +443,7 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
           >
             Tampilkan semua sprint
           </Button>
-          {assigneeFilter !== "all" ? (
+          {!isDeveloper && assigneeFilter !== "all" ? (
             <Button
               type="button"
               size="sm"
@@ -470,7 +481,9 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
             ...(sprintFilter !== "all"
               ? [{ id: "sprint", label: `Sprint: ${sprintChipLabel}` }]
               : []),
-            ...(assigneeFilter !== "all" && assigneeChipLabel
+            ...(!isDeveloper &&
+            assigneeFilter !== "all" &&
+            assigneeChipLabel
               ? [{ id: "assignee", label: `Assignee: ${assigneeChipLabel}` }]
               : []),
           ]}
@@ -538,30 +551,32 @@ export default function ProjectGanttChart({ projectId }: { projectId: string }) 
           </SheetContent>
         </Sheet>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-zinc-500">Assignee:</span>
-          <Select
-            value={assigneeFilter}
-            onValueChange={(v) => v && setAssigneeFilter(v)}
-            items={assigneeSelectItems}
-          >
-            <SelectTrigger
-              className="h-9 w-[min(240px,100%)] text-sm"
-              disabled={
-                membersQ.isPending || assigneeSelectItems.length <= 1
-              }
+        {!isDeveloper ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-zinc-500">Assignee:</span>
+            <Select
+              value={assigneeFilter}
+              onValueChange={(v) => v && setAssigneeFilter(v)}
+              items={assigneeSelectItems}
             >
-              <SelectValue placeholder="Project members" />
-            </SelectTrigger>
-            <SelectContent>
-              {assigneeSelectItems.map((it) => (
-                <SelectItem key={it.value} value={it.value}>
-                  {it.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+              <SelectTrigger
+                className="h-9 w-[min(240px,100%)] text-sm"
+                disabled={
+                  membersQ.isPending || assigneeSelectItems.length <= 1
+                }
+              >
+                <SelectValue placeholder="Project members" />
+              </SelectTrigger>
+              <SelectContent>
+                {assigneeSelectItems.map((it) => (
+                  <SelectItem key={it.value} value={it.value}>
+                    {it.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-zinc-500">Scale:</span>

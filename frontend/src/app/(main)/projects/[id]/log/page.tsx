@@ -28,6 +28,8 @@ import {
   CalendarRange,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
+import { useSession } from "@/lib/auth-client";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -287,6 +289,10 @@ function AuditCard({ log }: { log: AuditLog }) {
 
 export default function ProjectLogPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params);
+  const { data: session } = useSession();
+  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const allowed = role === "admin" || role === "pm";
+
   const logScrollRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -332,6 +338,7 @@ export default function ProjectLogPage({ params }: { params: Promise<{ id: strin
       return page + 1;
     },
     refetchOnWindowFocus: false,
+    enabled: allowed,
   });
 
   const handleRefresh = useCallback(() => void logQ.refetch(), [logQ]);
@@ -381,6 +388,19 @@ export default function ProjectLogPage({ params }: { params: Promise<{ id: strin
     acc[l.entityType] = (acc[l.entityType] ?? 0) + 1;
     return acc;
   }, {});
+
+  if (!allowed) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Log aktivitas</CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-zinc-600">
+          Hanya <strong>Admin</strong> dan <strong>PM</strong> yang dapat mengakses log proyek ini.
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-5">

@@ -43,3 +43,16 @@ export function FilterSheetBody({
     />
   );
 }
+
+/** Layout dialog filter (My tasks, dst.): luas comfy di desktop, tinggi capped + scroll di body */
+export const filterDialogContentClassName = cn(
+  "flex max-h-[min(90dvh,840px)] w-[min(calc(100vw-2rem),30rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl border-0 bg-white p-0 text-zinc-900 shadow-lg ring-zinc-200/80 sm:max-w-xl",
+);
+
+export const filterDialogHeaderClassName = cn(
+  "shrink-0 gap-1 border-b border-zinc-100 bg-zinc-50/60 px-6 pb-4 pt-6 pr-14",
+);
+
+export const filterDialogFooterClassName = cn(
+  "mt-0 shrink-0 gap-3 border-t border-zinc-100 bg-zinc-50/50 px-6 py-4 sm:flex-row sm:items-center sm:justify-between",
+);

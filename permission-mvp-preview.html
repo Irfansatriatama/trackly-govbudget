@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Simpro — Preview MVP Permission-Based Access</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #1a222c;
+      --surface2: #232d3a;
+      --border: #2e3a4a;
+      --text: #e7ecf3;
+      --muted: #8b9cb3;
+      --accent: #3d8bfd;
+      --accent-dim: rgba(61, 139, 253, 0.15);
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --deny: #f87171;
+      --radius: 10px;
+      --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    .wrap {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 3rem;
+    }
+
+    header.hero {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem 1.75rem;
+      background: linear-gradient(135deg, var(--surface) 0%, #1c2632 100%);
+      margin-bottom: 1.5rem;
+    }
+
+    header.hero h1 {
+      margin: 0 0 0.35rem;
+      font-size: 1.45rem;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    header.hero p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+      max-width: 72ch;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.2rem 0.5rem;
+      border-radius: 6px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      vertical-align: middle;
+      margin-left: 0.5rem;
+    }
+
+    .grid {
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    @media (min-width: 960px) {
+      .grid-2 {
+        grid-template-columns: 1fr 340px;
+      }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .panel-h {
+      padding: 0.85rem 1.1rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--surface2);
+    }
+
+    .panel-b {
+      padding: 1rem 1.1rem;
+    }
+
+    label.pick {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+
+    select#rolePick {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 1rem;
+      font-family: inherit;
+    }
+
+    .mock-app {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      min-height: 420px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-top: 1rem;
+      background: var(--bg);
+    }
+
+    .mock-nav {
+      background: var(--surface2);
+      border-right: 1px solid var(--border);
+      padding: 0.75rem 0;
+    }
+
+    .mock-nav .item {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.45rem 1rem;
+      font-size: 0.85rem;
+      color: var(--text);
+      cursor: default;
+    }
+
+    .mock-nav .item.denied {
+      color: var(--muted);
+      opacity: 0.55;
+    }
+
+    .mock-nav .item .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      flex-shrink: 0;
+    }
+
+    .mock-nav .item.denied .dot {
+      background: var(--deny);
+    }
+
+    .mock-main {
+      padding: 1rem 1.25rem;
+    }
+
+    .mock-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+
+    .btn {
+      font-size: 0.8rem;
+      padding: 0.4rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text);
+      font-family: inherit;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.75rem;
+    }
+
+    .chip {
+      font-size: 0.72rem;
+      padding: 0.2rem 0.45rem;
+      border-radius: 6px;
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--ok);
+      border: 1px solid rgba(52, 211, 153, 0.25);
+      font-family: ui-monospace, monospace;
+    }
+
+    .ref-note {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.75rem;
+    }
+
+    table.matrix {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.78rem;
+    }
+
+    table.matrix th,
+    table.matrix td {
+      border: 1px solid var(--border);
+      padding: 0.35rem 0.5rem;
+      text-align: center;
+    }
+
+    table.matrix th {
+      background: var(--surface2);
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    table.matrix th:first-child,
+    table.matrix td:first-child {
+      text-align: left;
+      font-family: ui-monospace, monospace;
+      color: var(--text);
+      max-width: 220px;
+    }
+
+    table.matrix td.yes {
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--ok);
+    }
+
+    table.matrix td.no {
+      color: var(--muted);
+      opacity: 0.4;
+    }
+
+    .perm-registry details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 0.5rem;
+      background: var(--surface);
+    }
+
+    .perm-registry summary {
+      cursor: pointer;
+      padding: 0.6rem 0.85rem;
+      font-weight: 600;
+      font-size: 0.88rem;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .perm-registry summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .perm-registry summary::after {
+      content: "▾";
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .perm-registry details[open] summary::after {
+      transform: rotate(180deg);
+    }
+
+    .perm-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.5rem;
+      padding: 0.5rem 0.85rem 0.65rem 1.25rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+
+    .perm-row code {
+      font-size: 0.75rem;
+      color: var(--warn);
+      white-space: nowrap;
+    }
+
+    .perm-row p {
+      margin: 0.15rem 0 0;
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 0.25rem;
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .tab {
+      padding: 0.45rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+
+    .tab.active {
+      background: var(--surface2);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: block;
+    }
+
+    footer {
+      margin-top: 2rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <h1>
+        Simpro — Preview akses berbasis permission (MVP)
+        <span class="badge">Single-file mock</span>
+      </h1>
+      <p>
+        Dokumen interaktif ini merangkum arah migrasi dari pengecekan
+        <strong>user.role</strong> (admin, pm, developer, viewer, client) menuju
+        <strong>permission key</strong> yang konsisten di backend guard dan frontend guard.
+        Konteks keanggotaan proyek (<em>ProjectMember</em> / <code>assertProjectAccess</code>)
+        tetap dipakai untuk scope data; permission mengatur <em>apa</em> yang boleh dilakukan
+        di dalam proyek tersebut.
+      </p>
+    </header>
+
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" data-tab="sim">Simulator UI</button>
+      <button type="button" class="tab" data-tab="registry">Registry permission</button>
+      <button type="button" class="tab" data-tab="matrix">Matriks role → permission</button>
+    </div>
+
+    <section id="panel-sim" class="tab-panel active">
+      <div class="grid grid-2">
+        <div class="panel">
+          <div class="panel-h">Mock shell aplikasi</div>
+          <div class="panel-b">
+            <label class="pick" for="rolePick">Pilih peran (preset sesuai kode saat ini)</label>
+            <select id="rolePick" aria-label="Preset peran pengguna">
+              <option value="admin">Admin</option>
+              <option value="pm">PM</option>
+              <option value="developer">Developer</option>
+              <option value="viewer">Viewer</option>
+              <option value="client">Client</option>
+            </select>
+
+            <div class="mock-app" aria-hidden="true">
+              <nav class="mock-nav" id="mockNav"></nav>
+              <div class="mock-main">
+                <div class="mock-toolbar" id="mockToolbar"></div>
+                <p style="margin:0;font-size:0.88rem;color:var(--muted)">
+                  Area konten proyek (backlog, board, dll.) mengikuti kombinasi
+                  <strong>permission</strong> + <strong>keanggotaan proyek</strong>.
+                  Tombol yang tidak memiliki permission ditampilkan nonaktif — di produk,
+                  endpoint harus tetap menolak dengan 403.
+                </p>
+                <div class="chips" id="permChips" title="Permission efektif untuk preset ini"></div>
+              </div>
+            </div>
+            <p class="ref-note">
+              Referensi frontend:
+              <code>frontend/src/lib/project-detail-permissions.ts</code>;
+              backend: berkas <code>*.controller.ts</code> /
+              <code>*.service.ts</code> yang membandingkan
+              <code>session.user.role</code>.
+            </p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">Ringkasannya</div>
+          <div class="panel-b">
+            <ul style="margin:0;padding-left:1.15rem;font-size:0.9rem;color:var(--muted)">
+              <li>
+                <strong style="color:var(--text)">Namespace permission</strong>
+                memakai pola <code style="color:var(--warn)">domain:action</code>
+                agar mudah dipakai di decorator NestJS dan hook React yang sama.
+              </li>
+              <li>
+                <strong style="color:var(--text)">Role</strong> menjadi
+                <em>bundel</em> permission untuk onboarding cepat; ke depan bisa ditambah
+                penugasan per-user tanpa menambah nilai enum role baru.
+              </li>
+              <li>
+                <strong style="color:var(--text)">Dua lapisan</strong>: (1) permission global
+                dari sesi, (2) <code>projectId</code> + membership untuk query dan
+                <code>assertProjectAccess</code>.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-registry" class="tab-panel">
+      <div class="panel">
+        <div class="panel-h">Daftar permission MVP (calon shared contract)</div>
+        <div class="panel-b perm-registry" id="permRegistry"></div>
+      </div>
+    </section>
+
+    <section id="panel-matrix" class="tab-panel">
+      <div class="panel">
+        <div class="panel-h">Centang = role memiliki permission (preset migrasi dari RBAC saat ini)</div>
+        <div class="panel-b" style="overflow-x: auto">
+          <table class="matrix" id="matrixTable"></table>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      File statis untuk stakeholder &amp; dev — bukan bagian dari build production.
+      Proyek repo: trackly / Simpro.
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      /** @typedef {{ id: string, group: string, label: string, hint: string }} PermDef */
+
+      /** @type {PermDef[]} */
+      const PERMISSIONS = [
+        {
+          id: "org.settings.read",
+          group: "Organisasi",
+          label: "Membaca pengaturan aplikasi",
+          hint: "settings.controller.ts — admin, pm",
+        },
+        {
+          id: "org.settings.write",
+          group: "Organisasi",
+          label: "Mengubah entri pengaturan",
+          hint: "settings.service.patch — sesuai aturan saat ini per key",
+        },
+        {
+          id: "org.users.list",
+          group: "Organisasi",
+          label: "Daftar pengguna / anggota (API users)",
+          hint: "users.service list — admin & pm",
+        },
+        {
+          id: "org.users.manage_full",
+          group: "Organisasi",
+          label: "CRUD pengguna, status, import, hapus",
+          hint: "users.service — assertAdmin / updateStatus / remove",
+        },
+        {
+          id: "org.clients.mutate",
+          group: "Organisasi",
+          label: "Kelola master klien (bukan hanya baca)",
+          hint: "clients.controller — admin & pm",
+        },
+        {
+          id: "org.assets.mutate",
+          group: "Organisasi",
+          label: "Kelola aset & penugasan",
+          hint: "assets.controller assertPmOrAdmin",
+        },
+        {
+          id: "project.create",
+          group: "Proyek",
+          label: "Membuat proyek baru",
+          hint: "projects-client / projects.service",
+        },
+        {
+          id: "project.delete",
+          group: "Proyek",
+          label: "Menghapus / arsip proyek",
+          hint: "projects.service — admin (beberapa aksi) & pm untuk delete list",
+        },
+        {
+          id: "project.members.pick",
+          group: "Proyek",
+          label: "Mengatur anggota di form proyek",
+          hint: "canPickProjectMembersInProjectForm — admin & pm",
+        },
+        {
+          id: "project.audit_trail",
+          group: "Proyek",
+          label: "Audit trail daftar proyek / log tingkat organisasi",
+          hint: "projects-client canAuditTrail",
+        },
+        {
+          id: "planning.full",
+          group: "Perencanaan",
+          label: "Ubah task, sprint, metadata proyek, edit gantt",
+          hint: "isTaskAndPlanningReadOnlyRole — admin & pm",
+        },
+        {
+          id: "tasks.full_list_ops",
+          group: "Tugas",
+          label: "Bulk backlog, export CSV, operasi daftar penuh",
+          hint: "canRunFullTaskListOpsInProject",
+        },
+        {
+          id: "tasks.delete_any",
+          group: "Tugas",
+          label: "Hapus task (moderasi)",
+          hint: "TaskDetailSheet canDeleteTask — admin & pm",
+        },
+        {
+          id: "tasks.view_activity",
+          group: "Tugas",
+          label: "Lihat activity & filter assignee admin di My Tasks",
+          hint: "TaskDetailSheet / my-tasks — admin-only filter",
+        },
+        {
+          id: "tasks.comment.moderate",
+          group: "Tugas",
+          label: "Edit/hapus komentar orang lain",
+          hint: "tasks.service comment author checks",
+        },
+        {
+          id: "discussions.thread_create",
+          group: "Diskusi",
+          label: "Buka thread diskusi baru",
+          hint: "canStartDiscussionThread — admin & pm",
+        },
+        {
+          id: "discussions.participate",
+          group: "Diskusi",
+          label: "Balas / ikut diskusi aktif",
+          hint: "canParticipateInDiscussion — admin, pm, developer",
+        },
+        {
+          id: "discussions.strict_readonly",
+          group: "Diskusi",
+          label: "Mode portal: baca ketat, tidak posting",
+          hint: "viewer & client — discussions.service",
+        },
+        {
+          id: "maintenance.ticket_work",
+          group: "Maintenance",
+          label: "Ubah tiket / PIC (bukan viewer/client)",
+          hint: "maintenance-page-client canManageTickets",
+        },
+        {
+          id: "maintenance.leadership",
+          group: "Maintenance",
+          label: "Buat tiket, export, bidang finansial",
+          hint: "isAdminOrPm di maintenance UI & service",
+        },
+        {
+          id: "reports.advanced",
+          group: "Laporan",
+          label: "Laporan proyek lanjutan / ekspor terbatas",
+          hint: "project-reports-page-client — admin & pm",
+        },
+        {
+          id: "activity_log.view",
+          group: "Audit",
+          label: "Melihat activity log (scope proyek atau org)",
+          hint: "activity-log.service — admin & pm; filter proyek vs global",
+        },
+        {
+          id: "project.log_page",
+          group: "Audit",
+          label: "Halaman log proyek di UI",
+          hint: "log/page.tsx allowed admin | pm",
+        },
+      ];
+
+      const ALL_IDS = PERMISSIONS.map((p) => p.id);
+
+      /** @type {Record<string, string[]>} */
+      const ROLE_BUNDLES = {
+        admin: ALL_IDS.filter((id) => id !== "discussions.strict_readonly"),
+        pm: ALL_IDS.filter(
+          (id) =>
+            ![
+              "org.users.manage_full",
+              "tasks.view_activity",
+              "discussions.strict_readonly",
+            ].includes(id),
+        ),
+        developer: [
+          "discussions.participate",
+          "maintenance.ticket_work",
+        ],
+        viewer: ["discussions.strict_readonly"],
+        client: ["discussions.strict_readonly"],
+      };
+
+      /** Anggota proyek diasumsikan TRUE di mock untuk nav proyek */
+      const ASSUMED_PROJECT_MEMBER = true;
+
+      /** @type {{ key: string, label: string, perms: string[], memberOnly?: boolean }[]} */
+      const NAV_ITEMS = [
+        { key: "dash", label: "Dashboard", perms: [] },
+        {
+          key: "projects",
+          label: "Proyek",
+          perms: [],
+          memberOnly: true,
+        },
+        { key: "mytasks", label: "My Tasks", perms: [] },
+        {
+          key: "members",
+          label: "Anggota (org)",
+          perms: ["org.users.list"],
+        },
+        {
+          key: "clients",
+          label: "Klien",
+          perms: ["org.clients.mutate"],
+          anyOfRead: ["org.clients.mutate", "org.users.list"],
+        },
+        {
+          key: "assets",
+          label: "Aset",
+          perms: ["org.assets.mutate"],
+        },
+        {
+          key: "settings",
+          label: "Pengaturan",
+          perms: ["org.settings.read"],
+        },
+      ];
+
+      /** @type {{ label: string, need: string[] }[]} */
+      const TOOLBAR_ACTIONS = [
+        { label: "+ Task / Sprint", need: ["planning.full"] },
+        { label: "Bulk / Export backlog", need: ["tasks.full_list_ops"] },
+        { label: "Thread diskusi baru", need: ["discussions.thread_create"] },
+        { label: "Laporan lanjutan", need: ["reports.advanced"] },
+        { label: "Log aktivitas", need: ["project.log_page"] },
+      ];
+
+      function hasAny(role, ids) {
+        const bundle = new Set(ROLE_BUNDLES[role] || []);
+        return ids.some((id) => bundle.has(id));
+      }
+
+      function hasAll(role, ids) {
+        const bundle = new Set(ROLE_BUNDLES[role] || []);
+        return ids.every((id) => bundle.has(id));
+      }
+
+      function navAllowed(role, item) {
+        if (item.memberOnly && !ASSUMED_PROJECT_MEMBER) return false;
+        if (item.perms.length === 0) return true;
+        if (item.anyOfRead) return hasAny(role, item.anyOfRead);
+        return hasAll(role, item.perms);
+      }
+
+      function renderSimulator(role) {
+        const navEl = document.getElementById("mockNav");
+        const tbEl = document.getElementById("mockToolbar");
+        const chipsEl = document.getElementById("permChips");
+        if (!navEl || !tbEl || !chipsEl) return;
+
+        navEl.innerHTML = NAV_ITEMS.map((item) => {
+          const ok = navAllowed(role, item);
+          return `<div class="item${ok ? "" : " denied"}" title="${
+            ok ? "Tersedia" : "Terkunci (tidak punya permission / bukan anggota)"
+          }"><span class="dot"></span>${item.label}</div>`;
+        }).join("");
+
+        tbEl.innerHTML = TOOLBAR_ACTIONS.map((a) => {
+          const ok = hasAll(role, a.need);
+          const dis = ok ? "" : " disabled";
+          const title = ok
+            ? ""
+            : ` title="Perlu permission: ${a.need.join(", ")}"`;
+          return `<button type="button" class="btn"${dis}${title}>${a.label}</button>`;
+        }).join("");
+
+        const bundle = ROLE_BUNDLES[role] || [];
+        chipsEl.innerHTML = bundle
+          .slice()
+          .sort()
+          .map((id) => `<span class="chip">${id}</span>`)
+          .join("");
+      }
+
+      function renderRegistry() {
+        const host = document.getElementById("permRegistry");
+        if (!host) return;
+        const byGroup = {};
+        PERMISSIONS.forEach((p) => {
+          if (!byGroup[p.group]) byGroup[p.group] = [];
+          byGroup[p.group].push(p);
+        });
+        host.innerHTML = Object.keys(byGroup)
+          .map(
+            (g) => `
+          <details open>
+            <summary>${g} <span style="font-weight:400;color:var(--muted);font-size:0.8rem;">(${byGroup[g].length})</span></summary>
+            ${byGroup[g]
+              .map(
+                (p) => `
+              <div class="perm-row">
+                <div>
+                  <strong>${p.label}</strong>
+                  <p>${p.hint}</p>
+                </div>
+                <code>${p.id}</code>
+              </div>`,
+              )
+              .join("")}
+          </details>`,
+          )
+          .join("");
+      }
+
+      function renderMatrix() {
+        const tbl = document.getElementById("matrixTable");
+        if (!tbl) return;
+        const roles = ["admin", "pm", "developer", "viewer", "client"];
+        let thead =
+          "<tr><th>Permission</th>" +
+          roles.map((r) => `<th>${r}</th>`).join("") +
+          "</tr>";
+        let body = PERMISSIONS.map((p) => {
+          const cells = roles
+            .map((r) => {
+              const ok = (ROLE_BUNDLES[r] || []).includes(p.id);
+              return `<td class="${ok ? "yes" : "no"}">${ok ? "✓" : "—"}</td>`;
+            })
+            .join("");
+          return `<tr><td>${p.id}</td>${cells}</tr>`;
+        }).join("");
+        tbl.innerHTML = thead + body;
+      }
+
+      document.querySelectorAll(".tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tab = btn.getAttribute("data-tab");
+          document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+          document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+          btn.classList.add("active");
+          const panel = document.getElementById("panel-" + tab);
+          if (panel) panel.classList.add("active");
+        });
+      });
+
+      const rolePick = document.getElementById("rolePick");
+      if (rolePick) {
+        rolePick.addEventListener("change", () => renderSimulator(rolePick.value));
+      }
+
+      renderSimulator("admin");
+      renderRegistry();
+      renderMatrix();
+    })();
+  </script>
+</body>
+</html>

@@ -326,8 +326,9 @@ export function DashboardExperience({
                 Gantt — proyek aktif
               </CardTitle>
               <p className="text-xs text-zinc-500">
-                Pilih proyek dan filter assignee (anggota terdaftar). Admin dapat
-                mengakses semua proyek aktif; peran lain hanya proyek yang diikuti.
+                Pilih proyek dari yang Anda akses. PM, client, viewer, dan admin
+                dapat memfilter assignee; developer melihat timeline tugas yang
+                relevan untuknya tanpa filter tersebut.
               </p>
             </div>
           </CardHeader>

@@ -29,7 +29,8 @@ let ClientsController = class ClientsController {
         this.clients = clients;
         this.users = users;
     }
-    list(_session, page, take, search, status, industry) {
+    list(session, page, take, search, status, industry, sortBy, sortDir) {
+        assertPmOrAdmin(session.user.role);
         if (page !== undefined || take !== undefined) {
             return this.clients.listPaged({
                 page,
@@ -37,6 +38,8 @@ let ClientsController = class ClientsController {
                 search,
                 status,
                 industry,
+                sortBy,
+                sortDir,
             });
         }
         return this.clients.list();
@@ -70,8 +73,10 @@ __decorate([
     __param(3, (0, common_1.Query)('search')),
     __param(4, (0, common_1.Query)('status')),
     __param(5, (0, common_1.Query)('industry')),
+    __param(6, (0, common_1.Query)('sortBy')),
+    __param(7, (0, common_1.Query)('sortDir')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], ClientsController.prototype, "list", null);
 __decorate([

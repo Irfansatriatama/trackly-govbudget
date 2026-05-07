@@ -65,6 +65,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
+import type { SortDirection } from "@/lib/column-sort";
+import { toggleColumnSort } from "@/lib/column-sort";
+import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import {
   DEFAULT_LIST_PAGE_SIZE,
   type ListPageSize,
@@ -272,11 +275,20 @@ export function ProjectReportsPageClient() {
   const [tablePageSize, setTablePageSize] = useState<ListPageSize>(
     DEFAULT_LIST_PAGE_SIZE,
   );
+  const [tableSortCol, setTableSortCol] = useState<string>("taskNumber");
+  const [tableSortDir, setTableSortDir] = useState<SortDirection>("asc");
   const [pdfExporting, setPdfExporting] = useState(false);
 
   useEffect(() => {
     setTablePage(1);
-  }, [tableSearch, tableStatus, tablePriority, tablePageSize]);
+  }, [tableSearch, tableStatus, tablePriority, tablePageSize, tableSortCol, tableSortDir]);
+
+  function onReportTableSort(columnKey: string) {
+    const next = toggleColumnSort(tableSortCol, tableSortDir, columnKey);
+    setTableSortCol(next.key);
+    setTableSortDir(next.dir);
+    setTablePage(1);
+  }
 
   // ── Burndown sprint selector ──
   const [sprintId, setSprintId] = useState("");
@@ -340,14 +352,16 @@ export function ProjectReportsPageClient() {
       tablePriority,
       tablePage,
       tablePageSize,
+      tableSortCol,
+      tableSortDir,
     ],
     queryFn: async () => {
       const params: Record<string, string> = {
         projectId,
         page: String(tablePage),
         take: String(tablePageSize),
-        sortBy: "createdAt",
-        sortDir: "desc",
+        sortBy: tableSortCol,
+        sortDir: tableSortDir,
       };
       if (tableSearch.trim()) params.search = tableSearch.trim();
       if (tableStatus && tableStatus !== "__all__") params.status = tableStatus;
@@ -368,8 +382,8 @@ export function ProjectReportsPageClient() {
           page: "1",
           take: "2000",
           forGantt: "1",
-          sortBy: "createdAt",
-          sortDir: "desc",
+          sortBy: "taskNumber",
+          sortDir: "asc",
         },
       });
       return res.data;
@@ -475,7 +489,6 @@ export function ProjectReportsPageClient() {
   async function exportPdf() {
     try {
       setPdfExporting(true);
-      // PDF: server-only task dengan deletedAt: null (+ parent/sprint tidak soft-deleted di relasi).
       const params: Record<string, string> = { projectId };
       if (tableSearch.trim()) params.search = tableSearch.trim();
       if (tableStatus && tableStatus !== "__all__") params.status = tableStatus;
@@ -924,15 +937,59 @@ export function ProjectReportsPageClient() {
               <TableHeader className="sticky top-0 z-10 bg-muted/95 shadow-sm backdrop-blur-sm supports-[backdrop-filter]:bg-muted/80">
                 <TableRow className="bg-muted/40">
                   <TableHead className="w-8 text-center text-xs">#</TableHead>
-                  <TableHead className="text-xs whitespace-nowrap">ID</TableHead>
-                  <TableHead className="text-xs min-w-[10rem]">Referensi task</TableHead>
-                  <TableHead className="text-xs">Judul Task</TableHead>
-                  <TableHead className="text-xs">Status</TableHead>
-                  <TableHead className="text-xs">Prioritas</TableHead>
+                  <SortableTableHead
+                    label="ID"
+                    columnKey="taskNumber"
+                    activeSortKey={tableSortCol}
+                    sortDirection={tableSortDir}
+                    onSort={onReportTableSort}
+                    className="text-xs whitespace-nowrap"
+                  />
+                  <TableHead className="text-xs min-w-[10rem]">
+                    Referensi task
+                  </TableHead>
+                  <SortableTableHead
+                    label="Judul Task"
+                    columnKey="title"
+                    activeSortKey={tableSortCol}
+                    sortDirection={tableSortDir}
+                    onSort={onReportTableSort}
+                    className="text-xs"
+                  />
+                  <SortableTableHead
+                    label="Status"
+                    columnKey="status"
+                    activeSortKey={tableSortCol}
+                    sortDirection={tableSortDir}
+                    onSort={onReportTableSort}
+                    className="text-xs"
+                  />
+                  <SortableTableHead
+                    label="Prioritas"
+                    columnKey="priority"
+                    activeSortKey={tableSortCol}
+                    sortDirection={tableSortDir}
+                    onSort={onReportTableSort}
+                    className="text-xs"
+                  />
                   <TableHead className="text-xs">Assignee</TableHead>
                   <TableHead className="text-xs">Sprint</TableHead>
-                  <TableHead className="text-xs whitespace-nowrap">Tanggal mulai</TableHead>
-                  <TableHead className="text-xs">Tenggat</TableHead>
+                  <SortableTableHead
+                    label="Tanggal mulai"
+                    columnKey="startDate"
+                    activeSortKey={tableSortCol}
+                    sortDirection={tableSortDir}
+                    onSort={onReportTableSort}
+                    className="text-xs whitespace-nowrap"
+                  />
+                  <SortableTableHead
+                    label="Tenggat"
+                    columnKey="dueDate"
+                    activeSortKey={tableSortCol}
+                    sortDirection={tableSortDir}
+                    onSort={onReportTableSort}
+                    className="text-xs"
+                  />
                 </TableRow>
               </TableHeader>
               <TableBody>
