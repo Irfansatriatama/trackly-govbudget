@@ -12,6 +12,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { usePathname, useRouter } from "next/navigation";
 import { Menu } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useUiStore } from "@/store/uiStore";
 import { NotificationBell } from "./NotificationBell";
 
@@ -50,7 +51,13 @@ function titleFromPath(pathname: string): string {
   return "SIMPRO";
 }
 
-export function Topbar({ userName }: { userName: string }) {
+export function Topbar({
+  userName,
+  userImage,
+}: {
+  userName: string;
+  userImage?: string | null;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
@@ -59,6 +66,11 @@ export function Topbar({ userName }: { userName: string }) {
     session?.user && "image" in session.user
       ? (session.user as { image?: string | null }).image
       : undefined;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const avatarSrc = mounted
+    ? (sessionImage ?? userImage ?? undefined)
+    : (userImage ?? undefined);
 
   const pageTitle = titleFromPath(pathname || "/");
 
@@ -89,8 +101,8 @@ export function Topbar({ userName }: { userName: string }) {
             )}
           >
             <Avatar className="h-8 w-8">
-              {sessionImage ? (
-                <AvatarImage src={sessionImage} alt="" />
+              {avatarSrc ? (
+                <AvatarImage src={avatarSrc} alt="" />
               ) : null}
               <AvatarFallback className="bg-primary/15 text-primary text-xs">
                 {userName.slice(0, 2).toUpperCase()}

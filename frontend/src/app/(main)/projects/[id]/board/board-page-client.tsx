@@ -13,6 +13,7 @@ import {
   KanbanBoard,
   type KanbanTask,
 } from "@/components/features/board/KanbanBoard";
+import { useProjectBoardKanbanInfinite } from "@/components/features/board/use-kanban-board-infinite";
 import { BoardTaskListView } from "@/components/features/board/BoardTaskListView";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
 import { type ListSortKey, type StalePreset } from "@/components/features/board/board-task-utils";
@@ -138,13 +139,8 @@ export function BoardPageClient() {
     DEFAULT_LIST_PAGE_SIZE,
   );
 
-  const boardFilterParams = useMemo(() => {
-    const params: Record<string, string> = {
-      projectId,
-      kanban: "1",
-      take: "2000",
-      page: "1",
-    };
+  const boardKanbanBaseParams = useMemo(() => {
+    const params: Record<string, string> = { projectId };
     if (search.trim()) params.search = search.trim();
     if (appliedAssignee) params.assigneeId = appliedAssignee;
     if (appliedPriority) params.priority = appliedPriority;
@@ -160,14 +156,8 @@ export function BoardPageClient() {
     appliedSprint,
   ]);
 
-  const kanbanQ = useQuery({
-    queryKey: ["tasks", projectId, "board", "kanban", boardFilterParams],
-    queryFn: async () => {
-      const res = await api.get<TaskListResponse>("/api/tasks", {
-        params: boardFilterParams,
-      });
-      return res.data.data;
-    },
+  const kanbanBoard = useProjectBoardKanbanInfinite({
+    baseParams: boardKanbanBaseParams,
     enabled: boardView === "board",
   });
 
@@ -266,13 +256,13 @@ export function BoardPageClient() {
     const s = new Set<string>();
     const rows =
       boardView === "board"
-        ? (kanbanQ.data ?? [])
+        ? kanbanBoard.tasks
         : (listQ.data?.data ?? []);
     for (const t of rows) {
       for (const tag of t.tags ?? []) s.add(tag);
     }
     return [...s].sort();
-  }, [boardView, kanbanQ.data, listQ.data?.data]);
+  }, [boardView, kanbanBoard.tasks, listQ.data?.data]);
 
   const boardAssigneeFilterItems = useMemo(
     () => [
@@ -378,7 +368,7 @@ export function BoardPageClient() {
     if (id === "sprint") setAppliedSprint("");
   }
 
-  const kanbanTasks = kanbanQ.data ?? [];
+  const kanbanTasks = kanbanBoard.tasks;
 
   const listMeta = listQ.data?.meta;
 
@@ -391,7 +381,7 @@ export function BoardPageClient() {
   }, [listQ.data?.data]);
 
   const loadingBoard =
-    boardView === "board" ? kanbanQ.isPending : listQ.isPending;
+    boardView === "board" ? kanbanBoard.isInitialLoading : listQ.isPending;
 
   const mutate = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
@@ -782,6 +772,8 @@ export function BoardPageClient() {
             readOnly={readOnly}
             swimlaneMode={swimlaneMode}
             onOpenTask={openTaskDetail}
+            columnTotals={kanbanBoard.columnTotals}
+            columnInfinite={kanbanBoard.columnInfinite}
             onMove={(taskId, newStatus) =>
               mutate.mutate({ id: taskId, status: newStatus })
             }

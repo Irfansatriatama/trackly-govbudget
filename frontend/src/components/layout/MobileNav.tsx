@@ -13,7 +13,6 @@ import {
   Building2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useSession } from "@/lib/auth-client";
 
 /** Parity `_reference/index.html` + notifikasi (SIMPRO). */
 const baseItems = [
@@ -33,11 +32,8 @@ const baseItems = [
   { href: "/notifications", label: "Alerts", icon: Bell },
 ];
 
-export function MobileNav() {
+export function MobileNav({ role }: { role: string }) {
   const pathname = usePathname();
-  const { data: session } = useSession();
-  const role =
-    (session?.user as { role?: string } | undefined)?.role ?? "developer";
   const isManagement = role === "admin" || role === "pm";
 
   const items = baseItems.filter((item) => {

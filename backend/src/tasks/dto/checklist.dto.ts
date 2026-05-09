@@ -1,4 +1,10 @@
-import { IsBoolean, IsNumber, IsOptional, IsString, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsNumber,
+  IsOptional,
+  IsString,
+  MinLength,
+} from 'class-validator';
 
 export class CreateChecklistDto {
   @IsString()
@@ -13,6 +19,7 @@ export class CreateChecklistDto {
 export class UpdateChecklistDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
   text?: string;
 
   @IsOptional()

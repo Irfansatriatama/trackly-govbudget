@@ -41,7 +41,7 @@ let TasksController = class TasksController {
             role: session.user.role,
         }, body);
     }
-    list(session, projectId, sprintId, status, statuses, priority, assigneeId, search, page, take, cursor, sortBy, sortDir, forGantt, kanban, tag, stalePreset) {
+    list(session, projectId, sprintId, status, statuses, priority, assigneeId, search, page, take, cursor, sortBy, sortDir, forGantt, kanban, kanbanColumn, tag, stalePreset) {
         return this.tasks.list(session.user.id, session.user.role, {
             projectId,
             sprintId,
@@ -58,10 +58,11 @@ let TasksController = class TasksController {
             sortDir,
             forGantt,
             kanban,
+            kanbanColumn,
             stalePreset,
         });
     }
-    listMy(session, projectIds, dueFrom, dueTo, assigneeId, search, page, take, status, statuses, sortBy, sortDir, stalePreset, kanban) {
+    listMy(session, projectIds, dueFrom, dueTo, assigneeId, search, page, take, status, statuses, sortBy, sortDir, stalePreset, kanban, kanbanColumn) {
         return this.tasks.listMyTasks(session.user.id, session.user.role, {
             projectIds,
             dueFrom,
@@ -76,6 +77,7 @@ let TasksController = class TasksController {
             sortDir,
             stalePreset,
             kanban,
+            kanbanColumn,
         });
     }
     create(session, dto) {
@@ -182,10 +184,11 @@ __decorate([
     __param(12, (0, common_1.Query)('sortDir')),
     __param(13, (0, common_1.Query)('forGantt')),
     __param(14, (0, common_1.Query)('kanban')),
-    __param(15, (0, common_1.Query)('tag')),
-    __param(16, (0, common_1.Query)('stalePreset')),
+    __param(15, (0, common_1.Query)('kanbanColumn')),
+    __param(16, (0, common_1.Query)('tag')),
+    __param(17, (0, common_1.Query)('stalePreset')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "list", null);
 __decorate([
@@ -204,8 +207,9 @@ __decorate([
     __param(11, (0, common_1.Query)('sortDir')),
     __param(12, (0, common_1.Query)('stalePreset')),
     __param(13, (0, common_1.Query)('kanban')),
+    __param(14, (0, common_1.Query)('kanbanColumn')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "listMy", null);
 __decorate([

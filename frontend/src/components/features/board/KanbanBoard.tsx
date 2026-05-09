@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -29,6 +29,7 @@ import {
   Sparkles,
   Zap,
   LifeBuoy,
+  Loader2,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,7 @@ import {
   swimlaneCellDroppableId,
   type BoardColumnStatus,
 } from "./board-constants";
+import type { KanbanColumnInfiniteConfig } from "./use-kanban-board-infinite";
 import { formatKanbanTaskPublicId } from "./board-task-utils";
 
 export type KanbanTask = {
@@ -228,6 +230,7 @@ function BoardColumnShell({
   isParking,
   compact,
   columnStatus,
+  infiniteLoad,
   children,
 }: {
   droppableId: string;
@@ -237,9 +240,47 @@ function BoardColumnShell({
   /** Swimlane cell: no column header, count badge only */
   compact?: boolean;
   columnStatus?: BoardColumnStatus;
+  /** Scroll “load more” for paginated Kanban columns (non-swimlane). */
+  infiniteLoad?: KanbanColumnInfiniteConfig | undefined;
   children: React.ReactNode;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: droppableId });
+  const scrollElRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const { setNodeRef: setDroppableRef, isOver } = useDroppable({
+    id: droppableId,
+  });
+
+  const setContentRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setDroppableRef(el);
+      scrollElRef.current = el;
+    },
+    [setDroppableRef],
+  );
+
+  useEffect(() => {
+    if (compact || !infiniteLoad) return;
+    const root = scrollElRef.current;
+    const sentinel = sentinelRef.current;
+    if (!root || !sentinel) return;
+
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const hit = entries.some((e) => e.isIntersecting);
+        if (
+          hit &&
+          infiniteLoad.hasMore &&
+          !infiniteLoad.loadingMore
+        ) {
+          infiniteLoad.loadMore();
+        }
+      },
+      { root, rootMargin: "120px", threshold: 0 },
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, [compact, infiniteLoad]);
+
   const headerTone =
     compact || !columnStatus
       ? "border-b-zinc-100/80 bg-zinc-50/80"
@@ -274,7 +315,7 @@ function BoardColumnShell({
         </div>
       )}
       <CardContent
-        ref={setNodeRef}
+        ref={setContentRef}
         className={cn(
           "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-md border border-dashed border-transparent p-2 transition-colors",
           compact ? "min-h-[100px]" : "min-h-[160px]",
@@ -282,6 +323,23 @@ function BoardColumnShell({
         )}
       >
         {children}
+        {infiniteLoad && !compact ? (
+          <>
+            <div
+              ref={sentinelRef}
+              className="h-1 w-full shrink-0"
+              aria-hidden
+            />
+            {infiniteLoad.loadingMore ? (
+              <div className="flex justify-center py-2">
+                <Loader2
+                  className="size-5 animate-spin text-zinc-400"
+                  aria-label="Loading more tasks"
+                />
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -512,6 +570,12 @@ type Props = {
   onOpenTask?: (taskId: string) => void;
   /** Tampilkan nama (+ kode) proyek di kartu — dipakai di My tasks lintas proyek. */
   showProjectOnCard?: boolean;
+  /** Total tasks per column (server); badge counts use this when set. */
+  columnTotals?: Partial<Record<BoardColumnStatus, number>>;
+  /** Per-column infinite scroll (disabled in swimlane mode). */
+  columnInfinite?: Partial<
+    Record<BoardColumnStatus, KanbanColumnInfiniteConfig>
+  >;
 };
 
 export function KanbanBoard({
@@ -521,8 +585,11 @@ export function KanbanBoard({
   swimlaneMode = false,
   onOpenTask,
   showProjectOnCard = false,
+  columnTotals,
+  columnInfinite,
 }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const infiniteByColumn = swimlaneMode ? undefined : columnInfinite;
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -605,15 +672,17 @@ export function KanbanBoard({
       <div className="flex min-w-max gap-3 pb-1">
         {BOARD_MAIN_PIPELINE.map(({ value, label }) => {
           const list = getList(value);
+          const headerCount = columnTotals?.[value] ?? list.length;
           return (
             <BoardColumnShell
               key={value}
               droppableId={droppableIdFn(value)}
               label={label}
-              count={list.length}
+              count={compact ? list.length : headerCount}
               isParking={false}
               compact={compact}
               columnStatus={value}
+              infiniteLoad={compact ? undefined : infiniteByColumn?.[value]}
             >
               {list.map((t) => (
                 <BoardTaskCard
@@ -639,14 +708,16 @@ export function KanbanBoard({
       <div className="flex min-w-max gap-3 pb-1">
         {BOARD_PARKING_LOT.map(({ value, label }) => {
           const list = getList(value);
+          const headerCount = columnTotals?.[value] ?? list.length;
           return (
             <BoardColumnShell
               key={value}
               droppableId={droppableIdFn(value)}
               label={label}
-              count={list.length}
+              count={headerCount}
               isParking
               columnStatus={value}
+              infiniteLoad={infiniteByColumn?.[value]}
             >
               {list.map((t) => (
                 <BoardTaskCard

@@ -77,6 +77,7 @@ export class TasksController {
     @Query('sortDir') sortDir?: string,
     @Query('forGantt') forGantt?: string,
     @Query('kanban') kanban?: string,
+    @Query('kanbanColumn') kanbanColumn?: string,
     @Query('tag') tag?: string,
     @Query('stalePreset') stalePreset?: string,
   ) {
@@ -96,6 +97,7 @@ export class TasksController {
       sortDir,
       forGantt,
       kanban,
+      kanbanColumn,
       stalePreset,
     });
   }
@@ -117,6 +119,7 @@ export class TasksController {
     @Query('sortDir') sortDir?: string,
     @Query('stalePreset') stalePreset?: string,
     @Query('kanban') kanban?: string,
+    @Query('kanbanColumn') kanbanColumn?: string,
   ) {
     return this.tasks.listMyTasks(session.user.id, session.user.role as string, {
       projectIds,
@@ -132,6 +135,7 @@ export class TasksController {
       sortDir,
       stalePreset,
       kanban,
+      kanbanColumn,
     });
   }
 

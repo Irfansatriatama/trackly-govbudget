@@ -19,6 +19,7 @@ const notification_service_1 = require("../common/services/notification.service"
 const project_access_1 = require("../lib/project-access");
 const task_developer_scope_1 = require("../lib/task-developer-scope");
 const project_progress_1 = require("../lib/project-progress");
+const kanban_column_1 = require("./kanban-column");
 const taskListSelect = {
     id: true,
     taskNumber: true,
@@ -270,8 +271,21 @@ let TasksService = class TasksService {
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, q.projectId);
         const forGantt = q.forGantt === '1' || q.forGantt === 'true';
         const kanbanBulk = q.kanban === '1' || q.kanban === 'true';
+        const kanbanColumnRaw = (q.kanbanColumn ?? '').trim();
+        if (kanbanBulk && kanbanColumnRaw.length > 0) {
+            if (!(0, kanban_column_1.parseKanbanColumnKey)(kanbanColumnRaw)) {
+                throw new common_1.BadRequestException('Invalid kanbanColumn query value');
+            }
+        }
+        const kanbanColumn = kanbanBulk && kanbanColumnRaw.length > 0
+            ? (0, kanban_column_1.parseKanbanColumnKey)(kanbanColumnRaw)
+            : null;
+        const kanbanColumnMode = Boolean(kanbanColumn);
         let take;
-        if (forGantt || kanbanBulk) {
+        if (kanbanColumnMode) {
+            take = Math.min(50, Math.max(1, parseInt(q.take || '5', 10) || 5));
+        }
+        else if (forGantt || kanbanBulk) {
             take = Math.min(2000, Math.max(1, parseInt(q.take || '2000', 10) || 2000));
         }
         else {
@@ -284,9 +298,17 @@ let TasksService = class TasksService {
             ? { ...q, assigneeId: undefined, statuses: parsedStatuses }
             : { ...q, statuses: parsedStatuses };
         const scopedWhere = this.scopeTaskWhereForRole(role, userId, this.buildTaskWhere(qForWhere), forGantt);
-        const where = q.stalePreset?.trim()
+        let where = q.stalePreset?.trim()
             ? this.mergeStalePresetIntoWhere(scopedWhere, q.stalePreset)
             : scopedWhere;
+        if (kanbanColumnMode && kanbanColumn) {
+            where = {
+                AND: [
+                    where,
+                    { status: { in: kanban_column_1.KANBAN_COLUMN_DB_STATUSES[kanbanColumn] } },
+                ],
+            };
+        }
         if (q.cursor) {
             const anchor = await this.prisma.task.findFirst({
                 where: { ...where, id: q.cursor },
@@ -340,8 +362,13 @@ let TasksService = class TasksService {
             };
         }
         const page = (0, list_pagination_1.parseListPage)(q.page);
-        const orderBy = this.buildTaskOrderBy(q.sortBy, q.sortDir);
-        const skip = kanbanBulk ? 0 : (page - 1) * take;
+        const orderBy = kanbanColumnMode
+            ? [
+                { updatedAt: 'desc' },
+                { id: 'desc' },
+            ]
+            : this.buildTaskOrderBy(q.sortBy, q.sortDir);
+        const skip = kanbanBulk && !kanbanColumnMode ? 0 : (page - 1) * take;
         const [total, rows] = await this.prisma.$transaction([
             this.prisma.task.count({ where }),
             this.prisma.task.findMany({
@@ -357,18 +384,35 @@ let TasksService = class TasksService {
             data,
             meta: {
                 total,
-                page: kanbanBulk ? 1 : page,
+                page: kanbanBulk && !kanbanColumnMode ? 1 : page,
                 take,
-                pages: kanbanBulk ? 1 : Math.ceil(total / take) || 1,
+                pages: kanbanBulk && !kanbanColumnMode
+                    ? 1
+                    : Math.ceil(total / take) || 1,
                 mode: 'offset',
+                ...(kanbanColumnMode && kanbanColumn
+                    ? { kanbanColumn }
+                    : {}),
             },
         };
     }
     async listMyTasks(userId, role, q) {
         const kanbanBulk = q.kanban === '1' || q.kanban === 'true';
-        const take = kanbanBulk
-            ? Math.min(2000, Math.max(1, parseInt(q.take || '2000', 10) || 2000))
-            : (0, list_pagination_1.parseListPageSize)(q.take);
+        const kanbanColumnRaw = (q.kanbanColumn ?? '').trim();
+        if (kanbanBulk && kanbanColumnRaw.length > 0) {
+            if (!(0, kanban_column_1.parseKanbanColumnKey)(kanbanColumnRaw)) {
+                throw new common_1.BadRequestException('Invalid kanbanColumn query value');
+            }
+        }
+        const kanbanColumn = kanbanBulk && kanbanColumnRaw.length > 0
+            ? (0, kanban_column_1.parseKanbanColumnKey)(kanbanColumnRaw)
+            : null;
+        const kanbanColumnMode = Boolean(kanbanColumn);
+        const take = kanbanColumnMode
+            ? Math.min(50, Math.max(1, parseInt(q.take || '5', 10) || 5))
+            : kanbanBulk
+                ? Math.min(2000, Math.max(1, parseInt(q.take || '2000', 10) || 2000))
+                : (0, list_pagination_1.parseListPageSize)(q.take);
         const page = (0, list_pagination_1.parseListPage)(q.page);
         const parsedStatuses = q.statuses
             ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
@@ -438,9 +482,22 @@ let TasksService = class TasksService {
             };
         }
         where.deletedAt = null;
-        const whereFiltered = this.mergeStalePresetIntoWhere(where, q.stalePreset);
-        const orderBy = this.buildTaskOrderBy(q.sortBy, q.sortDir);
-        const skip = kanbanBulk ? 0 : (page - 1) * take;
+        let whereFiltered = this.mergeStalePresetIntoWhere(where, q.stalePreset);
+        if (kanbanColumnMode && kanbanColumn) {
+            whereFiltered = {
+                AND: [
+                    whereFiltered,
+                    { status: { in: kanban_column_1.KANBAN_COLUMN_DB_STATUSES[kanbanColumn] } },
+                ],
+            };
+        }
+        const orderBy = kanbanColumnMode
+            ? [
+                { updatedAt: 'desc' },
+                { id: 'desc' },
+            ]
+            : this.buildTaskOrderBy(q.sortBy, q.sortDir);
+        const skip = kanbanBulk && !kanbanColumnMode ? 0 : (page - 1) * take;
         const [total, rows] = await this.prisma.$transaction([
             this.prisma.task.count({ where: whereFiltered }),
             this.prisma.task.findMany({
@@ -456,10 +513,15 @@ let TasksService = class TasksService {
             data,
             meta: {
                 total,
-                page: kanbanBulk ? 1 : page,
+                page: kanbanBulk && !kanbanColumnMode ? 1 : page,
                 take,
-                pages: kanbanBulk ? 1 : Math.ceil(total / take) || 1,
+                pages: kanbanBulk && !kanbanColumnMode
+                    ? 1
+                    : Math.ceil(total / take) || 1,
                 mode: 'offset',
+                ...(kanbanColumnMode && kanbanColumn
+                    ? { kanbanColumn }
+                    : {}),
             },
         };
     }

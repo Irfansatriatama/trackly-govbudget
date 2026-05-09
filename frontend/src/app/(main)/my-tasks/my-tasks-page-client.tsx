@@ -12,6 +12,7 @@ import {
   KanbanBoard,
   type KanbanTask,
 } from "@/components/features/board/KanbanBoard";
+import { useMyTasksBoardKanbanInfinite } from "@/components/features/board/use-kanban-board-infinite";
 import { BoardTaskListView } from "@/components/features/board/BoardTaskListView";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
@@ -159,12 +160,8 @@ export function MyTasksPageClient() {
     DEFAULT_LIST_PAGE_SIZE,
   );
 
-  const boardKanbanParams = useMemo(() => {
-    const params: Record<string, string> = {
-      kanban: "1",
-      page: "1",
-      take: "2000",
-    };
+  const myBoardKanbanBaseParams = useMemo(() => {
+    const params: Record<string, string> = {};
     if (listFilters.projectIds) params.projectIds = listFilters.projectIds;
     if (listFilters.dueFrom) params.dueFrom = listFilters.dueFrom;
     if (listFilters.dueTo) params.dueTo = listFilters.dueTo;
@@ -173,14 +170,8 @@ export function MyTasksPageClient() {
     return params;
   }, [listFilters]);
 
-  const kanbanQ = useQuery({
-    queryKey: ["tasks", "my", "kanban", boardKanbanParams],
-    queryFn: async () => {
-      const res = await api.get<MyTasksListResponse>("/api/tasks/my", {
-        params: boardKanbanParams,
-      });
-      return res.data.data;
-    },
+  const myKanbanBoard = useMyTasksBoardKanbanInfinite({
+    baseParams: myBoardKanbanBaseParams,
     enabled: boardView === "board",
   });
 
@@ -247,16 +238,9 @@ export function MyTasksPageClient() {
   }, [listQ.data?.meta?.pages]);
 
   const tasksPending =
-    boardView === "board" ? kanbanQ.isPending : listQ.isPending;
+    boardView === "board" ? myKanbanBoard.isInitialLoading : listQ.isPending;
 
-  const boardTasks = useMemo(
-    () =>
-      (kanbanQ.data ?? []).map((t) => ({
-        ...t,
-        updatedAt: t.updatedAt ?? t.createdAt,
-      })),
-    [kanbanQ.data],
-  );
+  const boardTasks = useMemo(() => myKanbanBoard.tasks, [myKanbanBoard.tasks]);
 
   const listRows = useMemo(
     () =>
@@ -270,7 +254,14 @@ export function MyTasksPageClient() {
   const tasksForLookup = boardView === "board" ? boardTasks : listRows;
 
   function refetchTasks() {
-    void (boardView === "board" ? kanbanQ.refetch() : listQ.refetch());
+    if (boardView === "board") {
+      void qc.invalidateQueries({
+        queryKey: ["tasks", "my", "kanban-col"],
+        exact: false,
+      });
+    } else {
+      void listQ.refetch();
+    }
   }
 
   const projectsQ = useQuery({
@@ -416,66 +407,9 @@ export function MyTasksPageClient() {
               }
             : old,
       );
-
-      qc.setQueriesData<KanbanTask[]>(
-        { queryKey: ["tasks", "my", "kanban"], exact: false },
-        (old) =>
-          Array.isArray(old)
-            ? old.map((t) => (t.id === id ? { ...t, status } : t))
-            : old,
-      );
-
-      let projectId: string | undefined;
-      const kb = qc.getQueriesData<KanbanTask[]>({
-        queryKey: ["tasks", "my", "kanban"],
-        exact: false,
-      });
-      for (const [, data] of kb) {
-        const hit = data?.find((t) => t.id === id);
-        if (hit?.project?.id) {
-          projectId = hit.project.id;
-          break;
-        }
-      }
-      if (!projectId) {
-        const rows = qc.getQueriesData<MyTasksListResponse>({
-          queryKey: ["tasks", "my", "list"],
-          exact: false,
-        });
-        for (const [, wrapped] of rows) {
-          const hit = wrapped?.data.find((t) => t.id === id);
-          if (hit?.project?.id) {
-            projectId = hit.project.id;
-            break;
-          }
-        }
-      }
-
-      let prevBoard: KanbanTask[] | undefined;
-      if (projectId) {
-        await qc.cancelQueries({ queryKey: ["tasks", projectId, "board"] });
-        prevBoard = qc.getQueryData<KanbanTask[]>([
-          "tasks",
-          projectId,
-          "board",
-        ]);
-        qc.setQueryData<KanbanTask[]>(
-          ["tasks", projectId, "board"],
-          (old) =>
-            (old ?? []).map((t) => (t.id === id ? { ...t, status } : t)),
-        );
-      }
-
-      return { prevBoard, projectId };
     },
-    onError: (_err, _vars, ctx) => {
+    onError: () => {
       void qc.invalidateQueries({ queryKey: ["tasks", "my"] });
-      if (ctx?.projectId && ctx.prevBoard) {
-        qc.setQueryData(
-          ["tasks", ctx.projectId, "board"],
-          ctx.prevBoard,
-        );
-      }
       toast.error("Could not update status");
     },
     onSuccess: () => {
@@ -947,6 +881,8 @@ export function MyTasksPageClient() {
             swimlaneMode={swimlaneMode}
             showProjectOnCard
             onOpenTask={openTaskDetail}
+            columnTotals={myKanbanBoard.columnTotals}
+            columnInfinite={myKanbanBoard.columnInfinite}
             onMove={(taskId, newStatus) =>
               mutate.mutate({ id: taskId, status: newStatus })
             }

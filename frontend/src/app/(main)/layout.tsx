@@ -16,20 +16,22 @@ export default async function MainLayout({
   const user = session.user as {
     name?: string;
     role?: string;
+    image?: string | null;
   };
   const role = user.role || "developer";
   const userName = user.name || "User";
+  const userImage = user.image ?? null;
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       <Sidebar role={role} />
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-16 md:pb-0">
-        <Topbar userName={userName} />
+        <Topbar userName={userName} userImage={userImage} />
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-4 md:p-6">
           {children}
         </main>
       </div>
-      <MobileNav />
+      <MobileNav role={role} />
     </div>
   );
 }

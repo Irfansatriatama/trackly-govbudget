@@ -23,6 +23,10 @@ import { CreateTaskCommentDto, TaskCommentDto } from './dto/comment.dto';
 import { CreateChecklistDto, UpdateChecklistDto } from './dto/checklist.dto';
 import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
+import {
+  KANBAN_COLUMN_DB_STATUSES,
+  parseKanbanColumnKey,
+} from './kanban-column';
 
 const taskListSelect = {
   id: true,
@@ -351,14 +355,31 @@ export class TasksService {
       sortDir?: string;
       forGantt?: string;
       kanban?: string;
+      kanbanColumn?: string;
       stalePreset?: string;
     },
   ) {
     await assertProjectAccess(this.prisma, userId, role, q.projectId);
     const forGantt = q.forGantt === '1' || q.forGantt === 'true';
     const kanbanBulk = q.kanban === '1' || q.kanban === 'true';
+    const kanbanColumnRaw = (q.kanbanColumn ?? '').trim();
+    if (kanbanBulk && kanbanColumnRaw.length > 0) {
+      if (!parseKanbanColumnKey(kanbanColumnRaw)) {
+        throw new BadRequestException('Invalid kanbanColumn query value');
+      }
+    }
+    const kanbanColumn =
+      kanbanBulk && kanbanColumnRaw.length > 0
+        ? parseKanbanColumnKey(kanbanColumnRaw)
+        : null;
+    const kanbanColumnMode = Boolean(kanbanColumn);
     let take: number;
-    if (forGantt || kanbanBulk) {
+    if (kanbanColumnMode) {
+      take = Math.min(
+        50,
+        Math.max(1, parseInt(q.take || '5', 10) || 5),
+      );
+    } else if (forGantt || kanbanBulk) {
       take = Math.min(
         2000,
         Math.max(1, parseInt(q.take || '2000', 10) || 2000),
@@ -379,9 +400,18 @@ export class TasksService {
       this.buildTaskWhere(qForWhere),
       forGantt,
     );
-    const where = q.stalePreset?.trim()
+    let where = q.stalePreset?.trim()
       ? this.mergeStalePresetIntoWhere(scopedWhere, q.stalePreset)
       : scopedWhere;
+
+    if (kanbanColumnMode && kanbanColumn) {
+      where = {
+        AND: [
+          where,
+          { status: { in: KANBAN_COLUMN_DB_STATUSES[kanbanColumn] } },
+        ],
+      };
+    }
 
     if (q.cursor) {
       const anchor = await this.prisma.task.findFirst({
@@ -437,8 +467,14 @@ export class TasksService {
     }
 
     const page = parseListPage(q.page);
-    const orderBy = this.buildTaskOrderBy(q.sortBy, q.sortDir);
-    const skip = kanbanBulk ? 0 : (page - 1) * take;
+    const orderBy = kanbanColumnMode
+      ? ([
+          { updatedAt: 'desc' },
+          { id: 'desc' },
+        ] as Prisma.TaskOrderByWithRelationInput[])
+      : this.buildTaskOrderBy(q.sortBy, q.sortDir);
+    const skip =
+      kanbanBulk && !kanbanColumnMode ? 0 : (page - 1) * take;
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.task.count({ where }),
       this.prisma.task.findMany({
@@ -454,10 +490,16 @@ export class TasksService {
       data,
       meta: {
         total,
-        page: kanbanBulk ? 1 : page,
+        page: kanbanBulk && !kanbanColumnMode ? 1 : page,
         take,
-        pages: kanbanBulk ? 1 : Math.ceil(total / take) || 1,
+        pages:
+          kanbanBulk && !kanbanColumnMode
+            ? 1
+            : Math.ceil(total / take) || 1,
         mode: 'offset' as const,
+        ...(kanbanColumnMode && kanbanColumn
+          ? { kanbanColumn }
+          : {}),
       },
     };
   }
@@ -484,15 +526,29 @@ export class TasksService {
       sortDir?: string;
       stalePreset?: string;
       kanban?: string;
+      kanbanColumn?: string;
     },
   ) {
     const kanbanBulk = q.kanban === '1' || q.kanban === 'true';
-    const take = kanbanBulk
-      ? Math.min(
-          2000,
-          Math.max(1, parseInt(q.take || '2000', 10) || 2000),
-        )
-      : parseListPageSize(q.take);
+    const kanbanColumnRaw = (q.kanbanColumn ?? '').trim();
+    if (kanbanBulk && kanbanColumnRaw.length > 0) {
+      if (!parseKanbanColumnKey(kanbanColumnRaw)) {
+        throw new BadRequestException('Invalid kanbanColumn query value');
+      }
+    }
+    const kanbanColumn =
+      kanbanBulk && kanbanColumnRaw.length > 0
+        ? parseKanbanColumnKey(kanbanColumnRaw)
+        : null;
+    const kanbanColumnMode = Boolean(kanbanColumn);
+    const take = kanbanColumnMode
+      ? Math.min(50, Math.max(1, parseInt(q.take || '5', 10) || 5))
+      : kanbanBulk
+        ? Math.min(
+            2000,
+            Math.max(1, parseInt(q.take || '2000', 10) || 2000),
+          )
+        : parseListPageSize(q.take);
     const page = parseListPage(q.page);
     const parsedStatuses = q.statuses
       ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
@@ -573,10 +629,25 @@ export class TasksService {
 
     where.deletedAt = null;
 
-    const whereFiltered = this.mergeStalePresetIntoWhere(where, q.stalePreset);
+    let whereFiltered = this.mergeStalePresetIntoWhere(where, q.stalePreset);
 
-    const orderBy = this.buildTaskOrderBy(q.sortBy, q.sortDir);
-    const skip = kanbanBulk ? 0 : (page - 1) * take;
+    if (kanbanColumnMode && kanbanColumn) {
+      whereFiltered = {
+        AND: [
+          whereFiltered,
+          { status: { in: KANBAN_COLUMN_DB_STATUSES[kanbanColumn] } },
+        ],
+      };
+    }
+
+    const orderBy = kanbanColumnMode
+      ? ([
+          { updatedAt: 'desc' },
+          { id: 'desc' },
+        ] as Prisma.TaskOrderByWithRelationInput[])
+      : this.buildTaskOrderBy(q.sortBy, q.sortDir);
+    const skip =
+      kanbanBulk && !kanbanColumnMode ? 0 : (page - 1) * take;
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.task.count({ where: whereFiltered }),
       this.prisma.task.findMany({
@@ -592,10 +663,16 @@ export class TasksService {
       data,
       meta: {
         total,
-        page: kanbanBulk ? 1 : page,
+        page: kanbanBulk && !kanbanColumnMode ? 1 : page,
         take,
-        pages: kanbanBulk ? 1 : Math.ceil(total / take) || 1,
+        pages:
+          kanbanBulk && !kanbanColumnMode
+            ? 1
+            : Math.ceil(total / take) || 1,
         mode: 'offset' as const,
+        ...(kanbanColumnMode && kanbanColumn
+          ? { kanbanColumn }
+          : {}),
       },
     };
   }

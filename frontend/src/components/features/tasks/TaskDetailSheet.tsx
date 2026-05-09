@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { uploadFile } from "@/lib/upload";
@@ -259,6 +259,8 @@ export function TaskDetailSheet({
   const [commentText, setCommentText] = useState("");
   const [commentPendingFiles, setCommentPendingFiles] = useState<File[]>([]);
   const [checkText, setCheckText] = useState("");
+  const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
+  const [editingChecklistText, setEditingChecklistText] = useState("");
   const [attBusy, setAttBusy] = useState(false);
   const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
 
@@ -298,6 +300,8 @@ export function TaskDetailSheet({
       setCommentText("");
       setCommentPendingFiles([]);
       setCheckText("");
+      setEditingChecklistId(null);
+      setEditingChecklistText("");
     }
     onOpenChange(next);
   }
@@ -367,6 +371,68 @@ export function TaskDetailSheet({
     onSuccess: () => { setCheckText(""); invalidateTask(); toast.success("Item checklist ditambahkan"); },
     onError: () => toast.error("Gagal menambah checklist"),
   });
+
+  const updateCheckText = useMutation({
+    mutationFn: async ({
+      checklistId,
+      text,
+    }: {
+      checklistId: string;
+      text: string;
+    }) => {
+      await api.patch(`/api/tasks/${taskId}/checklists/${checklistId}`, { text });
+    },
+    onSuccess: () => {
+      setEditingChecklistId(null);
+      setEditingChecklistText("");
+      invalidateTask();
+      toast.success("Item checklist diperbarui");
+    },
+    onError: () => toast.error("Gagal memperbarui checklist"),
+  });
+
+  const deleteCheck = useMutation({
+    mutationFn: async (checklistId: string) => {
+      await api.delete(`/api/tasks/${taskId}/checklists/${checklistId}`);
+    },
+    onSuccess: (_, checklistId) => {
+      setEditingChecklistId((id) => (id === checklistId ? null : id));
+      invalidateTask();
+      toast.success("Item checklist dihapus");
+    },
+    onError: () => toast.error("Gagal menghapus checklist"),
+  });
+
+  useEffect(() => {
+    if (!open) {
+      setEditingChecklistId(null);
+      setEditingChecklistText("");
+    }
+  }, [open]);
+
+  function startEditChecklist(c: { id: string; text: string }) {
+    setEditingChecklistId(c.id);
+    setEditingChecklistText(c.text);
+  }
+
+  function cancelEditChecklist() {
+    setEditingChecklistId(null);
+    setEditingChecklistText("");
+  }
+
+  function commitEditChecklist(originalText: string) {
+    const trimmed = editingChecklistText.trim();
+    if (!trimmed) {
+      toast.error("Teks checklist tidak boleh kosong");
+      return;
+    }
+    if (!taskId || !editingChecklistId) return;
+    if (trimmed === originalText) {
+      cancelEditChecklist();
+      return;
+    }
+    updateCheckText.mutate({ checklistId: editingChecklistId, text: trimmed });
+  }
 
   async function uploadAndAttach(files: File[]) {
     if (!taskId || attBusy) return;
@@ -665,14 +731,109 @@ export function TaskDetailSheet({
                   {t.checklists.length > 0 && (
                     <ul className="mb-3 space-y-2">
                       {t.checklists.map((c) => (
-                        <li key={c.id} className="flex items-start gap-2.5">
+                        <li key={c.id} className="flex items-start gap-2">
                           <Checkbox
                             checked={c.done}
-                            disabled={!canComment || toggleCheck.isPending}
-                            onCheckedChange={(v) => { if (canComment) toggleCheck.mutate({ checklistId: c.id, done: Boolean(v) }); }}
-                            className="mt-0.5"
+                            disabled={
+                              !canComment ||
+                              toggleCheck.isPending ||
+                              editingChecklistId === c.id ||
+                              updateCheckText.isPending
+                            }
+                            onCheckedChange={(v) => {
+                              if (
+                                canComment &&
+                                editingChecklistId !== c.id
+                              ) {
+                                toggleCheck.mutate({
+                                  checklistId: c.id,
+                                  done: Boolean(v),
+                                });
+                              }
+                            }}
+                            className="mt-0.5 shrink-0"
                           />
-                          <span className={cn("text-sm leading-snug", c.done && "text-zinc-400 line-through")}>{c.text}</span>
+                          {editingChecklistId === c.id ? (
+                            <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center">
+                              <Input
+                                value={editingChecklistText}
+                                onChange={(e) =>
+                                  setEditingChecklistText(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    commitEditChecklist(c.text);
+                                  }
+                                  if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    cancelEditChecklist();
+                                  }
+                                }}
+                                className="h-8 text-sm"
+                                autoFocus
+                              />
+                              <div className="flex shrink-0 gap-1">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-8"
+                                  disabled={updateCheckText.isPending}
+                                  onClick={() => commitEditChecklist(c.text)}
+                                >
+                                  Simpan
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8"
+                                  disabled={updateCheckText.isPending}
+                                  onClick={cancelEditChecklist}
+                                >
+                                  Batal
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <span
+                                className={cn(
+                                  "min-w-0 flex-1 text-sm leading-snug",
+                                  c.done &&
+                                    "text-zinc-400 line-through",
+                                )}
+                              >
+                                {c.text}
+                              </span>
+                              {canComment && (
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600"
+                                    aria-label="Edit item checklist"
+                                    disabled={
+                                      deleteCheck.isPending ||
+                                      updateCheckText.isPending ||
+                                      addCheck.isPending
+                                    }
+                                    onClick={() => startEditChecklist(c)}
+                                  >
+                                    <Pencil className="size-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="rounded p-1 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                                    aria-label="Hapus item checklist"
+                                    disabled={deleteCheck.isPending}
+                                    onClick={() => deleteCheck.mutate(c.id)}
+                                  >
+                                    <Trash2 className="size-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )}
                         </li>
                       ))}
                     </ul>
