@@ -3,6 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { marked } from "marked";
 import { api } from "@/lib/api/client";
+import {
+  personalNoteDraftKey,
+  safeClearDraft,
+  safeReadDraftJson,
+  safeWriteDraft,
+} from "@/lib/local-draft";
 import { useSession } from "@/lib/auth-client";
 import { formatRelativeTimeId } from "@/lib/format-relative-time";
 import { Button } from "@/components/ui/button";
@@ -37,6 +43,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -71,6 +78,35 @@ function toHtml(content: string): string {
   if (content.trimStart().startsWith("<")) return content;
   return marked.parse(content, { async: false }) as string;
 }
+
+/** Payload sent to PATCH /api/notes/:id */
+type NoteSaveBody = {
+  title: string;
+  content: string;
+  folderId: string | null;
+  pinned: boolean;
+  color?: string | null;
+  tags: string[];
+};
+
+function normalizeNoteTags(tags: string[]) {
+  return [...tags].map((t) => t.trim()).filter(Boolean).sort();
+}
+
+function stableNotePayloadString(p: NoteSaveBody): string {
+  return JSON.stringify({
+    title: p.title,
+    content: p.content,
+    folderId: p.folderId,
+    pinned: p.pinned,
+    color: p.color ?? null,
+    tags: normalizeNoteTags(p.tags),
+  });
+}
+
+const NOTE_AUTOSAVE_MS = 30_000;
+/** Tanpa perubahan lokal selama ini → autos ke server dijeda (hemat beban). */
+const NOTE_AUTOSAVE_IDLE_MS = 60_000;
 
 type FolderRow = { id: string; name: string; color: string | null };
 
@@ -222,9 +258,34 @@ export function NotesPageClient() {
   const [newFolderName, setNewFolderName] = useState("");
   const [shareUserId, setShareUserId] = useState("");
   const [sharePerm, setSharePerm] = useState<"VIEW" | "EDIT">("VIEW");
+  const [noteDraftOffer, setNoteDraftOffer] = useState<NoteSaveBody | null>(
+    null,
+  );
 
   const noteEditorRef = useRef<NoteEditorHandle>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
+  const lastSavedPayloadRef = useRef("");
+  const savePendingRef = useRef(false);
+  const saveNoteMutateRef = useRef<
+    ((p: NoteSaveBody & { silent?: boolean }) => void) | null
+  >(null);
+  const buildPayloadRef = useRef<() => NoteSaveBody>(() => ({
+    title: "",
+    content: "",
+    folderId: null,
+    pinned: false,
+    color: null,
+    tags: [],
+  }));
+  const lastLocalEditAtRef = useRef(Date.now());
+
+  const bumpNoteLocalEdit = useCallback(() => {
+    lastLocalEditAtRef.current = Date.now();
+  }, []);
+
+  useEffect(() => {
+    lastLocalEditAtRef.current = Date.now();
+  }, [openId]);
 
   const foldersQ = useQuery({
     queryKey: ["note-folders"],
@@ -380,24 +441,68 @@ export function NotesPageClient() {
   });
 
   const saveNoteM = useMutation({
-    mutationFn: async (payload: {
-      title: string;
-      content: string;
-      folderId: string | null;
-      pinned: boolean;
-      color?: string | null;
-      tags?: string[];
-    }) => {
-      if (!openId) return;
-      await api.patch(`/api/notes/${openId}`, payload);
+    mutationFn: async (payload: NoteSaveBody & { silent?: boolean }) => {
+      if (!openId) return null;
+      const { silent, ...body } = payload;
+      await api.patch(`/api/notes/${openId}`, body);
+      return { silent: !!silent, body, noteId: openId };
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["notes"] });
-      qc.invalidateQueries({ queryKey: ["note", openId] });
-      toast.success("Disimpan");
+    onSuccess: (result) => {
+      if (!result) return;
+      safeClearDraft(personalNoteDraftKey(result.noteId));
+      lastSavedPayloadRef.current = stableNotePayloadString(result.body);
+      const b = result.body;
+      if (result.silent) {
+        qc.setQueryData<NoteDetail | undefined>(
+          ["note", result.noteId],
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  title: b.title,
+                  content: b.content,
+                  folderId: b.folderId,
+                  pinned: b.pinned,
+                  color: b.color ?? null,
+                  tags: b.tags,
+                  updatedAt: new Date().toISOString(),
+                }
+              : old,
+        );
+        qc.setQueryData<NoteListItem[] | undefined>(["notes"], (old) =>
+          old?.map((row) =>
+            row.id === result.noteId
+              ? {
+                  ...row,
+                  title: b.title,
+                  folderId: b.folderId,
+                  pinned: b.pinned,
+                  color: b.color ?? null,
+                  tags: b.tags,
+                  updatedAt: new Date().toISOString(),
+                }
+              : row,
+          ),
+        );
+      } else {
+        qc.invalidateQueries({ queryKey: ["notes"] });
+        qc.invalidateQueries({ queryKey: ["note", openId] });
+        toast.success("Disimpan");
+      }
     },
-    onError: () => toast.error("Gagal menyimpan"),
+    onError: (_err, variables) =>
+      toast.error(
+        variables?.silent
+          ? "Autosave gagal — cadangan lokal di perangkat ini tetap tersimpan"
+          : "Gagal menyimpan",
+      ),
   });
+
+  saveNoteMutateRef.current = saveNoteM.mutate;
+
+  useEffect(() => {
+    savePendingRef.current = saveNoteM.isPending;
+  }, [saveNoteM.isPending]);
 
   const patchPinM = useMutation({
     mutationFn: async ({ id, pinned }: { id: string; pinned: boolean }) => {
@@ -447,6 +552,18 @@ export function NotesPageClient() {
   const myShare = n?.shares.find((s) => s.userId === userId);
   const canEdit = isOwner || myShare?.permission === "EDIT";
 
+  const serverBaselineStr = useMemo(() => {
+    if (!n || !openId || n.id !== openId) return "";
+    return stableNotePayloadString({
+      title: (n.title ?? "").trim() || "Tanpa judul",
+      content: toHtml(n.content ?? ""),
+      folderId: n.folderId,
+      pinned: n.pinned,
+      color: n.color ?? null,
+      tags: n.tags ?? [],
+    });
+  }, [n, openId]);
+
   const [editTitle, setEditTitle] = useState("");
   const [editFolderId, setEditFolderId] = useState<string | "">("");
   const [editPinned, setEditPinned] = useState(false);
@@ -465,11 +582,85 @@ export function NotesPageClient() {
     });
   }, [openId, detailQ.data]);
 
+  function buildSavePayload(): NoteSaveBody {
+    return {
+      title: editTitle.trim() || "Tanpa judul",
+      content: noteEditorRef.current?.getHTML() ?? "",
+      folderId: editFolderId ? editFolderId : null,
+      pinned: editPinned,
+      color: editColor || null,
+      tags: editTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    };
+  }
+  buildPayloadRef.current = buildSavePayload;
+
   const editorInitialContent = useMemo(
     () => toHtml(n?.content ?? ""),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [openId, n?.content],
   );
+
+  useEffect(() => {
+    if (!openId || !n || n.id !== openId || !serverBaselineStr) return;
+    lastSavedPayloadRef.current = serverBaselineStr;
+  }, [openId, n?.id, serverBaselineStr]);
+
+  useEffect(() => {
+    if (!openId || !n || n.id !== openId || !canEdit) {
+      setNoteDraftOffer(null);
+      return;
+    }
+    const raw =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem(personalNoteDraftKey(openId))
+        : null;
+    const parsed = safeReadDraftJson<{ payload?: NoteSaveBody; at?: number }>(
+      raw,
+    );
+    if (!parsed?.payload) {
+      setNoteDraftOffer(null);
+      return;
+    }
+    if (stableNotePayloadString(parsed.payload) === serverBaselineStr) {
+      setNoteDraftOffer(null);
+      return;
+    }
+    setNoteDraftOffer(parsed.payload);
+  }, [openId, n?.id, canEdit, serverBaselineStr]);
+
+  useEffect(() => {
+    if (!openId || !canEdit || tab !== "editor") return;
+    if (!n || n.id !== openId) return;
+    const key = personalNoteDraftKey(openId);
+    const id = window.setInterval(() => {
+      const payload = buildPayloadRef.current();
+      const cur = stableNotePayloadString(payload);
+      if (cur === lastSavedPayloadRef.current) return;
+      if (Date.now() - lastLocalEditAtRef.current > NOTE_AUTOSAVE_IDLE_MS)
+        return;
+      safeWriteDraft(key, { payload, at: Date.now() });
+      if (savePendingRef.current) return;
+      const run = saveNoteMutateRef.current;
+      if (run) run({ ...payload, silent: true });
+    }, NOTE_AUTOSAVE_MS);
+    return () => clearInterval(id);
+  }, [openId, n?.id, canEdit, tab]);
+
+  useEffect(() => {
+    if (!openId || !canEdit || tab !== "editor") return;
+    if (!n || n.id !== openId) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      const cur = stableNotePayloadString(buildPayloadRef.current());
+      if (cur === lastSavedPayloadRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [openId, n?.id, canEdit, tab]);
 
   function handleExportHtml() {
     const title = editTitle.trim() || "catatan";
@@ -816,7 +1007,10 @@ export function NotesPageClient() {
                           key={c.hex}
                           type="button"
                           title={c.label}
-                          onClick={() => setEditColor(c.hex)}
+                          onClick={() => {
+                            bumpNoteLocalEdit();
+                            setEditColor(c.hex);
+                          }}
                           className={cn(
                             "h-6 w-6 rounded-full border-2 shadow-sm transition-transform hover:scale-110",
                             editColor === c.hex
@@ -835,6 +1029,7 @@ export function NotesPageClient() {
                       className="gap-1"
                       onClick={() => {
                         if (!openId) return;
+                        bumpNoteLocalEdit();
                         patchPinM.mutate({
                           id: openId,
                           pinned: !editPinned,
@@ -860,15 +1055,8 @@ export function NotesPageClient() {
                       size="sm"
                       onClick={() =>
                         saveNoteM.mutate({
-                          title: editTitle.trim() || "Tanpa judul",
-                          content: noteEditorRef.current?.getHTML() ?? "",
-                          folderId: editFolderId ? editFolderId : null,
-                          pinned: editPinned,
-                          color: editColor || null,
-                          tags: editTags
-                            .split(",")
-                            .map((t) => t.trim())
-                            .filter(Boolean),
+                          ...buildSavePayload(),
+                          silent: false,
                         })
                       }
                       disabled={saveNoteM.isPending}
@@ -901,6 +1089,18 @@ export function NotesPageClient() {
                   <X className="h-4 w-4" />
                 </Button>
               </div>
+
+              {canEdit && tab === "editor" ? (
+                <div className="text-muted-foreground border-border border-b px-4 py-1.5 text-[10px] leading-snug md:px-5">
+                  Autosave ke server setiap {NOTE_AUTOSAVE_MS / 1000} detik jika
+                  ada perubahan belum tersimpan dan Anda mengedit lagi dalam{" "}
+                  {NOTE_AUTOSAVE_IDLE_MS / 60_000} menit terakhir; setelah{" "}
+                  {NOTE_AUTOSAVE_IDLE_MS / 60_000} menit tanpa perubahan,
+                  autosave dijeda sampai Anda mengedit lagi. Tombol
+                  &quot;Simpan&quot; selalu bekerja dan tidak mengatur ulang
+                  jadwal autosave. Cadangan lokal jika server gagal.
+                </div>
+              ) : null}
 
               {tab === "audit" ? (
                 <ScrollArea className="min-h-0 flex-1">
@@ -952,6 +1152,53 @@ export function NotesPageClient() {
               ) : (
                 /* Editor tab — always shown when not in audit */
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  {canEdit && noteDraftOffer && (
+                    <div className="border-border bg-amber-50/90 text-amber-950 flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
+                      <span className="min-w-0 flex-1 leading-snug">
+                        Ada cadangan lokal untuk catatan ini (misalnya saat
+                        server tidak tersedia).
+                      </span>
+                      <div className="flex shrink-0 gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 border-amber-300 bg-white text-xs"
+                          onClick={() => {
+                            const payload = noteDraftOffer;
+                            setEditTitle(payload.title);
+                            setEditFolderId(payload.folderId ?? "");
+                            setEditPinned(payload.pinned);
+                            setEditColor(payload.color ?? "#ffffff");
+                            setEditTags((payload.tags ?? []).join(", "));
+                            queueMicrotask(() =>
+                              noteEditorRef.current?.setContent(
+                                payload.content,
+                              ),
+                            );
+                            lastSavedPayloadRef.current = serverBaselineStr;
+                            safeClearDraft(personalNoteDraftKey(openId!));
+                            setNoteDraftOffer(null);
+                            bumpNoteLocalEdit();
+                          }}
+                        >
+                          Pulihkan
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs text-amber-950"
+                          onClick={() => {
+                            safeClearDraft(personalNoteDraftKey(openId!));
+                            setNoteDraftOffer(null);
+                          }}
+                        >
+                          Abaikan
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   {canEdit && (
                     <div className="bg-muted/20 border-border flex shrink-0 flex-wrap items-end gap-3 border-b px-3 py-2 md:px-4">
                       <div className="min-w-0 flex-[2] basis-[200px] space-y-0.5">
@@ -960,7 +1207,10 @@ export function NotesPageClient() {
                         </Label>
                         <Input
                           value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
+                          onChange={(e) => {
+                            bumpNoteLocalEdit();
+                            setEditTitle(e.target.value);
+                          }}
                           className="border-border h-9 text-base font-semibold shadow-none"
                           placeholder="Judul catatan"
                         />
@@ -971,7 +1221,10 @@ export function NotesPageClient() {
                         </Label>
                         <Input
                           value={editTags}
-                          onChange={(e) => setEditTags(e.target.value)}
+                          onChange={(e) => {
+                            bumpNoteLocalEdit();
+                            setEditTags(e.target.value);
+                          }}
                           className="border-border h-9 shadow-none"
                           placeholder="koma, pisahkan"
                         />
@@ -987,11 +1240,12 @@ export function NotesPageClient() {
                                 ? "__none__"
                                 : editFolderId
                             }
-                            onValueChange={(v) =>
+                            onValueChange={(v) => {
+                              bumpNoteLocalEdit();
                               setEditFolderId(
                                 !v || v === "__none__" ? "" : (v ?? ""),
-                              )
-                            }
+                              );
+                            }}
                             disabled={!foldersQ.isFetched}
                             items={noteFolderSelectItems}
                           >
@@ -1031,6 +1285,7 @@ export function NotesPageClient() {
                     ref={noteEditorRef}
                     initialContent={editorInitialContent}
                     editable={canEdit}
+                    onDocChange={canEdit ? bumpNoteLocalEdit : undefined}
                     ownerLine={
                       <span className="text-muted-foreground">
                         Pemilik: {n.owner.name}

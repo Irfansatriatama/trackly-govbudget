@@ -267,6 +267,9 @@ export class MeetingsService {
     if (session.role === 'viewer' || session.role === 'client') {
       throw new ForbiddenException();
     }
+    if (typeof body?.content !== 'string') {
+      throw new BadRequestException('content must be a string');
+    }
     return this.prisma.meeting.update({
       where: { id },
       data: {

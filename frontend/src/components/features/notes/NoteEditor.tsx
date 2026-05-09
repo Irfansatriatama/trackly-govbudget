@@ -4,6 +4,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useRef,
 } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -79,11 +80,16 @@ export const NoteEditor = forwardRef<
     editable?: boolean;
     placeholder?: string;
     ownerLine?: React.ReactNode;
+    /** Dipanggil saat isi dokumen berubah (ketikan/format); tidak dipanggil untuk setContent(emitUpdate:false). */
+    onDocChange?: () => void;
   }
 >(function NoteEditor(
-  { initialContent, editable = true, placeholder, ownerLine },
+  { initialContent, editable = true, placeholder, ownerLine, onDocChange },
   ref,
 ) {
+  const onDocChangeRef = useRef(onDocChange);
+  onDocChangeRef.current = onDocChange;
+
   const editor = useEditor({
     immediatelyRender: false,
     editable,
@@ -109,6 +115,10 @@ export const NoteEditor = forwardRef<
       }),
     ],
     content: initialContent || "",
+    onUpdate: ({ transaction }) => {
+      if (!transaction.docChanged) return;
+      onDocChangeRef.current?.();
+    },
     editorProps: {
       attributes: {
         class:

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Editor } from "@tiptap/core";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
@@ -23,6 +24,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
+import {
+  meetingNotulensiDraftKey,
+  safeClearDraft,
+  safeReadDraftJson,
+  safeWriteDraft,
+} from "@/lib/local-draft";
+
+const AUTOSAVE_MS = 30_000;
+/** Tanpa edit lokal selama ini → autosave ke server dijeda (hemat beban). */
+const AUTOSAVE_IDLE_MS = 60_000;
 
 // ─── Toolbar button ────────────────────────────────────────────────────────
 
@@ -64,15 +75,38 @@ function ToolbarBtn({
 // ─── Main editor component ─────────────────────────────────────────────────
 
 export function NotulensiEditor({
+  meetingId,
   initialContent,
   saving,
   onSave,
+  autosaveEnabled = true,
 }: {
-  /** HTML string — passed once when the meeting loads. */
+  meetingId: string;
+  /** HTML string — synced when the meeting loads or server copy updates. */
   initialContent: string;
   saving: boolean;
-  onSave: (html: string) => void;
+  onSave: (html: string, opts?: { silent?: boolean }) => void;
+  autosaveEnabled?: boolean;
 }) {
+  const baselineRef = useRef("");
+  const serverSnapshotRef = useRef(initialContent);
+  const editorRef = useRef<Editor | null>(null);
+  const onSaveRef = useRef(onSave);
+  const savingRef = useRef(saving);
+  const lastLocalEditAtRef = useRef(Date.now());
+  const [localDraftHtml, setLocalDraftHtml] = useState<string | null>(null);
+
+  onSaveRef.current = onSave;
+  savingRef.current = saving;
+
+  useEffect(() => {
+    serverSnapshotRef.current = initialContent;
+  }, [initialContent]);
+
+  useEffect(() => {
+    lastLocalEditAtRef.current = Date.now();
+  }, [meetingId]);
+
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
@@ -98,6 +132,10 @@ export function NotulensiEditor({
       }),
     ],
     content: initialContent || "",
+    onUpdate: ({ transaction }) => {
+      if (!transaction.docChanged) return;
+      lastLocalEditAtRef.current = Date.now();
+    },
     editorProps: {
       attributes: {
         class:
@@ -119,15 +157,67 @@ export function NotulensiEditor({
     },
   });
 
-  // Sync initialContent when meeting id changes (navigating between meetings)
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
+
+  // Sync server HTML and baseline (meeting change or cache update after save)
   useEffect(() => {
     if (!editor) return;
     const current = editor.getHTML();
     if (current !== initialContent) {
       editor.commands.setContent(initialContent || "", { emitUpdate: false });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialContent]);
+    baselineRef.current = editor.getHTML();
+  }, [initialContent, editor, meetingId]);
+
+  // Local draft recovery (e.g. after failed sync)
+  useEffect(() => {
+    if (!meetingId || !autosaveEnabled) {
+      setLocalDraftHtml(null);
+      return;
+    }
+    const key = meetingNotulensiDraftKey(meetingId);
+    const parsed = safeReadDraftJson<{ html?: string }>(
+      typeof localStorage !== "undefined" ? localStorage.getItem(key) : null,
+    );
+    if (!parsed?.html || parsed.html === initialContent) {
+      setLocalDraftHtml(null);
+      return;
+    }
+    setLocalDraftHtml(parsed.html);
+  }, [meetingId, autosaveEnabled, initialContent]);
+
+  // Interval autosave (+ local draft on dirty only). Deps deliberately exclude
+  // `editor` / saving state so manual "Simpan" does not reset the 30s clock.
+  useEffect(() => {
+    if (!autosaveEnabled || !meetingId) return;
+    const key = meetingNotulensiDraftKey(meetingId);
+    const tick = () => {
+      const ed = editorRef.current;
+      if (!ed) return;
+      const html = ed.getHTML();
+      if (html === baselineRef.current) return;
+      if (Date.now() - lastLocalEditAtRef.current > AUTOSAVE_IDLE_MS) return;
+      safeWriteDraft(key, { html, at: Date.now() });
+      if (savingRef.current) return;
+      onSaveRef.current(html, { silent: true });
+    };
+    const id = window.setInterval(tick, AUTOSAVE_MS);
+    return () => clearInterval(id);
+  }, [autosaveEnabled, meetingId]);
+
+  useEffect(() => {
+    if (!autosaveEnabled) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      const ed = editorRef.current;
+      if (!ed || ed.getHTML() === baselineRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [autosaveEnabled]);
 
   function setLink() {
     if (!editor) return;
@@ -148,6 +238,45 @@ export function NotulensiEditor({
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-md border border-zinc-200 bg-white shadow-sm">
+      {localDraftHtml ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-amber-200/80 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <span className="min-w-0 flex-1 leading-snug">
+            Ada cadangan lokal (misalnya saat server tidak tersedia). Anda bisa
+            memulihkannya ke editor.
+          </span>
+          <div className="flex shrink-0 gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 border-amber-300 bg-white text-xs"
+              onClick={() => {
+                editor.commands.setContent(localDraftHtml, {
+                  emitUpdate: false,
+                });
+                baselineRef.current = serverSnapshotRef.current;
+                safeClearDraft(meetingNotulensiDraftKey(meetingId));
+                setLocalDraftHtml(null);
+                lastLocalEditAtRef.current = Date.now();
+              }}
+            >
+              Pulihkan
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs text-amber-900"
+              onClick={() => {
+                safeClearDraft(meetingNotulensiDraftKey(meetingId));
+                setLocalDraftHtml(null);
+              }}
+            >
+              Abaikan
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {/* Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-zinc-200 bg-zinc-50 px-2 py-1.5">
         <ToolbarBtn
@@ -257,6 +386,14 @@ export function NotulensiEditor({
 
       {/* Footer: save button */}
       <div className="shrink-0 border-t border-zinc-100 bg-zinc-50/50 px-3 py-2">
+        <p className="mb-2 text-[10px] leading-snug text-zinc-500">
+          Autosave ke server setiap {AUTOSAVE_MS / 1000} detik jika ada perubahan
+          belum tersimpan dan Anda mengedit lagi dalam {AUTOSAVE_IDLE_MS / 60_000}{" "}
+          menit terakhir; setelah {AUTOSAVE_IDLE_MS / 60_000} menit tanpa
+          perubahan, autosave dijeda sampai Anda mengedit lagi. Tombol
+          &quot;Simpan notulensi&quot; selalu bekerja dan tidak mengatur ulang
+          jadwal autosave. Cadangan lokal jika server gagal.
+        </p>
         <Button
           type="button"
           size="sm"

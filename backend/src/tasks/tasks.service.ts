@@ -830,17 +830,27 @@ export class TasksService {
     if (!t) throw new NotFoundException();
     await assertProjectAccess(this.prisma, userId, role, t.projectId);
 
-    // Enrich with PM/client reporter user info
-    const [pmReporter, clientUser] = await Promise.all([
+    // Enrich with creator (task reporter), PM/client reporter user info
+    const [reporter, pmReporter, clientUser] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: t.reporterId },
+        select: { id: true, name: true, image: true },
+      }),
       t.pmReporterId
-        ? this.prisma.user.findUnique({ where: { id: t.pmReporterId }, select: { id: true, name: true } })
+        ? this.prisma.user.findUnique({
+            where: { id: t.pmReporterId },
+            select: { id: true, name: true, image: true },
+          })
         : null,
       t.clientUserId
-        ? this.prisma.user.findUnique({ where: { id: t.clientUserId }, select: { id: true, name: true } })
+        ? this.prisma.user.findUnique({
+            where: { id: t.clientUserId },
+            select: { id: true, name: true, image: true },
+          })
         : null,
     ]);
 
-    return { ...t, pmReporter, clientUser };
+    return { ...t, reporter, pmReporter, clientUser };
   }
 
   async update(

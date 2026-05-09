@@ -670,15 +670,25 @@ let TasksService = class TasksService {
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, t.projectId);
-        const [pmReporter, clientUser] = await Promise.all([
+        const [reporter, pmReporter, clientUser] = await Promise.all([
+            this.prisma.user.findUnique({
+                where: { id: t.reporterId },
+                select: { id: true, name: true, image: true },
+            }),
             t.pmReporterId
-                ? this.prisma.user.findUnique({ where: { id: t.pmReporterId }, select: { id: true, name: true } })
+                ? this.prisma.user.findUnique({
+                    where: { id: t.pmReporterId },
+                    select: { id: true, name: true, image: true },
+                })
                 : null,
             t.clientUserId
-                ? this.prisma.user.findUnique({ where: { id: t.clientUserId }, select: { id: true, name: true } })
+                ? this.prisma.user.findUnique({
+                    where: { id: t.clientUserId },
+                    select: { id: true, name: true, image: true },
+                })
                 : null,
         ]);
-        return { ...t, pmReporter, clientUser };
+        return { ...t, reporter, pmReporter, clientUser };
     }
     async update(session, id, dto) {
         const existing = await this.prisma.task.findFirst({

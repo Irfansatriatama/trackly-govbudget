@@ -36,6 +36,10 @@ import {
 } from "lucide-react";
 import { MeetingFormDialog } from "@/components/features/meetings/MeetingFormDialog";
 import { NotulensiEditor } from "@/components/features/meetings/NotulensiEditor";
+import {
+  meetingNotulensiDraftKey,
+  safeClearDraft,
+} from "@/lib/local-draft";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { api } from "@/lib/api/client";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
@@ -161,16 +165,37 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
   // ─── Mutations ──────────────────────────────────────────────────────────
 
   const saveNotes = useMutation({
-    mutationFn: async (html: string) => {
+    mutationFn: async ({
+      html,
+      silent,
+    }: {
+      html: string;
+      silent?: boolean;
+    }) => {
       await api.patch(`/api/meetings/${meetingId}/notulensi`, {
         content: html,
       });
+      return { html, silent: !!silent };
     },
-    onSuccess: async () => {
-      toast.success("Notulensi disimpan");
-      await qc.invalidateQueries({ queryKey: ["meeting", meetingId] });
+    onSuccess: async ({ html, silent }) => {
+      safeClearDraft(meetingNotulensiDraftKey(meetingId));
+      if (silent) {
+        qc.setQueryData(
+          ["meeting", meetingId],
+          (old: MeetingDetail | undefined) =>
+            old ? { ...old, notulensiContent: html } : old,
+        );
+      } else {
+        toast.success("Notulensi disimpan");
+        await qc.invalidateQueries({ queryKey: ["meeting", meetingId] });
+      }
     },
-    onError: () => toast.error("Gagal menyimpan notulensi"),
+    onError: (_err, variables) =>
+      toast.error(
+        variables?.silent
+          ? "Autosave notulensi gagal — cadangan lokal di perangkat ini tetap tersimpan"
+          : "Gagal menyimpan notulensi",
+      ),
   });
 
   const patchMeetingStatus = useMutation({
@@ -582,9 +607,12 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
                       className="absolute inset-0"
                     >
                       <NotulensiEditor
+                        meetingId={meetingId}
                         initialContent={m.notulensiContent ?? ""}
                         saving={saveNotes.isPending}
-                        onSave={(html) => saveNotes.mutate(html)}
+                        onSave={(html, opts) =>
+                          saveNotes.mutate({ html, silent: opts?.silent })
+                        }
                       />
                     </TabsContent>
 

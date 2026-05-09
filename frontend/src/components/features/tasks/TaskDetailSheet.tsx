@@ -77,11 +77,13 @@ export type TaskDetailPayload = {
   timeLogged: number | null;
   createdAt: string;
   updatedAt?: string;
+  reporterId: string;
   tags: string[];
   clientUserId: string | null;
   pmReporterId: string | null;
-  pmReporter: { id: string; name: string } | null;
-  clientUser: { id: string; name: string } | null;
+  pmReporter: { id: string; name: string; image: string | null } | null;
+  clientUser: { id: string; name: string; image: string | null } | null;
+  reporter: { id: string; name: string; image: string | null } | null;
   project: { id: string; code: string; name?: string };
   assignees: { user: { id: string; name: string; image: string | null } }[];
   attachments: {
@@ -1048,6 +1050,60 @@ export function TaskDetailSheet({
                   <p className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Tim</p>
                   <div className="space-y-3">
                     <div>
+                      <p className="mb-1.5 text-xs text-zinc-500">Dibuat oleh</p>
+                      {t.reporter ? (
+                        <div className="flex items-center gap-2">
+                          <Avatar className="size-6">
+                            {t.reporter.image ? (
+                              <AvatarImage src={t.reporter.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-[9px]">
+                              {t.reporter.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <span className="text-sm text-zinc-700">{t.reporter.name}</span>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-zinc-400">—</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs text-zinc-500">PM reporter</p>
+                      {t.pmReporter ? (
+                        <div className="flex items-center gap-2">
+                          <Avatar className="size-6">
+                            {t.pmReporter.image ? (
+                              <AvatarImage src={t.pmReporter.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-[9px]">
+                              {t.pmReporter.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <span className="text-sm text-zinc-700">{t.pmReporter.name}</span>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-zinc-400">—</p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-xs text-zinc-500">Client reporter</p>
+                      {t.clientUser ? (
+                        <div className="flex items-center gap-2">
+                          <Avatar className="size-6">
+                            {t.clientUser.image ? (
+                              <AvatarImage src={t.clientUser.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-[9px]">
+                              {t.clientUser.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <span className="text-sm text-zinc-700">{t.clientUser.name}</span>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-zinc-400">—</p>
+                      )}
+                    </div>
+                    <div>
                       <p className="mb-1.5 text-xs text-zinc-500">Dev Assignee</p>
                       {t.assignees.length === 0 ? (
                         <p className="text-sm text-zinc-400">—</p>
@@ -1065,28 +1121,6 @@ export function TaskDetailSheet({
                         </div>
                       )}
                     </div>
-                    {t.pmReporter && (
-                      <div>
-                        <p className="mb-1.5 text-xs text-zinc-500">PM Reporter</p>
-                        <div className="flex items-center gap-2">
-                          <Avatar className="size-6">
-                            <AvatarFallback className="text-[9px]">{t.pmReporter.name.slice(0, 2).toUpperCase()}</AvatarFallback>
-                          </Avatar>
-                          <span className="text-sm text-zinc-700">{t.pmReporter.name}</span>
-                        </div>
-                      </div>
-                    )}
-                    {t.clientUser && (
-                      <div>
-                        <p className="mb-1.5 text-xs text-zinc-500">Client Reporter</p>
-                        <div className="flex items-center gap-2">
-                          <Avatar className="size-6">
-                            <AvatarFallback className="text-[9px]">{t.clientUser.name.slice(0, 2).toUpperCase()}</AvatarFallback>
-                          </Avatar>
-                          <span className="text-sm text-zinc-700">{t.clientUser.name}</span>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
 
