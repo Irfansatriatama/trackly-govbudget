@@ -23,6 +23,7 @@ const comment_dto_1 = require("./dto/comment.dto");
 const checklist_dto_1 = require("./dto/checklist.dto");
 const log_time_dto_1 = require("./dto/log-time.dto");
 const dependency_dto_1 = require("./dto/dependency.dto");
+const attachment_dto_1 = require("./dto/attachment.dto");
 let TasksController = class TasksController {
     tasks;
     constructor(tasks) {
@@ -41,7 +42,7 @@ let TasksController = class TasksController {
             role: session.user.role,
         }, body);
     }
-    list(session, projectId, sprintId, status, statuses, priority, assigneeId, search, page, take, cursor, sortBy, sortDir, forGantt, kanban, kanbanColumn, tag, stalePreset) {
+    list(session, projectId, sprintId, status, statuses, priority, assigneeId, search, page, take, cursor, sortBy, sortDir, forGantt, kanban, kanbanColumn, tag, stalePreset, backlogTodoBand) {
         return this.tasks.list(session.user.id, session.user.role, {
             projectId,
             sprintId,
@@ -60,6 +61,7 @@ let TasksController = class TasksController {
             kanban,
             kanbanColumn,
             stalePreset,
+            backlogTodoBand,
         });
     }
     listMy(session, projectIds, dueFrom, dueTo, assigneeId, search, page, take, status, statuses, sortBy, sortDir, stalePreset, kanban, kanbanColumn) {
@@ -124,6 +126,15 @@ let TasksController = class TasksController {
             role: session.user.role,
         }, id, commentId);
     }
+    addChecklistGroup(session, id, dto) {
+        return this.tasks.addChecklistGroup({ id: session.user.id, role: session.user.role }, id, dto);
+    }
+    patchChecklistGroup(session, id, groupId, dto) {
+        return this.tasks.updateChecklistGroup({ id: session.user.id, role: session.user.role }, id, groupId, dto);
+    }
+    delChecklistGroup(session, id, groupId) {
+        return this.tasks.removeChecklistGroup({ id: session.user.id, role: session.user.role }, id, groupId);
+    }
     addCheck(session, id, dto) {
         return this.tasks.addChecklist({ id: session.user.id, role: session.user.role }, id, dto);
     }
@@ -138,6 +149,9 @@ let TasksController = class TasksController {
     }
     addAtt(session, id, body) {
         return this.tasks.addAttachment({ id: session.user.id, role: session.user.role }, id, body);
+    }
+    patchAtt(session, id, attachmentId, dto) {
+        return this.tasks.updateAttachment({ id: session.user.id, role: session.user.role }, id, attachmentId, dto);
     }
     delAtt(session, id, attachmentId) {
         return this.tasks.removeAttachment({ id: session.user.id, role: session.user.role }, id, attachmentId);
@@ -187,8 +201,9 @@ __decorate([
     __param(15, (0, common_1.Query)('kanbanColumn')),
     __param(16, (0, common_1.Query)('tag')),
     __param(17, (0, common_1.Query)('stalePreset')),
+    __param(18, (0, common_1.Query)('backlogTodoBand')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "list", null);
 __decorate([
@@ -269,7 +284,7 @@ __decorate([
     __param(2, (0, common_1.Param)('commentId')),
     __param(3, (0, common_1.Body)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String, comment_dto_1.TaskCommentDto]),
+    __metadata("design:paramtypes", [Object, String, String, comment_dto_1.UpdateTaskCommentDto]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "patchComment", null);
 __decorate([
@@ -281,6 +296,34 @@ __decorate([
     __metadata("design:paramtypes", [Object, String, String]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "delComment", null);
+__decorate([
+    (0, common_1.Post)(':id/checklist-groups'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, checklist_dto_1.CreateChecklistGroupDto]),
+    __metadata("design:returntype", void 0)
+], TasksController.prototype, "addChecklistGroup", null);
+__decorate([
+    (0, common_1.Patch)(':id/checklist-groups/:groupId'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Param)('groupId')),
+    __param(3, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, checklist_dto_1.UpdateChecklistGroupDto]),
+    __metadata("design:returntype", void 0)
+], TasksController.prototype, "patchChecklistGroup", null);
+__decorate([
+    (0, common_1.Delete)(':id/checklist-groups/:groupId'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Param)('groupId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:returntype", void 0)
+], TasksController.prototype, "delChecklistGroup", null);
 __decorate([
     (0, common_1.Post)(':id/checklists'),
     __param(0, (0, nestjs_better_auth_1.Session)()),
@@ -324,9 +367,19 @@ __decorate([
     __param(1, (0, common_1.Param)('id')),
     __param(2, (0, common_1.Body)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, Object]),
+    __metadata("design:paramtypes", [Object, String, attachment_dto_1.AddTaskAttachmentDto]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "addAtt", null);
+__decorate([
+    (0, common_1.Patch)(':id/attachments/:attachmentId'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Param)('attachmentId')),
+    __param(3, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, attachment_dto_1.PatchTaskAttachmentDto]),
+    __metadata("design:returntype", void 0)
+], TasksController.prototype, "patchAtt", null);
 __decorate([
     (0, common_1.Delete)(':id/attachments/:attachmentId'),
     __param(0, (0, nestjs_better_auth_1.Session)()),

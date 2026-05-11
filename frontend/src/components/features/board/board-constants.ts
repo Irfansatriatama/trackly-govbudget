@@ -33,15 +33,38 @@ const PARKING_SET = new Set<string>(
 );
 const ALL_BOARD = new Set<string>([...PIPELINE_SET, ...PARKING_SET]);
 
+/** Same token sets as backend `KANBAN_COLUMN_DB_STATUSES` (lowercase). */
+const STATUS_SYNONYMS: Record<BoardColumnStatus, string[]> = {
+  backlog: ["backlog"],
+  todo: ["todo", "to do", "to_do"],
+  in_progress: ["in_progress", "in progress"],
+  awaiting_approval: [
+    "awaiting_approval",
+    "awaiting approval",
+    "in_review",
+    "review",
+    "testing",
+  ],
+  on_check: ["on_check", "on check"],
+  need_revision: ["need_revision", "need revision"],
+  completed: ["completed", "done"],
+  on_hold: ["on_hold", "on hold", "blocked"],
+  cancelled: ["cancelled", "canceled"],
+};
+
 /** Map DB / legacy status into a board column (canonical column status). */
-export function statusToBoardColumn(status: string): BoardColumnStatus {
-  const s = status.toLowerCase();
+export function statusToBoardColumn(status: string | undefined | null): BoardColumnStatus {
+  const s = String(status ?? "").trim().toLowerCase();
+  if (!s) return "todo";
   if (ALL_BOARD.has(s)) return s as BoardColumnStatus;
-  // Legacy status mappings
-  if (s === "in_review" || s === "review" || s === "testing") return "awaiting_approval";
+  for (const [column, tokens] of Object.entries(STATUS_SYNONYMS) as [
+    BoardColumnStatus,
+    string[],
+  ][]) {
+    if (tokens.includes(s)) return column;
+  }
+  // Legacy status mappings (tokens not listed above)
   if (s === "done") return "completed";
-  if (s === "canceled") return "cancelled";
-  if (s === "blocked") return "on_hold";
   return "todo";
 }
 

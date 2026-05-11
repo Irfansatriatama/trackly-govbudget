@@ -16,13 +16,63 @@ exports.MeetingsController = void 0;
 const common_1 = require("@nestjs/common");
 const nestjs_better_auth_1 = require("@thallesp/nestjs-better-auth");
 const meetings_service_1 = require("./meetings.service");
+function meetingListFiltersFromQuery(raw) {
+    const orderNorm = raw.order === 'desc' ? 'desc' : 'asc';
+    const pastOnly = raw.past === '1' || raw.past === 'true';
+    const upcomingOnly = raw.upcoming === '1' || raw.upcoming === 'true';
+    const limit = raw.limit != null ? parseInt(raw.limit, 10) : undefined;
+    const offset = raw.offset != null ? parseInt(raw.offset, 10) : undefined;
+    return {
+        from: raw.from,
+        to: raw.to,
+        order: orderNorm,
+        search: raw.q,
+        statusCsv: raw.status,
+        type: raw.type,
+        projectId: raw.projectId,
+        pastOnly,
+        upcomingOnly,
+        limit: typeof limit === 'number' && !Number.isNaN(limit) ? limit : undefined,
+        offset: typeof offset === 'number' && !Number.isNaN(offset)
+            ? Math.max(0, offset)
+            : undefined,
+    };
+}
 let MeetingsController = class MeetingsController {
     meetings;
     constructor(meetings) {
         this.meetings = meetings;
     }
-    list(session, from, to) {
-        return this.meetings.list(session.user.id, session.user.role, from, to);
+    list(session, from, to, order, q, status, type, projectId, past, upcoming, limit, offset) {
+        const filters = meetingListFiltersFromQuery({
+            from,
+            to,
+            order,
+            q,
+            status,
+            type,
+            projectId,
+            past,
+            upcoming,
+            limit,
+            offset,
+        });
+        return this.meetings.list(session.user.id, session.user.role, filters);
+    }
+    listCount(session, from, to, q, status, type, projectId, past, upcoming) {
+        const filters = meetingListFiltersFromQuery({
+            from,
+            to,
+            q,
+            status,
+            type,
+            projectId,
+            past,
+            upcoming,
+        });
+        return this.meetings
+            .countList(session.user.id, session.user.role, filters)
+            .then((total) => ({ total }));
     }
     create(session, body) {
         return this.meetings.create({ id: session.user.id, name: session.user.name, role: session.user.role }, body);
@@ -86,10 +136,34 @@ __decorate([
     __param(0, (0, nestjs_better_auth_1.Session)()),
     __param(1, (0, common_1.Query)('from')),
     __param(2, (0, common_1.Query)('to')),
+    __param(3, (0, common_1.Query)('order')),
+    __param(4, (0, common_1.Query)('q')),
+    __param(5, (0, common_1.Query)('status')),
+    __param(6, (0, common_1.Query)('type')),
+    __param(7, (0, common_1.Query)('projectId')),
+    __param(8, (0, common_1.Query)('past')),
+    __param(9, (0, common_1.Query)('upcoming')),
+    __param(10, (0, common_1.Query)('limit')),
+    __param(11, (0, common_1.Query)('offset')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", void 0)
 ], MeetingsController.prototype, "list", null);
+__decorate([
+    (0, common_1.Get)('count'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Query)('from')),
+    __param(2, (0, common_1.Query)('to')),
+    __param(3, (0, common_1.Query)('q')),
+    __param(4, (0, common_1.Query)('status')),
+    __param(5, (0, common_1.Query)('type')),
+    __param(6, (0, common_1.Query)('projectId')),
+    __param(7, (0, common_1.Query)('past')),
+    __param(8, (0, common_1.Query)('upcoming')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String, String, String, String, String, String, String]),
+    __metadata("design:returntype", void 0)
+], MeetingsController.prototype, "listCount", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, nestjs_better_auth_1.Session)()),

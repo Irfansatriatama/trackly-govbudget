@@ -11,6 +11,8 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TasksService = void 0;
 const common_1 = require("@nestjs/common");
+const client_1 = require("@prisma/client");
+const node_crypto_1 = require("node:crypto");
 const task_types_1 = require("./task-types");
 const list_pagination_1 = require("../common/list-pagination");
 const prisma_service_1 = require("../prisma/prisma.service");
@@ -20,8 +22,37 @@ const project_access_1 = require("../lib/project-access");
 const task_developer_scope_1 = require("../lib/task-developer-scope");
 const project_progress_1 = require("../lib/project-progress");
 const kanban_column_1 = require("./kanban-column");
+function normalizeExternalTaskAttachmentUrl(raw) {
+    const t = raw.trim();
+    const withProto = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(t) ? t : `https://${t}`;
+    const u = new URL(withProto);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        throw new common_1.BadRequestException('Hanya URL http(s) yang diperbolehkan');
+    }
+    return u.toString();
+}
+function assertAndNormalizeTaskAttachmentUrl(url) {
+    const t = url.trim();
+    if (!t)
+        throw new common_1.BadRequestException('URL wajib diisi');
+    if (t.startsWith('/')) {
+        if (!t.startsWith('/uploads/')) {
+            throw new common_1.BadRequestException('Path lampiran tidak valid');
+        }
+        return t;
+    }
+    try {
+        return normalizeExternalTaskAttachmentUrl(t);
+    }
+    catch (e) {
+        if (e instanceof common_1.BadRequestException)
+            throw e;
+        throw new common_1.BadRequestException('URL tidak valid');
+    }
+}
 const taskListSelect = {
     id: true,
+    shareToken: true,
     taskNumber: true,
     title: true,
     status: true,
@@ -59,10 +90,16 @@ const taskListSelect = {
     _count: {
         select: {
             comments: { where: { deletedAt: null } },
-            checklists: { where: { deletedAt: null } },
+            checklistItems: { where: { deletedAt: null } },
         },
     },
-    dependsOn: { select: { dependsOnId: true } },
+    dependsOn: {
+        where: {
+            deletedAt: null,
+            dependsOn: { deletedAt: null },
+        },
+        select: { dependsOnId: true },
+    },
 };
 let TasksService = class TasksService {
     prisma;
@@ -100,15 +137,16 @@ let TasksService = class TasksService {
         if (!m)
             throw new common_1.ForbiddenException();
     }
-    async assertCollaborativeTaskMutation(session, taskId) {
-        if (session.role === 'viewer' || session.role === 'client') {
+    async assertCollaborativeTaskMutation(session, taskId, resolvedRole) {
+        const role = resolvedRole ?? session.role;
+        if (role === 'viewer' || role === 'client') {
             throw new common_1.ForbiddenException();
         }
-        if (session.role === 'developer') {
+        if (role === 'developer') {
             await this.assertDeveloperAssignee(taskId, session.id);
             return;
         }
-        this.assertPlanningMutableRole(session.role);
+        this.assertPlanningMutableRole(role);
     }
     assertDeveloperTaskPatchAllowed(dto) {
         const raw = dto;
@@ -125,6 +163,7 @@ let TasksService = class TasksService {
             'dueDate',
             'tags',
             'assigneeIds',
+            'dependsOnIds',
             'clientUserId',
             'pmReporterId',
         ];
@@ -137,15 +176,113 @@ let TasksService = class TasksService {
             throw new common_1.BadRequestException('Tidak ada field yang boleh diubah');
         }
     }
-    buildTaskWhere(q) {
+    async resolveDependsOnLookupKeysInProject(projectId, lookupKeys) {
+        const uniqueInputs = [...new Set(lookupKeys)];
+        const out = [];
+        for (const key of uniqueInputs) {
+            const row = await this.prisma.task.findFirst({
+                where: {
+                    deletedAt: null,
+                    projectId,
+                    OR: [{ id: key }, { shareToken: key }],
+                },
+                select: { id: true },
+            });
+            if (!row) {
+                throw new common_1.BadRequestException('Dependensi tidak valid atau task terkait telah dihapus');
+            }
+            out.push(row.id);
+        }
+        return [...new Set(out)];
+    }
+    async replaceTaskDependencies(tx, params) {
+        const { taskId, projectId, dependsOnTaskIds } = params;
+        const unique = [...new Set(dependsOnTaskIds)];
+        if (unique.includes(taskId)) {
+            throw new common_1.BadRequestException('Task tidak boleh bergantung pada dirinya sendiri');
+        }
+        if (unique.length > 0) {
+            const n = await tx.task.count({
+                where: {
+                    id: { in: unique },
+                    projectId,
+                    deletedAt: null,
+                },
+            });
+            if (n !== unique.length) {
+                throw new common_1.BadRequestException('Dependensi tidak valid atau task terkait telah dihapus');
+            }
+        }
+        const removedAt = new Date();
+        if (unique.length === 0) {
+            await tx.taskDependency.updateMany({
+                where: { taskId, deletedAt: null },
+                data: { deletedAt: removedAt },
+            });
+        }
+        else {
+            await tx.taskDependency.updateMany({
+                where: {
+                    taskId,
+                    deletedAt: null,
+                    dependsOnId: { notIn: unique },
+                },
+                data: { deletedAt: removedAt },
+            });
+        }
+        for (const depId of unique) {
+            const ex = await tx.taskDependency.findFirst({
+                where: { taskId, dependsOnId: depId },
+            });
+            if (ex) {
+                await tx.taskDependency.update({
+                    where: { id: ex.id },
+                    data: { deletedAt: null, type: 'blocks' },
+                });
+            }
+            else {
+                await tx.taskDependency.create({
+                    data: {
+                        taskId,
+                        dependsOnId: depId,
+                        type: 'blocks',
+                    },
+                });
+            }
+        }
+    }
+    buildTaskWhere(q, opts) {
         const where = { projectId: q.projectId, deletedAt: null };
         if (q.sprintId)
             where.sprintId = q.sprintId;
+        if (opts?.backlogTodoPlanning) {
+            if (q.priority)
+                where.priority = q.priority;
+            if (q.assigneeId) {
+                where.assignees = { some: { userId: q.assigneeId } };
+            }
+            if (q.tag?.trim()) {
+                where.tags = { has: q.tag.trim() };
+            }
+            if (q.search) {
+                where.title = { contains: q.search, mode: 'insensitive' };
+            }
+            return {
+                ...where,
+                OR: [
+                    (0, kanban_column_1.prismaWhereStatusMatchesKanbanColumn)('backlog'),
+                    (0, kanban_column_1.prismaWhereStatusMatchesKanbanColumn)('todo'),
+                ],
+            };
+        }
         if (q.statuses?.length) {
-            where.status = { in: q.statuses };
+            where.status = { in: q.statuses, mode: client_1.Prisma.QueryMode.insensitive };
         }
         else if (q.status) {
-            where.status = q.status;
+            where.status = {
+                equals: q.status,
+                mode: client_1.Prisma.QueryMode.insensitive,
+            };
         }
         if (q.priority)
             where.priority = q.priority;
@@ -175,7 +312,10 @@ let TasksService = class TasksService {
         if (!p || p === 'none')
             return where;
         const active = {
-            status: { notIn: ['completed', 'cancelled', 'done'] },
+            status: {
+                notIn: ['completed', 'cancelled', 'canceled', 'done'],
+                mode: client_1.Prisma.QueryMode.insensitive,
+            },
         };
         const now = new Date();
         if (p === 'open_30d') {
@@ -268,7 +408,8 @@ let TasksService = class TasksService {
         }));
     }
     async list(userId, role, q) {
-        await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, q.projectId);
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, q.projectId);
+        const backlogTodoPlanning = q.backlogTodoBand === '1' || q.backlogTodoBand === 'true';
         const forGantt = q.forGantt === '1' || q.forGantt === 'true';
         const kanbanBulk = q.kanban === '1' || q.kanban === 'true';
         const kanbanColumnRaw = (q.kanbanColumn ?? '').trim();
@@ -291,22 +432,27 @@ let TasksService = class TasksService {
         else {
             take = (0, list_pagination_1.parseListPageSize)(q.take);
         }
-        const parsedStatuses = q.statuses
-            ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
-            : undefined;
-        const qForWhere = forGantt && role.toLowerCase() === 'developer'
-            ? { ...q, assigneeId: undefined, statuses: parsedStatuses }
+        const parsedStatuses = backlogTodoPlanning
+            ? undefined
+            : q.statuses
+                ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
+                : undefined;
+        const qForWhere = forGantt && effectiveRole === 'developer'
+            ? {
+                ...q,
+                assigneeId: undefined,
+                statuses: parsedStatuses,
+            }
             : { ...q, statuses: parsedStatuses };
-        const scopedWhere = this.scopeTaskWhereForRole(role, userId, this.buildTaskWhere(qForWhere), forGantt);
+        const scopedWhere = this.scopeTaskWhereForRole(effectiveRole, userId, this.buildTaskWhere(qForWhere, {
+            backlogTodoPlanning,
+        }), forGantt);
         let where = q.stalePreset?.trim()
             ? this.mergeStalePresetIntoWhere(scopedWhere, q.stalePreset)
             : scopedWhere;
         if (kanbanColumnMode && kanbanColumn) {
             where = {
-                AND: [
-                    where,
-                    { status: { in: kanban_column_1.KANBAN_COLUMN_DB_STATUSES[kanbanColumn] } },
-                ],
+                AND: [where, (0, kanban_column_1.prismaWhereStatusMatchesKanbanColumn)(kanbanColumn)],
             };
         }
         if (q.cursor) {
@@ -417,8 +563,9 @@ let TasksService = class TasksService {
         const parsedStatuses = q.statuses
             ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
             : undefined;
+        const effectiveRole = await (0, project_access_1.resolveEffectiveRole)(this.prisma, userId, role);
         let projectIn = null;
-        if (role !== 'admin') {
+        if (effectiveRole !== 'admin') {
             const memberships = await this.prisma.projectMember.findMany({
                 where: { userId },
                 select: { projectId: true },
@@ -449,10 +596,16 @@ let TasksService = class TasksService {
             where.projectId = { in: projectIn };
         }
         if (parsedStatuses?.length) {
-            where.status = { in: parsedStatuses };
+            where.status = {
+                in: parsedStatuses,
+                mode: client_1.Prisma.QueryMode.insensitive,
+            };
         }
         else if (q.status) {
-            where.status = q.status;
+            where.status = {
+                equals: q.status,
+                mode: client_1.Prisma.QueryMode.insensitive,
+            };
         }
         if (q.search?.trim()) {
             where.title = { contains: q.search.trim(), mode: 'insensitive' };
@@ -475,8 +628,10 @@ let TasksService = class TasksService {
                 where.dueDate = due;
             }
         }
-        const adminAssignee = role === 'admin' && q.assigneeId?.trim() ? q.assigneeId.trim() : null;
-        if (role !== 'admin' || adminAssignee) {
+        const adminAssignee = effectiveRole === 'admin' && q.assigneeId?.trim()
+            ? q.assigneeId.trim()
+            : null;
+        if (effectiveRole !== 'admin' || adminAssignee) {
             where.assignees = {
                 some: { userId: adminAssignee ?? userId },
             };
@@ -487,7 +642,7 @@ let TasksService = class TasksService {
             whereFiltered = {
                 AND: [
                     whereFiltered,
-                    { status: { in: kanban_column_1.KANBAN_COLUMN_DB_STATUSES[kanbanColumn] } },
+                    (0, kanban_column_1.prismaWhereStatusMatchesKanbanColumn)(kanbanColumn),
                 ],
             };
         }
@@ -536,6 +691,7 @@ let TasksService = class TasksService {
             const taskNumber = taskCount + 1;
             const t = await tx.task.create({
                 data: {
+                    shareToken: (0, node_crypto_1.randomUUID)(),
                     taskNumber,
                     projectId: dto.projectId,
                     title: dto.title,
@@ -562,36 +718,12 @@ let TasksService = class TasksService {
                 select: { id: true, title: true, projectId: true, status: true },
             });
             if (dto.dependsOnIds?.length) {
-                const n = await tx.task.count({
-                    where: {
-                        id: { in: dto.dependsOnIds },
-                        projectId: dto.projectId,
-                        deletedAt: null,
-                    },
+                const dependsOnTaskIds = await this.resolveDependsOnLookupKeysInProject(dto.projectId, dto.dependsOnIds);
+                await this.replaceTaskDependencies(tx, {
+                    taskId: t.id,
+                    projectId: dto.projectId,
+                    dependsOnTaskIds,
                 });
-                if (n !== dto.dependsOnIds.length) {
-                    throw new common_1.BadRequestException('Dependensi tidak valid atau task terkait telah dihapus');
-                }
-                for (const depId of dto.dependsOnIds) {
-                    const ex = await tx.taskDependency.findFirst({
-                        where: { taskId: t.id, dependsOnId: depId },
-                    });
-                    if (ex) {
-                        await tx.taskDependency.update({
-                            where: { id: ex.id },
-                            data: { deletedAt: null, type: 'blocks' },
-                        });
-                    }
-                    else {
-                        await tx.taskDependency.create({
-                            data: {
-                                taskId: t.id,
-                                dependsOnId: depId,
-                                type: 'blocks',
-                            },
-                        });
-                    }
-                }
             }
             await this.activityLog.log(tx, {
                 projectId: t.projectId,
@@ -620,11 +752,40 @@ let TasksService = class TasksService {
             return t;
         });
     }
+    async ensureTaskShareToken(taskId) {
+        const cur = await this.prisma.task.findUnique({
+            where: { id: taskId },
+            select: { shareToken: true },
+        });
+        if (cur?.shareToken)
+            return cur.shareToken;
+        for (let attempt = 0; attempt < 8; attempt++) {
+            const token = (0, node_crypto_1.randomUUID)();
+            const updated = await this.prisma.task.updateMany({
+                where: { id: taskId, shareToken: null },
+                data: { shareToken: token },
+            });
+            if (updated.count > 0)
+                return token;
+            const again = await this.prisma.task.findUnique({
+                where: { id: taskId },
+                select: { shareToken: true },
+            });
+            if (again?.shareToken)
+                return again.shareToken;
+        }
+        throw new common_1.ServiceUnavailableException('Could not allocate task share token');
+    }
     async getById(userId, role, id) {
+        const lookupKey = id.trim();
         const t = await this.prisma.task.findFirst({
-            where: { id, deletedAt: null },
+            where: {
+                deletedAt: null,
+                OR: [{ id: lookupKey }, { shareToken: lookupKey }],
+            },
             select: {
                 id: true,
+                shareToken: true,
                 taskNumber: true,
                 projectId: true,
                 title: true,
@@ -651,9 +812,19 @@ let TasksService = class TasksService {
                     select: { user: { select: { id: true, name: true, image: true } } },
                 },
                 attachments: { where: { deletedAt: null } },
-                checklists: {
+                checklistGroups: {
                     where: { deletedAt: null },
                     orderBy: { order: 'asc' },
+                    select: {
+                        id: true,
+                        title: true,
+                        order: true,
+                        items: {
+                            where: { deletedAt: null },
+                            orderBy: { order: 'asc' },
+                            select: { id: true, text: true, done: true, order: true },
+                        },
+                    },
                 },
                 dependsOn: {
                     where: { deletedAt: null, dependsOn: { deletedAt: null } },
@@ -670,6 +841,7 @@ let TasksService = class TasksService {
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, t.projectId);
+        const shareToken = t.shareToken ?? (await this.ensureTaskShareToken(t.id));
         const [reporter, pmReporter, clientUser] = await Promise.all([
             this.prisma.user.findUnique({
                 where: { id: t.reporterId },
@@ -688,12 +860,17 @@ let TasksService = class TasksService {
                 })
                 : null,
         ]);
-        return { ...t, reporter, pmReporter, clientUser };
+        return { ...t, shareToken, reporter, pmReporter, clientUser };
     }
     async update(session, id, dto) {
+        const lookupKey = id.trim();
         const existing = await this.prisma.task.findFirst({
-            where: { id, deletedAt: null },
+            where: {
+                deletedAt: null,
+                OR: [{ id: lookupKey }, { shareToken: lookupKey }],
+            },
             select: {
+                id: true,
                 projectId: true,
                 title: true,
                 status: true,
@@ -710,46 +887,67 @@ let TasksService = class TasksService {
                 clientUserId: true,
                 pmReporterId: true,
                 assignees: { select: { userId: true } },
+                dependsOn: {
+                    where: { deletedAt: null, dependsOn: { deletedAt: null } },
+                    select: { dependsOnId: true },
+                },
             },
         });
         if (!existing)
             throw new common_1.NotFoundException();
+        const internalTaskId = existing.id;
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, existing.projectId);
         if (session.role === 'developer') {
-            await this.assertDeveloperAssignee(id, session.id);
+            await this.assertDeveloperAssignee(internalTaskId, session.id);
             this.assertDeveloperTaskPatchAllowed(dto);
         }
         else {
             this.assertPlanningMutableRole(session.role);
         }
+        let resolvedDependsOnTaskIds;
+        if (dto.dependsOnIds !== undefined) {
+            resolvedDependsOnTaskIds = await this.resolveDependsOnLookupKeysInProject(existing.projectId, dto.dependsOnIds);
+        }
         const progressStatuses = ['in_progress', 'awaiting_approval', 'on_check', 'need_revision', 'completed'];
-        if (dto.status && progressStatuses.includes(dto.status) && existing.status !== dto.status) {
-            const deps = await this.prisma.taskDependency.findMany({
-                where: {
-                    taskId: id,
-                    deletedAt: null,
-                    dependsOn: { deletedAt: null },
-                },
-                include: { dependsOn: { select: { title: true, status: true } } },
-            });
-            const blockers = deps.filter((d) => !['completed', 'done'].includes(d.dependsOn.status));
-            if (blockers.length > 0) {
-                const titles = blockers.map((d) => `"${d.dependsOn.title}"`).join(', ');
-                throw new common_1.BadRequestException(`Task ini diblokir oleh: ${titles}. Selesaikan dependensi terlebih dahulu.`);
+        if (dto.status &&
+            progressStatuses.includes(dto.status) &&
+            (0, kanban_column_1.taskStatusToKanbanColumn)(existing.status) !== (0, kanban_column_1.taskStatusToKanbanColumn)(dto.status)) {
+            const depIdsForBlockerCheck = resolvedDependsOnTaskIds ??
+                existing.dependsOn.map((d) => d.dependsOnId);
+            if (depIdsForBlockerCheck.length > 0) {
+                const depTasks = await this.prisma.task.findMany({
+                    where: { id: { in: depIdsForBlockerCheck }, deletedAt: null },
+                    select: { title: true, status: true },
+                });
+                const blockers = depTasks.filter((tk) => !['completed', 'done'].includes(tk.status));
+                if (blockers.length > 0) {
+                    const titles = blockers.map((d) => `"${d.title}"`).join(', ');
+                    throw new common_1.BadRequestException(`Task ini diblokir oleh: ${titles}. Selesaikan dependensi terlebih dahulu.`);
+                }
             }
         }
         return this.prisma.$transaction(async (tx) => {
             if (dto.assigneeIds !== undefined) {
                 await this.assertAssigneesInProject(tx, existing.projectId, dto.assigneeIds);
-                await tx.taskAssignee.deleteMany({ where: { taskId: id } });
+                await tx.taskAssignee.deleteMany({ where: { taskId: internalTaskId } });
                 if (dto.assigneeIds.length) {
                     await tx.taskAssignee.createMany({
-                        data: dto.assigneeIds.map((userId) => ({ taskId: id, userId })),
+                        data: dto.assigneeIds.map((userId) => ({
+                            taskId: internalTaskId,
+                            userId,
+                        })),
                     });
                 }
             }
+            if (dto.dependsOnIds !== undefined && resolvedDependsOnTaskIds) {
+                await this.replaceTaskDependencies(tx, {
+                    taskId: internalTaskId,
+                    projectId: existing.projectId,
+                    dependsOnTaskIds: resolvedDependsOnTaskIds,
+                });
+            }
             const t = await tx.task.update({
-                where: { id },
+                where: { id: internalTaskId },
                 data: {
                     title: dto.title,
                     description: dto.description,
@@ -863,6 +1061,16 @@ let TasksService = class TasksService {
                     };
                 }
             }
+            if (dto.dependsOnIds !== undefined && resolvedDependsOnTaskIds) {
+                const beforeDepIds = existing.dependsOn.map((d) => d.dependsOnId);
+                const afterDepIds = resolvedDependsOnTaskIds;
+                if (sortedIds(beforeDepIds) !== sortedIds(afterDepIds)) {
+                    changedFields.dependsOnIds = {
+                        before: beforeDepIds,
+                        after: afterDepIds,
+                    };
+                }
+            }
             if (dto.clientUserId !== undefined &&
                 dto.clientUserId !== existing.clientUserId) {
                 changedFields.clientUserId = {
@@ -893,16 +1101,21 @@ let TasksService = class TasksService {
         });
     }
     async remove(session, id) {
+        const lookupKey = id.trim();
         const existing = await this.prisma.task.findFirst({
-            where: { id, deletedAt: null },
-            select: { projectId: true, title: true },
+            where: {
+                deletedAt: null,
+                OR: [{ id: lookupKey }, { shareToken: lookupKey }],
+            },
+            select: { id: true, projectId: true, title: true },
         });
         if (!existing)
             throw new common_1.NotFoundException();
+        const internalTaskId = existing.id;
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, existing.projectId);
         this.assertPlanningMutableRole(session.role);
         await this.prisma.$transaction(async (tx) => {
-            const subtreeIds = await this.collectActiveSubtreeIds(tx, id);
+            const subtreeIds = await this.collectActiveSubtreeIds(tx, internalTaskId);
             if (subtreeIds.length === 0)
                 return;
             const rows = await tx.task.findMany({
@@ -925,7 +1138,7 @@ let TasksService = class TasksService {
             await this.activityLog.log(tx, {
                 projectId: existing.projectId,
                 entityType: 'task',
-                entityId: id,
+                entityId: internalTaskId,
                 entityName: existing.title,
                 action: 'deleted',
                 actor: this.actor(session),
@@ -1046,10 +1259,10 @@ let TasksService = class TasksService {
         return { ok: true, updated: body.ids.length };
     }
     async exportCsv(userId, role, projectId) {
-        await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
-        if (role === 'viewer' ||
-            role === 'client' ||
-            role === 'developer') {
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, projectId);
+        if (effectiveRole === 'viewer' ||
+            effectiveRole === 'client' ||
+            effectiveRole === 'developer') {
             throw new common_1.ForbiddenException();
         }
         const rows = await this.prisma.task.findMany({
@@ -1088,15 +1301,24 @@ let TasksService = class TasksService {
         ];
         return lines.join('\n');
     }
-    async addComment(session, taskId, dto) {
-        const t = await this.prisma.task.findFirst({
-            where: { id: taskId, deletedAt: null },
-            select: { projectId: true },
+    async resolveTaskForScopedRoutes(lookupKey) {
+        const key = lookupKey.trim();
+        if (!key)
+            return null;
+        return this.prisma.task.findFirst({
+            where: {
+                deletedAt: null,
+                OR: [{ id: key }, { shareToken: key }],
+            },
+            select: { id: true, projectId: true },
         });
+    }
+    async addComment(session, taskLookup, dto) {
+        const t = await this.resolveTaskForScopedRoutes(taskLookup);
         if (!t)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
+        await this.assertCollaborativeTaskMutation(session, t.id, effectiveRole);
         const text = (dto.content ?? '').trim();
         const attIn = dto.attachments ?? [];
         if (!text && attIn.length === 0) {
@@ -1104,7 +1326,7 @@ let TasksService = class TasksService {
         }
         return this.prisma.taskComment.create({
             data: {
-                taskId,
+                taskId: t.id,
                 authorId: session.id,
                 content: text,
                 ...(attIn.length > 0
@@ -1124,6 +1346,7 @@ let TasksService = class TasksService {
                 id: true,
                 content: true,
                 createdAt: true,
+                editedAt: true,
                 authorId: true,
                 attachments: {
                     orderBy: { createdAt: 'asc' },
@@ -1139,21 +1362,19 @@ let TasksService = class TasksService {
             },
         });
     }
-    async listComments(userId, role, taskId) {
-        const t = await this.prisma.task.findFirst({
-            where: { id: taskId, deletedAt: null },
-            select: { projectId: true },
-        });
+    async listComments(userId, role, taskLookup) {
+        const t = await this.resolveTaskForScopedRoutes(taskLookup);
         if (!t)
             throw new common_1.NotFoundException();
         await (0, project_access_1.assertProjectAccess)(this.prisma, userId, role, t.projectId);
         const comments = await this.prisma.taskComment.findMany({
-            where: { taskId, deletedAt: null },
+            where: { taskId: t.id, deletedAt: null },
             orderBy: { createdAt: 'asc' },
             select: {
                 id: true,
                 content: true,
                 createdAt: true,
+                editedAt: true,
                 authorId: true,
                 attachments: {
                     orderBy: { createdAt: 'asc' },
@@ -1184,34 +1405,80 @@ let TasksService = class TasksService {
             },
         }));
     }
-    async updateComment(session, taskId, commentId, dto) {
+    async updateComment(session, taskLookup, commentId, dto) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
         const c = await this.prisma.taskComment.findFirst({
             where: { id: commentId, taskId, deletedAt: null },
-            select: { taskId: true, authorId: true, task: { select: { projectId: true } } },
+            select: {
+                taskId: true,
+                authorId: true,
+                content: true,
+                task: { select: { projectId: true } },
+                _count: { select: { attachments: true } },
+            },
         });
         if (!c || c.taskId !== taskId)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, c.task.projectId);
-        if (session.role === 'viewer' || session.role === 'client') {
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, c.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        if (c.authorId !== session.id)
             throw new common_1.ForbiddenException();
+        const trimmed = (dto.content ?? '').trim();
+        if (!trimmed && c._count.attachments === 0) {
+            throw new common_1.BadRequestException('Komentar harus berisi teks atau setidaknya satu lampiran');
         }
-        if (session.role === 'developer') {
-            await this.assertDeveloperAssignee(taskId, session.id);
-            if (c.authorId !== session.id)
-                throw new common_1.ForbiddenException();
-        }
-        else {
-            this.assertPlanningMutableRole(session.role);
-            if (c.authorId !== session.id && session.role !== 'admin' && session.role !== 'pm') {
-                throw new common_1.ForbiddenException();
-            }
+        if (trimmed === (c.content ?? '').trim()) {
+            return this.prisma.taskComment.findFirst({
+                where: { id: commentId },
+                select: {
+                    id: true,
+                    content: true,
+                    createdAt: true,
+                    editedAt: true,
+                    authorId: true,
+                    attachments: {
+                        orderBy: { createdAt: 'asc' },
+                        select: {
+                            id: true,
+                            url: true,
+                            name: true,
+                            mimeType: true,
+                            size: true,
+                        },
+                    },
+                },
+            });
         }
         return this.prisma.taskComment.update({
             where: { id: commentId },
-            data: { content: dto.content },
+            data: { content: trimmed, editedAt: new Date() },
+            select: {
+                id: true,
+                content: true,
+                createdAt: true,
+                editedAt: true,
+                authorId: true,
+                attachments: {
+                    orderBy: { createdAt: 'asc' },
+                    select: {
+                        id: true,
+                        url: true,
+                        name: true,
+                        mimeType: true,
+                        size: true,
+                    },
+                },
+            },
         });
     }
-    async removeComment(session, taskId, commentId) {
+    async removeComment(session, taskLookup, commentId) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
         const c = await this.prisma.taskComment.findFirst({
             where: { id: commentId, taskId, deletedAt: null },
             select: {
@@ -1222,8 +1489,8 @@ let TasksService = class TasksService {
         });
         if (!c)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, c.task.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, c.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
         if (c.authorId !== session.id) {
             throw new common_1.ForbiddenException();
         }
@@ -1245,119 +1512,262 @@ let TasksService = class TasksService {
         });
         return { ok: true };
     }
-    async addChecklist(session, taskId, dto) {
-        const t = await this.prisma.task.findFirst({
-            where: { id: taskId, deletedAt: null },
-            select: { projectId: true },
-        });
+    async addChecklistGroup(session, taskLookup, dto) {
+        const t = await this.resolveTaskForScopedRoutes(taskLookup);
         if (!t)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
-        return this.prisma.taskChecklist.create({
+        const taskId = t.id;
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        const maxOrder = await this.prisma.taskChecklistGroup.aggregate({
+            where: { taskId, deletedAt: null },
+            _max: { order: true },
+        });
+        const order = dto.order ?? (maxOrder._max.order ?? -1) + 1;
+        const title = dto.title?.trim() ||
+            `Checklist ${(await this.prisma.taskChecklistGroup.count({ where: { taskId, deletedAt: null } })) + 1}`;
+        return this.prisma.taskChecklistGroup.create({
+            data: { taskId, title, order },
+        });
+    }
+    async updateChecklistGroup(session, taskLookup, groupId, dto) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
+        const row = await this.prisma.taskChecklistGroup.findFirst({
+            where: { id: groupId, taskId, deletedAt: null },
+            select: { task: { select: { projectId: true } } },
+        });
+        if (!row)
+            throw new common_1.NotFoundException();
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        if (dto.title === undefined && dto.order === undefined) {
+            throw new common_1.BadRequestException('Tidak ada field untuk diperbarui.');
+        }
+        return this.prisma.taskChecklistGroup.update({
+            where: { id: groupId },
             data: {
-                taskId,
-                text: dto.text,
-                order: dto.order ?? 0,
+                ...(dto.title !== undefined && { title: dto.title.trim() }),
+                ...(dto.order !== undefined && { order: dto.order }),
             },
         });
     }
-    async updateChecklist(session, taskId, checklistId, dto) {
-        const row = await this.prisma.taskChecklist.findFirst({
-            where: { id: checklistId, taskId, deletedAt: null },
-            select: { taskId: true, task: { select: { projectId: true } } },
-        });
-        if (!row || row.taskId !== taskId)
+    async removeChecklistGroup(session, taskLookup, groupId) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
-        return this.prisma.taskChecklist.update({
-            where: { id: checklistId },
-            data: dto,
+        const taskId = resolved.id;
+        const row = await this.prisma.taskChecklistGroup.findFirst({
+            where: { id: groupId, taskId, deletedAt: null },
+            select: { task: { select: { projectId: true } } },
+        });
+        if (!row)
+            throw new common_1.NotFoundException();
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        const now = new Date();
+        await this.prisma.$transaction([
+            this.prisma.taskChecklistGroup.update({
+                where: { id: groupId },
+                data: { deletedAt: now },
+            }),
+            this.prisma.taskChecklistItem.updateMany({
+                where: { groupId, deletedAt: null },
+                data: { deletedAt: now },
+            }),
+        ]);
+        return { ok: true };
+    }
+    async addChecklist(session, taskLookup, dto) {
+        const t = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!t)
+            throw new common_1.NotFoundException();
+        const taskId = t.id;
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        const g = await this.prisma.taskChecklistGroup.findFirst({
+            where: { id: dto.groupId, taskId, deletedAt: null },
+            select: { id: true },
+        });
+        if (!g)
+            throw new common_1.NotFoundException();
+        const maxOrder = await this.prisma.taskChecklistItem.aggregate({
+            where: { groupId: dto.groupId, deletedAt: null },
+            _max: { order: true },
+        });
+        const order = dto.order ?? (maxOrder._max.order ?? -1) + 1;
+        return this.prisma.taskChecklistItem.create({
+            data: {
+                taskId,
+                groupId: dto.groupId,
+                text: dto.text,
+                order,
+            },
         });
     }
-    async removeChecklist(session, taskId, checklistId) {
-        const row = await this.prisma.taskChecklist.findFirst({
+    async updateChecklist(session, taskLookup, checklistId, dto) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
+        const row = await this.prisma.taskChecklistItem.findFirst({
             where: { id: checklistId, taskId, deletedAt: null },
             select: { taskId: true, task: { select: { projectId: true } } },
         });
         if (!row || row.taskId !== taskId)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
-        await this.prisma.taskChecklist.update({
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        if (dto.text === undefined &&
+            dto.done === undefined &&
+            dto.order === undefined) {
+            throw new common_1.BadRequestException('Tidak ada field untuk diperbarui.');
+        }
+        const data = {
+            ...(dto.text !== undefined && { text: dto.text }),
+            ...(dto.done !== undefined && { done: dto.done }),
+            ...(dto.order !== undefined && { order: dto.order }),
+        };
+        return this.prisma.taskChecklistItem.update({
+            where: { id: checklistId },
+            data,
+        });
+    }
+    async removeChecklist(session, taskLookup, checklistId) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
+        const row = await this.prisma.taskChecklistItem.findFirst({
+            where: { id: checklistId, taskId, deletedAt: null },
+            select: { taskId: true, task: { select: { projectId: true } } },
+        });
+        if (!row || row.taskId !== taskId)
+            throw new common_1.NotFoundException();
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, row.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        await this.prisma.taskChecklistItem.update({
             where: { id: checklistId },
             data: { deletedAt: new Date() },
         });
         return { ok: true };
     }
-    async logTime(session, taskId, dto) {
+    async logTime(session, taskLookup, dto) {
+        const key = taskLookup.trim();
         const t = await this.prisma.task.findFirst({
-            where: { id: taskId, deletedAt: null },
-            select: { projectId: true, timeLogged: true },
+            where: {
+                deletedAt: null,
+                OR: [{ id: key }, { shareToken: key }],
+            },
+            select: { id: true, projectId: true, timeLogged: true },
         });
         if (!t)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
+        const taskId = t.id;
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
         return this.prisma.task.update({
             where: { id: taskId },
             data: { timeLogged: (t.timeLogged ?? 0) + dto.hours },
             select: { id: true, timeLogged: true },
         });
     }
-    async addAttachment(session, taskId, body) {
-        const t = await this.prisma.task.findFirst({
-            where: { id: taskId, deletedAt: null },
-            select: { projectId: true },
-        });
+    async addAttachment(session, taskLookup, body) {
+        const t = await this.resolveTaskForScopedRoutes(taskLookup);
         if (!t)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
+        const taskId = t.id;
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        const name = body.name.trim();
+        if (!name)
+            throw new common_1.BadRequestException('Nama lampiran wajib diisi');
+        const url = assertAndNormalizeTaskAttachmentUrl(body.url);
         return this.prisma.taskAttachment.create({
             data: {
                 taskId,
-                url: body.url,
-                name: body.name,
+                url,
+                name,
                 mimeType: body.mimeType,
                 size: body.size,
             },
         });
     }
-    async removeAttachment(session, taskId, attachmentId) {
+    async updateAttachment(session, taskLookup, attachmentId, dto) {
+        if (dto.url === undefined && dto.name === undefined) {
+            throw new common_1.BadRequestException('Tidak ada perubahan');
+        }
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
         const a = await this.prisma.taskAttachment.findFirst({
             where: { id: attachmentId, taskId, deletedAt: null },
             select: { taskId: true, task: { select: { projectId: true } } },
         });
         if (!a || a.taskId !== taskId)
             throw new common_1.NotFoundException();
-        await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, a.task.projectId);
-        await this.assertCollaborativeTaskMutation(session, taskId);
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, a.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+        const data = {};
+        if (dto.url !== undefined) {
+            data.url = assertAndNormalizeTaskAttachmentUrl(dto.url);
+            data.mimeType = null;
+            data.size = null;
+        }
+        if (dto.name !== undefined) {
+            const name = dto.name.trim();
+            if (!name)
+                throw new common_1.BadRequestException('Nama lampiran tidak boleh kosong');
+            data.name = name;
+        }
+        return this.prisma.taskAttachment.update({
+            where: { id: attachmentId },
+            data,
+        });
+    }
+    async removeAttachment(session, taskLookup, attachmentId) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
+        const a = await this.prisma.taskAttachment.findFirst({
+            where: { id: attachmentId, taskId, deletedAt: null },
+            select: { taskId: true, task: { select: { projectId: true } } },
+        });
+        if (!a || a.taskId !== taskId)
+            throw new common_1.NotFoundException();
+        const effectiveRole = await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, a.task.projectId);
+        await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
         await this.prisma.taskAttachment.update({
             where: { id: attachmentId },
             data: { deletedAt: new Date() },
         });
         return { ok: true };
     }
-    async addDependency(session, taskId, dto) {
-        const t = await this.prisma.task.findFirst({
-            where: { id: taskId, deletedAt: null },
-            select: { projectId: true },
-        });
+    async addDependency(session, taskLookup, dto) {
+        const t = await this.resolveTaskForScopedRoutes(taskLookup);
         if (!t)
             throw new common_1.NotFoundException();
+        const taskId = t.id;
         await (0, project_access_1.assertProjectAccess)(this.prisma, session.id, session.role, t.projectId);
         this.assertPlanningMutableRole(session.role);
         const dep = await this.prisma.task.findFirst({
-            where: { id: dto.dependsOnId, deletedAt: null },
-            select: { projectId: true },
+            where: {
+                deletedAt: null,
+                projectId: t.projectId,
+                OR: [{ id: dto.dependsOnId }, { shareToken: dto.dependsOnId }],
+            },
+            select: { id: true, projectId: true },
         });
-        if (!dep || dep.projectId !== t.projectId) {
-            throw new common_1.BadRequestException('Dependency must be same project');
+        if (!dep) {
+            throw new common_1.BadRequestException('Dependensi tidak valid atau task terkait telah dihapus');
         }
+        const dependsOnInternalId = dep.id;
         const ex = await this.prisma.taskDependency.findFirst({
-            where: { taskId, dependsOnId: dto.dependsOnId },
+            where: { taskId, dependsOnId: dependsOnInternalId },
         });
         if (ex) {
             return this.prisma.taskDependency.update({
@@ -1368,12 +1778,16 @@ let TasksService = class TasksService {
         return this.prisma.taskDependency.create({
             data: {
                 taskId,
-                dependsOnId: dto.dependsOnId,
+                dependsOnId: dependsOnInternalId,
                 type: dto.type ?? 'blocks',
             },
         });
     }
-    async removeDependency(session, taskId, depId) {
+    async removeDependency(session, taskLookup, depId) {
+        const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+        if (!resolved)
+            throw new common_1.NotFoundException();
+        const taskId = resolved.id;
         const d = await this.prisma.taskDependency.findFirst({
             where: { id: depId, taskId, deletedAt: null },
             select: { taskId: true, task: { select: { projectId: true } } },

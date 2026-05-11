@@ -14,6 +14,33 @@ const common_1 = require("@nestjs/common");
 const prisma_service_1 = require("../prisma/prisma.service");
 const activity_log_service_1 = require("../common/services/activity-log.service");
 const project_access_1 = require("../lib/project-access");
+function utcCalendarDayStart(reference = new Date()) {
+    return new Date(Date.UTC(reference.getUTCFullYear(), reference.getUTCMonth(), reference.getUTCDate()));
+}
+const MEETINGS_LIST_ROW_SELECT = {
+    id: true,
+    title: true,
+    type: true,
+    date: true,
+    startTime: true,
+    endTime: true,
+    status: true,
+    location: true,
+    projects: { select: { project: { select: { id: true, name: true } } } },
+    createdBy: {
+        select: { id: true, name: true, image: true },
+    },
+    attendees: {
+        take: 8,
+        select: {
+            user: { select: { id: true, name: true, image: true } },
+        },
+    },
+    agendaItems: {
+        where: { deletedAt: null },
+        select: { done: true },
+    },
+};
 let MeetingsService = class MeetingsService {
     prisma;
     activityLog;
@@ -41,47 +68,81 @@ let MeetingsService = class MeetingsService {
         const uniq = [...new Set(inviteeIds)].filter(Boolean);
         return uniq.filter((id) => id !== creatorId);
     }
-    async list(userId, role, from, to) {
+    meetingListWhere(userId, role, f) {
+        if (f.pastOnly && f.upcomingOnly) {
+            throw new common_1.BadRequestException('past dan upcoming tidak bisa bersamaan');
+        }
         const parts = [
             this.meetingAccessWhere(userId, role),
         ];
-        if (from || to) {
+        if (f.from || f.to) {
             parts.push({
                 date: {
-                    ...(from ? { gte: new Date(from) } : {}),
-                    ...(to ? { lte: new Date(to) } : {}),
+                    ...(f.from ? { gte: new Date(f.from) } : {}),
+                    ...(f.to ? { lte: new Date(f.to) } : {}),
                 },
             });
         }
-        const where = parts.length === 1 ? parts[0] : { AND: parts };
+        const dayStart = utcCalendarDayStart();
+        if (f.pastOnly) {
+            parts.push({ date: { lt: dayStart } });
+        }
+        else if (f.upcomingOnly) {
+            parts.push({ date: { gte: dayStart } });
+        }
+        const q = typeof f.search === 'string' ? f.search.trim() : '';
+        if (q) {
+            parts.push({
+                OR: [
+                    { title: { contains: q, mode: 'insensitive' } },
+                    { description: { contains: q, mode: 'insensitive' } },
+                ],
+            });
+        }
+        const statRaw = typeof f.statusCsv === 'string' ? f.statusCsv.trim() : '';
+        if (statRaw) {
+            const statusIn = [
+                ...new Set(statRaw
+                    .split(',')
+                    .map((x) => x.trim())
+                    .filter(Boolean)),
+            ];
+            if (statusIn.length > 0) {
+                parts.push({ status: { in: statusIn } });
+            }
+        }
+        const typeTrim = typeof f.type === 'string' ? f.type.trim() : '';
+        if (typeTrim && typeTrim !== '__all') {
+            parts.push({ type: typeTrim });
+        }
+        const projectTrim = typeof f.projectId === 'string' ? f.projectId.trim() : '';
+        if (projectTrim) {
+            parts.push({
+                projects: { some: { projectId: projectTrim } },
+            });
+        }
+        return parts.length === 1 ? parts[0] : { AND: parts };
+    }
+    async list(userId, role, filters) {
+        const f = filters ?? {};
+        const where = this.meetingListWhere(userId, role, f);
+        let takeLimit;
+        let skipN;
+        if (typeof f.limit === 'number' && !Number.isNaN(f.limit) && f.limit > 0) {
+            takeLimit = Math.min(150, Math.max(1, Math.floor(f.limit)));
+            skipN = Math.max(0, Math.floor(f.offset ?? 0));
+        }
         return this.prisma.meeting.findMany({
             where,
-            orderBy: { date: 'asc' },
-            select: {
-                id: true,
-                title: true,
-                type: true,
-                date: true,
-                startTime: true,
-                endTime: true,
-                status: true,
-                location: true,
-                projects: { select: { project: { select: { id: true, name: true } } } },
-                createdBy: {
-                    select: { id: true, name: true, image: true },
-                },
-                attendees: {
-                    take: 8,
-                    select: {
-                        user: { select: { id: true, name: true, image: true } },
-                    },
-                },
-                agendaItems: {
-                    where: { deletedAt: null },
-                    select: { done: true },
-                },
-            },
+            orderBy: { date: f.order === 'desc' ? 'desc' : 'asc' },
+            select: MEETINGS_LIST_ROW_SELECT,
+            ...(takeLimit !== undefined ? { take: takeLimit, skip: skipN ?? 0 } : {}),
         });
+    }
+    async countList(userId, role, filters) {
+        const f = filters ?? {};
+        const where = this.meetingListWhere(userId, role, f);
+        return this.prisma.meeting.count({ where });
     }
     async create(session, body) {
         if (session.role === 'viewer' || session.role === 'client') {

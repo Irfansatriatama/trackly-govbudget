@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const appDir = path.dirname(fileURLToPath(import.meta.url));
 
 // Satu sumber: BACKEND_ORIGIN di frontend/.env (Next memuat .env sebelum config dievaluasi).
-// Fallback: sama dengan default Nest (backend/src/main.ts) bila belum diset.
+// Fallback: sama dengan default Nest (backend/src/main.ts, env PORT atau 3001) bila belum diset — pastikan porta cocok dengan server Nest.
 const backendOrigin = (
   process.env.BACKEND_ORIGIN?.replace(/\/$/, "") || "http://127.0.0.1:3001"
 );

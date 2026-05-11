@@ -244,6 +244,8 @@ model Sprint {
 
 model Task {
   id            String    @id @default(cuid())
+  /// Token unik global untuk tautan berbagi task (bukan id internal).
+  shareToken    String?   @unique
   taskNumber    Int       @default(0)
   projectId     String
   title         String
@@ -274,8 +276,9 @@ model Task {
   subTasks     Task[]           @relation("TaskHierarchy")
   assignees    TaskAssignee[]
   attachments  TaskAttachment[]
-  comments     TaskComment[]
-  checklists   TaskChecklist[]
+  comments          TaskComment[]
+  checklistGroups   TaskChecklistGroup[]
+  checklistItems    TaskChecklistItem[]
   dependsOn    TaskDependency[] @relation("TaskDependant")
   dependedOnBy TaskDependency[] @relation("TaskDependency")
 
@@ -324,6 +327,8 @@ model TaskComment {
   content   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Waktu terakhir isi teks diubah oleh penulis (untuk label "diedit").
+  editedAt  DateTime?
   deletedAt DateTime?
 
   task         Task                    @relation(fields: [taskId], references: [id], onDelete: Cascade)
@@ -346,17 +351,35 @@ model TaskCommentAttachment {
   @@index([commentId])
 }
 
-model TaskChecklist {
-  id     String  @id @default(cuid())
-  taskId String
-  text   String
-  done   Boolean @default(false)
-  order  Int     @default(0)
+/// Kontainer checklist per tugas (beberapa checklist per task).
+model TaskChecklistGroup {
+  id        String    @id @default(cuid())
+  taskId    String
+  title     String    @default("Checklist")
+  order     Int       @default(0)
   deletedAt DateTime?
 
-  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task  Task                @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  items TaskChecklistItem[]
 
   @@index([taskId])
+}
+
+/// Item baris dalam satu grup checklist.
+model TaskChecklistItem {
+  id        String    @id @default(cuid())
+  taskId    String
+  groupId   String
+  text      String
+  done      Boolean   @default(false)
+  order     Int       @default(0)
+  deletedAt DateTime?
+
+  task  Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  group TaskChecklistGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([groupId])
 }
 
 model TaskDependency {

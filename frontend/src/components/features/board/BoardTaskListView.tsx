@@ -30,6 +30,7 @@ import {
   formatKanbanTaskPublicId,
   formatLastUpdated,
   formatTaskOpenDuration,
+  taskBoardLinkKey,
 } from "./board-task-utils";
 import { TASK_STATUS_OPTIONS } from "./BoardTaskModal";
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
@@ -216,7 +217,7 @@ export function BoardTaskListView({ tasks, readOnly: _readOnly, onOpenTask }: Pr
                   "cursor-pointer",
                   "hover:bg-zinc-50/90",
                 )}
-                onClick={() => onOpenTask(t.id)}
+                onClick={() => onOpenTask(taskBoardLinkKey(t))}
               >
                 <TableCell className="align-top font-mono text-xs font-medium text-zinc-600">
                   {formatKanbanTaskPublicId(t)}

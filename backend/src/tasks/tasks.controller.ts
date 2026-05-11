@@ -17,10 +17,22 @@ import { TasksService } from './tasks.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { BulkUpdateDto } from './dto/bulk-update.dto';
-import { CreateTaskCommentDto, TaskCommentDto } from './dto/comment.dto';
-import { CreateChecklistDto, UpdateChecklistDto } from './dto/checklist.dto';
+import {
+  CreateTaskCommentDto,
+  UpdateTaskCommentDto,
+} from './dto/comment.dto';
+import {
+  CreateChecklistDto,
+  CreateChecklistGroupDto,
+  UpdateChecklistDto,
+  UpdateChecklistGroupDto,
+} from './dto/checklist.dto';
 import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
+import {
+  AddTaskAttachmentDto,
+  PatchTaskAttachmentDto,
+} from './dto/attachment.dto';
 
 @Controller('tasks')
 export class TasksController {
@@ -80,6 +92,7 @@ export class TasksController {
     @Query('kanbanColumn') kanbanColumn?: string,
     @Query('tag') tag?: string,
     @Query('stalePreset') stalePreset?: string,
+    @Query('backlogTodoBand') backlogTodoBand?: string,
   ) {
     return this.tasks.list(session.user.id, session.user.role as string, {
       projectId,
@@ -99,6 +112,7 @@ export class TasksController {
       kanban,
       kanbanColumn,
       stalePreset,
+      backlogTodoBand,
     });
   }
 
@@ -232,7 +246,7 @@ export class TasksController {
     @Session() session: UserSession<typeof auth>,
     @Param('id') id: string,
     @Param('commentId') commentId: string,
-    @Body() dto: TaskCommentDto,
+    @Body() dto: UpdateTaskCommentDto,
   ) {
     return this.tasks.updateComment(
       { id: session.user.id, role: session.user.role as string },
@@ -256,6 +270,47 @@ export class TasksController {
       },
       id,
       commentId,
+    );
+  }
+
+  @Post(':id/checklist-groups')
+  addChecklistGroup(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Body() dto: CreateChecklistGroupDto,
+  ) {
+    return this.tasks.addChecklistGroup(
+      { id: session.user.id, role: session.user.role as string },
+      id,
+      dto,
+    );
+  }
+
+  @Patch(':id/checklist-groups/:groupId')
+  patchChecklistGroup(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Param('groupId') groupId: string,
+    @Body() dto: UpdateChecklistGroupDto,
+  ) {
+    return this.tasks.updateChecklistGroup(
+      { id: session.user.id, role: session.user.role as string },
+      id,
+      groupId,
+      dto,
+    );
+  }
+
+  @Delete(':id/checklist-groups/:groupId')
+  delChecklistGroup(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Param('groupId') groupId: string,
+  ) {
+    return this.tasks.removeChecklistGroup(
+      { id: session.user.id, role: session.user.role as string },
+      id,
+      groupId,
     );
   }
 
@@ -317,13 +372,27 @@ export class TasksController {
   addAtt(
     @Session() session: UserSession<typeof auth>,
     @Param('id') id: string,
-    @Body()
-    body: { url: string; name: string; mimeType?: string; size?: number },
+    @Body() body: AddTaskAttachmentDto,
   ) {
     return this.tasks.addAttachment(
       { id: session.user.id, role: session.user.role as string },
       id,
       body,
+    );
+  }
+
+  @Patch(':id/attachments/:attachmentId')
+  patchAtt(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Param('attachmentId') attachmentId: string,
+    @Body() dto: PatchTaskAttachmentDto,
+  ) {
+    return this.tasks.updateAttachment(
+      { id: session.user.id, role: session.user.role as string },
+      id,
+      attachmentId,
+      dto,
     );
   }
 

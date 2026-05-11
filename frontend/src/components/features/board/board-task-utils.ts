@@ -24,6 +24,16 @@ export function formatKanbanTaskPublicId(task: TaskPublicIdFields): string {
   return "—";
 }
 
+/** Query param `?task=` — non-kosong; hindari `shareToken` string kosong yang mematikan deep link. */
+export function taskBoardLinkKey(task: {
+  id: string;
+  shareToken?: string | null;
+}): string {
+  const st =
+    typeof task.shareToken === "string" ? task.shareToken.trim() : "";
+  return st || task.id;
+}
+
 const TERMINAL = new Set(["done", "completed", "cancelled"]);
 
 export function isTerminalTaskStatus(status: string) {

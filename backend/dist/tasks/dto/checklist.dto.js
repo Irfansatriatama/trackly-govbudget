@@ -9,13 +9,51 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.UpdateChecklistDto = exports.CreateChecklistDto = void 0;
+exports.UpdateChecklistDto = exports.CreateChecklistDto = exports.UpdateChecklistGroupDto = exports.CreateChecklistGroupDto = void 0;
 const class_validator_1 = require("class-validator");
+class CreateChecklistGroupDto {
+    title;
+    order;
+}
+exports.CreateChecklistGroupDto = CreateChecklistGroupDto;
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(1),
+    __metadata("design:type", String)
+], CreateChecklistGroupDto.prototype, "title", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsNumber)(),
+    __metadata("design:type", Number)
+], CreateChecklistGroupDto.prototype, "order", void 0);
+class UpdateChecklistGroupDto {
+    title;
+    order;
+}
+exports.UpdateChecklistGroupDto = UpdateChecklistGroupDto;
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(1),
+    __metadata("design:type", String)
+], UpdateChecklistGroupDto.prototype, "title", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsNumber)(),
+    __metadata("design:type", Number)
+], UpdateChecklistGroupDto.prototype, "order", void 0);
 class CreateChecklistDto {
+    groupId;
     text;
     order;
 }
 exports.CreateChecklistDto = CreateChecklistDto;
+__decorate([
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(1),
+    __metadata("design:type", String)
+], CreateChecklistDto.prototype, "groupId", void 0);
 __decorate([
     (0, class_validator_1.IsString)(),
     (0, class_validator_1.MinLength)(1),

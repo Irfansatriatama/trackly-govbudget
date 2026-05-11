@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -12,10 +12,16 @@ import {
   Paperclip,
   HelpCircle,
   Trash2,
+  Plus,
+  Link2,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import { uploadFile } from "@/lib/upload";
+import {
+  defaultLinkAttachmentLabel,
+  normalizeAttachmentUrl,
+} from "@/lib/attachment-url";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
 import {
   Dialog,
@@ -165,6 +171,8 @@ function dateInput(v: string | Date | null | undefined) {
 }
 
 type TaskDetail = {
+  id: string;
+  shareToken?: string | null;
   title: string;
   description: string | null;
   status: string;
@@ -180,7 +188,8 @@ type TaskDetail = {
   clientUser?: { id: string; name: string } | null;
   assignees: { user: { id: string; name: string; image?: string | null } }[];
   tags: string[];
-  dependsOn: { dependsOn: { id: string } }[];
+  project?: { code: string };
+  dependsOn: { dependsOn: { id: string; title: string; status?: string } }[];
 };
 
 export type Props = {
@@ -239,7 +248,14 @@ export function TaskFormSheet({
   const [depIds, setDepIds] = useState<string[]>([]);
   const [depOpen, setDepOpen] = useState(false);
   const [depSearch, setDepSearch] = useState("");
+  const [parentRefOpen, setParentRefOpen] = useState(false);
+  const [parentRefSearch, setParentRefSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [pendingLinks, setPendingLinks] = useState<{ url: string; name: string }[]>(
+    [],
+  );
+  const [linkUrlDraft, setLinkUrlDraft] = useState("");
+  const [linkNameDraft, setLinkNameDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
   const submitLockRef = useRef(false);
@@ -288,9 +304,11 @@ export function TaskFormSheet({
   });
 
   const tasksPickQ = useQuery({
-    queryKey: ["tasks", projectId, "pick"],
+    queryKey: ["tasks", projectId, "pick", "form-deps"],
     queryFn: async () => {
-      const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", { params: { projectId, page: "1", take: "2000", kanban: "1" } });
+      const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", {
+        params: { projectId, page: "1", take: "5000" },
+      });
       return res.data.data;
     },
     enabled: formReady,
@@ -313,7 +331,10 @@ export function TaskFormSheet({
   );
   /** Client reporter: anggota dengan peran CLIENT pada proyek ini */
   const clientMembers = members.filter((m) => memberProjectRoleIs(m, "CLIENT"));
-  const allAssigneeUsers = assigneeOptionsQ.data ?? [];
+  const allAssigneeUsers = useMemo(
+    () => assigneeOptionsQ.data ?? [],
+    [assigneeOptionsQ.data],
+  );
 
   const assigneeNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -331,8 +352,37 @@ export function TaskFormSheet({
     return map;
   }, [allAssigneeUsers, mode, taskDetail?.assignees]);
 
-  const sprints = sprintsQ.data ?? [];
-  const allTasks = useMemo(() => (tasksPickQ.data ?? []).filter((t) => t.id !== taskId), [tasksPickQ.data, taskId]);
+  const sprints = useMemo(() => sprintsQ.data ?? [], [sprintsQ.data]);
+  const allTasks = useMemo(
+    () => (tasksPickQ.data ?? []).filter((t) => t.id !== taskId),
+    [tasksPickQ.data, taskId],
+  );
+
+  /** Termasuk dependensi yang ada di API tapi tidak muncul di /tasks (pagination / filter); supaya bisa dihapus dan label tidak hilang. */
+  const tasksForDepsPicker = useMemo(() => {
+    const rows = [...allTasks];
+    const seen = new Set(rows.map((r) => r.id));
+    for (const depTaskId of depIds) {
+      if (seen.has(depTaskId)) continue;
+      seen.add(depTaskId);
+      const fromDetail = taskDetail?.dependsOn?.find(
+        (d) => d.dependsOn.id === depTaskId,
+      );
+      rows.push({
+        id: depTaskId,
+        title: fromDetail?.dependsOn.title ?? "Task dependensi",
+        taskNumber: 0,
+        project: taskDetail?.project,
+      });
+    }
+    return rows;
+  }, [allTasks, depIds, taskDetail?.dependsOn, taskDetail?.project]);
+
+  function getTaskLabel(t: TaskPickRow) {
+    if (t.taskNumber && t.project?.code)
+      return `${t.project.code}-${String(t.taskNumber).padStart(4, "0")} — ${t.title}`;
+    return t.title;
+  }
 
   const filteredAssigneeUsers = useMemo(() => {
     const q = assigneeSearch.toLowerCase();
@@ -344,10 +394,22 @@ export function TaskFormSheet({
     );
   }, [allAssigneeUsers, assigneeSearch]);
 
-  const filteredTasks = useMemo(() => {
+  const filteredDepPickerTasks = useMemo(() => {
     const q = depSearch.toLowerCase();
-    return q ? allTasks.filter((t) => t.title.toLowerCase().includes(q)) : allTasks;
-  }, [allTasks, depSearch]);
+    return q
+      ? tasksForDepsPicker.filter((t) =>
+          getTaskLabel(t).toLowerCase().includes(q),
+        )
+      : tasksForDepsPicker;
+  }, [tasksForDepsPicker, depSearch]);
+
+  const filteredParentRefTasks = useMemo(() => {
+    const q = parentRefSearch.toLowerCase().trim();
+    if (!q) return allTasks;
+    return allTasks.filter((t) =>
+      getTaskLabel(t).toLowerCase().includes(q),
+    );
+  }, [allTasks, parentRefSearch]);
 
   /** Base UI Select membutuhkan `items` agar nilai (UUID) terpetakan ke label dan tidak error. */
   const pmReporterSelectItems = useMemo(() => {
@@ -398,26 +460,12 @@ export function TaskFormSheet({
     return [none, ...fromMembers];
   }, [clientMembers, mode, taskDetail?.clientUserId, taskDetail?.clientUser]);
 
-  function getTaskLabel(t: TaskPickRow) {
-    if (t.taskNumber && t.project?.code)
-      return `${t.project.code}-${String(t.taskNumber).padStart(4, "0")} — ${t.title}`;
-    return t.title;
-  }
-
   const sprintSelectFormItems = useMemo(
     () => [
       { value: "__none__", label: "— Tidak ada —" },
       ...sprints.map((s) => ({ value: s.id, label: s.name })),
     ],
     [sprints],
-  );
-
-  const parentTaskSelectFormItems = useMemo(
-    () => [
-      { value: "__none__", label: "— Tidak ada —" },
-      ...allTasks.map((t) => ({ value: t.id, label: getTaskLabel(t) })),
-    ],
-    [allTasks],
   );
 
   const taskDraftKey =
@@ -431,10 +479,13 @@ export function TaskFormSheet({
 
   const wf = form.watch();
 
-  function applyEmptyCreateFromDefaults() {
+  const applyEmptyCreateFromDefaults = useCallback(() => {
     setAssigneeIds([]);
     setDepIds([]);
     setPendingFiles([]);
+    setPendingLinks([]);
+    setLinkUrlDraft("");
+    setLinkNameDraft("");
     form.reset({
       title: "",
       description: "",
@@ -450,7 +501,7 @@ export function TaskFormSheet({
       clientUserId: "",
       ...defaultValues,
     });
-  }
+  }, [defaultValues, form]);
 
   useEffect(() => {
     if (!open || mode !== "create" || !projectId) return;
@@ -460,9 +511,18 @@ export function TaskFormSheet({
     if (raw && typeof raw === "object") {
       const p = raw as {
         values?: Partial<Values>;
-        extras?: { assigneeIds?: string[]; depIds?: string[] };
+        extras?: {
+          assigneeIds?: string[];
+          depIds?: string[];
+          pendingLinks?: { url: string; name: string }[];
+        };
       };
       setPendingFiles([]);
+      setPendingLinks(
+        Array.isArray(p.extras?.pendingLinks) ? p.extras!.pendingLinks! : [],
+      );
+      setLinkUrlDraft("");
+      setLinkNameDraft("");
       if (p.values && typeof p.values === "object") {
         form.reset({
           title: "",
@@ -486,7 +546,7 @@ export function TaskFormSheet({
       return;
     }
     applyEmptyCreateFromDefaults();
-  }, [open, mode, projectId, defaultValues, form, taskDraftKey]);
+  }, [open, mode, projectId, applyEmptyCreateFromDefaults, defaultValues, form, taskDraftKey]);
 
   useEffect(() => {
     if (!open || mode !== "edit" || !taskDetail || !taskId) return;
@@ -495,7 +555,11 @@ export function TaskFormSheet({
     if (raw && typeof raw === "object") {
       const p = raw as {
         values?: Partial<Values>;
-        extras?: { assigneeIds?: string[]; depIds?: string[] };
+        extras?: {
+          assigneeIds?: string[];
+          depIds?: string[];
+          pendingLinks?: { url: string; name: string }[];
+        };
       };
       if (p.values && typeof p.values === "object") {
         form.reset({
@@ -523,9 +587,17 @@ export function TaskFormSheet({
             ? p.extras!.depIds!
             : taskDetail.dependsOn.map((d) => d.dependsOn.id),
         );
+        setPendingLinks(
+          Array.isArray(p.extras?.pendingLinks) ? p.extras!.pendingLinks! : [],
+        );
+        setLinkUrlDraft("");
+        setLinkNameDraft("");
         return;
       }
     }
+    setPendingLinks([]);
+    setLinkUrlDraft("");
+    setLinkNameDraft("");
     setAssigneeIds(taskDetail.assignees.map((a) => a.user.id));
     setDepIds(taskDetail.dependsOn.map((d) => d.dependsOn.id));
     form.reset({
@@ -560,14 +632,16 @@ export function TaskFormSheet({
         !!(values.pmReporterId ?? "").trim() ||
         !!(values.clientUserId ?? "").trim() ||
         !!(values.startDate ?? "").trim() ||
-        !!(values.dueDate ?? "").trim();
+        !!(values.dueDate ?? "").trim() ||
+        pendingFiles.length > 0 ||
+        pendingLinks.length > 0;
       if (!hasContent) return undefined;
       return {
         values: form.getValues(),
-        extras: { assigneeIds, depIds },
+        extras: { assigneeIds, depIds, pendingLinks },
       };
     },
-    [wf, assigneeIds, depIds],
+    [wf, assigneeIds, depIds, pendingFiles, pendingLinks],
   );
 
   function toggleAssignee(id: string) {
@@ -575,6 +649,11 @@ export function TaskFormSheet({
   }
   function toggleDep(id: string) {
     setDepIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  }
+
+  function toggleParentRef(id: string) {
+    const cur = (form.getValues("parentTaskId") ?? "").trim();
+    form.setValue("parentTaskId", cur === id ? "" : id, { shouldDirty: true });
   }
 
   const assigneeTriggerLabel = useMemo(() => {
@@ -586,6 +665,14 @@ export function TaskFormSheet({
   }, [assigneeIds, assigneeNameById]);
 
   const depTriggerLabel = useMemo(() => depIds.length ? `${depIds.length} task dipilih` : "Pilih dependensi…", [depIds]);
+
+  const parentRefTriggerLabel = useMemo(() => {
+    const pid = (wf.parentTaskId ?? "").trim();
+    if (!pid) return "Pilih referensi task…";
+    const t = allTasks.find((x) => x.id === pid);
+    if (t) return getTaskLabel(t);
+    return "Referensi task (tidak di daftar)";
+  }, [wf.parentTaskId, allTasks]);
 
   async function onSubmit(values: Values) {
     if (submitLockRef.current) return;
@@ -612,8 +699,12 @@ export function TaskFormSheet({
         savedTaskId = res.data.id;
         toast.success("Tugas berhasil dibuat");
       } else if (taskId) {
-        const { projectId: _p, dependsOnIds: _deps, ...patch } = payload;
-        await api.patch(`/api/tasks/${taskId}`, patch);
+        const { projectId, ...patch } = payload;
+        void projectId;
+        await api.patch(`/api/tasks/${taskId}`, {
+          ...patch,
+          dependsOnIds: depIds,
+        });
         savedTaskId = taskId;
         toast.success("Tugas berhasil diperbarui");
       }
@@ -626,10 +717,36 @@ export function TaskFormSheet({
           } catch { toast.warning(`Gagal unggah "${file.name}"`); }
         }
       }
+      if (pendingLinks.length > 0 && savedTaskId) {
+        for (const row of pendingLinks) {
+          try {
+            await api.post(`/api/tasks/${savedTaskId}/attachments`, {
+              url: row.url,
+              name: row.name,
+            });
+          } catch {
+            toast.warning(`Gagal menambah tautan "${row.name}"`);
+          }
+        }
+      }
 
       void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
       if (savedTaskId) {
-        void qc.invalidateQueries({ queryKey: ["task", savedTaskId] });
+        const taskKeys = new Set(
+          [
+            savedTaskId,
+            taskId,
+            mode === "edit" ? taskDetail?.id : null,
+            mode === "edit" ? taskDetail?.shareToken : null,
+          ]
+            .map((x) => (typeof x === "string" ? x.trim() : ""))
+            .filter(Boolean),
+        );
+        for (const k of taskKeys) {
+          void qc.invalidateQueries({ queryKey: ["task", k] });
+          void qc.invalidateQueries({ queryKey: ["task", k, "form"] });
+          void qc.invalidateQueries({ queryKey: ["task", k, "comments"] });
+        }
       }
       if (mode === "create" && projectId) {
         clearFormDraft(FormDraftKeys.taskCreate(projectId));
@@ -978,22 +1095,40 @@ export function TaskFormSheet({
                       <Label className="text-xs font-medium text-zinc-500">Referensi Task</Label>
                       <FieldTooltip text="Referensi Task adalah task induk. Task ini menjadi sub-task dari task tersebut. Bersifat informatif, tidak memblokir progres." />
                     </div>
-                    <Select
-                      value={form.watch("parentTaskId") || "__none__"}
-                      onValueChange={(v) => form.setValue("parentTaskId", v === "__none__" ? "" : (v ?? ""))}
-                      items={parentTaskSelectFormItems}
-                    >
-                      <SelectTrigger className="h-9 text-sm">
-                        <SelectValue placeholder="— Tidak ada —" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {parentTaskSelectFormItems.map((it) => (
-                          <SelectItem key={it.value} value={it.value}>
-                            {it.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Popover open={parentRefOpen} onOpenChange={setParentRefOpen}>
+                      <PopoverTrigger
+                        type="button"
+                        render={<Button type="button" variant="outline" className="h-9 w-full justify-between font-normal text-sm" />}
+                      >
+                        <span className="truncate text-left text-zinc-600">{parentRefTriggerLabel}</span>
+                        <ChevronDownIcon className="ml-2 size-3.5 shrink-0 text-zinc-400" />
+                      </PopoverTrigger>
+                      <PopoverContent className="w-72 p-2" align="start">
+                        <Input
+                          placeholder="Cari task…"
+                          value={parentRefSearch}
+                          onChange={(e) => setParentRefSearch(e.target.value)}
+                          className="mb-2 h-8 text-xs"
+                        />
+                        <div className="max-h-44 overflow-y-auto">
+                          {filteredParentRefTasks.length === 0 ? (
+                            <p className="py-3 text-center text-xs text-zinc-400">Tidak ada task</p>
+                          ) : filteredParentRefTasks.map((t) => {
+                            const checked = (wf.parentTaskId ?? "") === t.id;
+                            return (
+                              <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50">
+                                <Checkbox
+                                  checked={checked}
+                                  onCheckedChange={() => toggleParentRef(t.id)}
+                                  className="size-3.5"
+                                />
+                                <span className="truncate text-sm">{getTaskLabel(t)}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
                   </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1">
@@ -1011,9 +1146,9 @@ export function TaskFormSheet({
                       <PopoverContent className="w-72 p-2" align="start">
                         <Input placeholder="Cari task…" value={depSearch} onChange={(e) => setDepSearch(e.target.value)} className="mb-2 h-8 text-xs" />
                         <div className="max-h-44 overflow-y-auto">
-                          {filteredTasks.length === 0 ? (
+                          {filteredDepPickerTasks.length === 0 ? (
                             <p className="py-3 text-center text-xs text-zinc-400">Tidak ada task</p>
-                          ) : filteredTasks.map((t) => (
+                          ) : filteredDepPickerTasks.map((t) => (
                             <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50">
                               <Checkbox checked={depIds.includes(t.id)} onCheckedChange={() => toggleDep(t.id)} className="size-3.5" />
                               <span className="truncate text-sm">{getTaskLabel(t)}</span>
@@ -1024,14 +1159,36 @@ export function TaskFormSheet({
                     </Popover>
                   </div>
                 </div>
+                {((wf.parentTaskId ?? "").trim()) && (
+                  <div className="flex flex-wrap items-center gap-1 pt-1">
+                    {(() => {
+                      const id = (wf.parentTaskId ?? "").trim();
+                      const t = allTasks.find((x) => x.id === id);
+                      const label = t ? getTaskLabel(t) : "Referensi task (tidak di daftar)";
+                      return (
+                        <Badge key={id} variant="secondary" className="max-w-[220px] gap-1 truncate text-xs">
+                          <span className="truncate">Induk: {label}</span>
+                          <button
+                            type="button"
+                            onClick={() => form.setValue("parentTaskId", "", { shouldDirty: true })}
+                            className="shrink-0 opacity-50 hover:opacity-100"
+                            aria-label="Hapus referensi task"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </Badge>
+                      );
+                    })()}
+                  </div>
+                )}
                 {depIds.length > 0 && (
                   <div className="flex flex-wrap gap-1 pt-1">
                     {depIds.map((id) => {
-                      const t = allTasks.find((x) => x.id === id);
-                      if (!t) return null;
+                      const t = tasksForDepsPicker.find((x) => x.id === id);
+                      const label = t ? getTaskLabel(t) : id;
                       return (
                         <Badge key={id} variant="outline" className="max-w-[200px] gap-1 truncate text-xs text-amber-700">
-                          {getTaskLabel(t)}
+                          <span className="truncate">{label}</span>
                           <button type="button" onClick={() => toggleDep(id)} className="shrink-0 opacity-50 hover:opacity-100"><X className="size-3" /></button>
                         </Badge>
                       );
@@ -1045,8 +1202,112 @@ export function TaskFormSheet({
               <div className="space-y-2 pb-2">
                 <div className="flex items-center justify-between">
                   <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Lampiran</p>
-                  {pendingFiles.length > 0 && (
-                    <span className="text-xs text-zinc-400">{pendingFiles.length} file dipilih</span>
+                  {(pendingFiles.length > 0 || pendingLinks.length > 0) && (
+                    <span className="text-xs text-zinc-400">
+                      {[pendingFiles.length ? `${pendingFiles.length} file` : null, pendingLinks.length ? `${pendingLinks.length} tautan` : null]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                </div>
+                <div className="rounded-lg border border-dashed border-zinc-200 bg-zinc-50/60 p-3">
+                  <div className="mb-2 flex items-center gap-1.5 text-zinc-500">
+                    <Link2 className="size-3.5 shrink-0" />
+                    <p className="text-[11px] font-semibold uppercase tracking-wide">Tautan</p>
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <Input
+                      placeholder="https:// atau domain…"
+                      className="h-9 font-mono text-xs"
+                      value={linkUrlDraft}
+                      onChange={(e) => setLinkUrlDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && linkUrlDraft.trim()) {
+                          e.preventDefault();
+                          const normalized = normalizeAttachmentUrl(linkUrlDraft);
+                          if (!normalized) {
+                            toast.error("URL tidak valid");
+                            return;
+                          }
+                          const name =
+                            linkNameDraft.trim() ||
+                            defaultLinkAttachmentLabel(normalized);
+                          setPendingLinks((prev) => [...prev, { url: normalized, name }]);
+                          setLinkUrlDraft("");
+                          setLinkNameDraft("");
+                        }
+                      }}
+                    />
+                    <Input
+                      placeholder="Label (opsional)"
+                      className="h-9 text-sm"
+                      value={linkNameDraft}
+                      onChange={(e) => setLinkNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && linkUrlDraft.trim()) {
+                          e.preventDefault();
+                          const normalized = normalizeAttachmentUrl(linkUrlDraft);
+                          if (!normalized) {
+                            toast.error("URL tidak valid");
+                            return;
+                          }
+                          const name =
+                            linkNameDraft.trim() ||
+                            defaultLinkAttachmentLabel(normalized);
+                          setPendingLinks((prev) => [...prev, { url: normalized, name }]);
+                          setLinkUrlDraft("");
+                          setLinkNameDraft("");
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0"
+                      disabled={!linkUrlDraft.trim()}
+                      onClick={() => {
+                        const normalized = normalizeAttachmentUrl(linkUrlDraft);
+                        if (!normalized) {
+                          toast.error("URL tidak valid");
+                          return;
+                        }
+                        const name =
+                          linkNameDraft.trim() ||
+                          defaultLinkAttachmentLabel(normalized);
+                        setPendingLinks((prev) => [...prev, { url: normalized, name }]);
+                        setLinkUrlDraft("");
+                        setLinkNameDraft("");
+                      }}
+                    >
+                      <Plus className="mr-1 size-3.5" />
+                      Tambah
+                    </Button>
+                  </div>
+                  {pendingLinks.length > 0 && (
+                    <ul className="mt-3 space-y-1.5">
+                      {pendingLinks.map((row, i) => (
+                        <li
+                          key={`${row.url}-${i}`}
+                          className="flex items-center justify-between gap-2 rounded-md border border-zinc-100 bg-white px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <Link2 className="size-3 shrink-0 text-zinc-400" />
+                            <span className="truncate text-sm text-zinc-800">{row.name}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingLinks((prev) => prev.filter((_, j) => j !== i))
+                            }
+                            className="shrink-0 rounded p-0.5 text-zinc-400 hover:bg-red-50 hover:text-red-500"
+                            aria-label="Hapus tautan dari daftar"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
                 <FileDropZone

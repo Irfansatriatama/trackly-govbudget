@@ -5,7 +5,6 @@ import {
   IsOptional,
   IsString,
   Min,
-  MinLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -21,15 +20,17 @@ export class TaskCommentAttachmentItemDto {
   mimeType?: string;
 
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(0)
   size?: number;
 }
 
-/** POST /tasks/:id/comments — text and/or file metadata */
+/** POST /tasks/:id/comments — teks dan/atau lampiran; `content` boleh dihilangkan jika hanya lampiran. */
 export class CreateTaskCommentDto {
+  @IsOptional()
   @IsString()
-  content!: string;
+  content?: string;
 
   @IsOptional()
   @IsArray()
@@ -38,8 +39,8 @@ export class CreateTaskCommentDto {
   attachments?: TaskCommentAttachmentItemDto[];
 }
 
-export class TaskCommentDto {
+/** PATCH /tasks/:id/comments/:commentId — hanya penulis komentar */
+export class UpdateTaskCommentDto {
   @IsString()
-  @MinLength(1)
   content!: string;
 }

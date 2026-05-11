@@ -21,8 +21,10 @@ import {
   Bug,
   Calendar,
   CheckSquare,
+  CornerDownRight,
   Database,
   Layers,
+  Link2,
   MessageSquare,
   RefreshCw,
   SlidersHorizontal,
@@ -46,10 +48,12 @@ import {
   type BoardColumnStatus,
 } from "./board-constants";
 import type { KanbanColumnInfiniteConfig } from "./use-kanban-board-infinite";
-import { formatKanbanTaskPublicId } from "./board-task-utils";
+import { formatKanbanTaskPublicId, taskBoardLinkKey } from "./board-task-utils";
 
 export type KanbanTask = {
   id: string;
+  /** Token unik untuk query `?task=` (tautan berbagi). */
+  shareToken?: string | null;
   /** Nomor urut per proyek (bukan `id` internal). */
   taskNumber?: number;
   project?: { id: string; code: string; name?: string } | null;
@@ -67,7 +71,17 @@ export type KanbanTask = {
   updatedAt?: string;
   assignees: { user: { id: string; name: string; image: string | null } }[];
   sprint?: { id: string; name: string } | null;
-  _count?: { comments: number; checklists: number };
+  _count?: { comments: number; checklistItems: number };
+  /** Task induk (referensi); dari API list board. */
+  parentTaskId?: string | null;
+  parentTask?: {
+    id: string;
+    taskNumber: number;
+    title: string;
+    project?: { code: string } | null;
+  } | null;
+  /** Dependensi aktif (task harus selesai dulu). */
+  dependsOn?: { dependsOnId: string }[];
 };
 
 const PRIORITY_STYLE: Record<
@@ -95,6 +109,29 @@ const TASK_TYPE_ICONS: Record<string, typeof CheckSquare> = {
 
 function typeLabel(type: string) {
   return taskTypeLabel(type);
+}
+
+function kanbanActiveDepCount(task: KanbanTask): number {
+  return task.dependsOn?.length ?? 0;
+}
+
+function kanbanParentRefLine(task: KanbanTask): {
+  short: string;
+  title: string;
+} | null {
+  if (!task.parentTaskId?.trim()) return null;
+  const p = task.parentTask;
+  if (p) {
+    const pub = formatKanbanTaskPublicId({
+      id: p.id,
+      taskNumber: p.taskNumber,
+      project: p.project ?? task.project,
+    });
+    const short =
+      pub !== "—" ? `${pub} — ${p.title}` : p.title;
+    return { short, title: `${pub !== "—" ? `${pub} · ` : ""}${p.title}` };
+  }
+  return { short: "Referensi task", title: "Task induk (detail tidak dimuat)" };
 }
 
 function priorityOrder(p: string): number {
@@ -177,6 +214,8 @@ function BoardTaskDragPreview({
     showProjectOnCard && (task.project?.name?.trim() || task.project?.code)
       ? (task.project?.name?.trim() || task.project?.code)
       : null;
+  const depCount = kanbanActiveDepCount(task);
+  const parentRef = kanbanParentRefLine(task);
   return (
     <div
       className={cn(
@@ -205,6 +244,27 @@ function BoardTaskDragPreview({
         </span>
       </div>
       <p className="line-clamp-2 font-medium text-zinc-900">{task.title}</p>
+      {depCount > 0 || parentRef ? (
+        <div className="mt-2 space-y-1 rounded-md border border-zinc-100 bg-zinc-50/50 px-2 py-1.5 text-[10px] leading-snug">
+          {depCount > 0 ? (
+            <p
+              className="flex items-start gap-1 font-medium text-amber-800/95"
+              title="Task ini punya dependensi yang memblokir progres sampai task tersebut selesai."
+            >
+              <Link2 className="size-3 shrink-0 opacity-90" aria-hidden />
+              <span>
+                {depCount} dependensi
+              </span>
+            </p>
+          ) : null}
+          {parentRef ? (
+            <p className="flex items-start gap-1 text-zinc-600" title={parentRef.title}>
+              <CornerDownRight className="size-3 shrink-0 opacity-90" aria-hidden />
+              <span className="line-clamp-2">Referensi: {parentRef.short}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {projectLabel ? (
         <p className="mt-2 truncate text-[11px] font-medium text-zinc-600">
           {projectLabel}
@@ -393,7 +453,7 @@ function BoardTaskCard({
     Boolean(dueStr && dueStr < today) &&
     !["done", "cancelled", "completed"].includes(task.status.toLowerCase());
 
-  const checks = task._count?.checklists ?? 0;
+  const checks = task._count?.checklistItems ?? 0;
   const comments = task._count?.comments ?? 0;
   const assignees = task.assignees ?? [];
   const showAssignees = assignees.slice(0, 3);
@@ -403,37 +463,45 @@ function BoardTaskCard({
     showProjectOnCard && (task.project?.name?.trim() || task.project?.code)
       ? (task.project?.name?.trim() || task.project?.code)
       : null;
+  const depCount = kanbanActiveDepCount(task);
+  const parentRef = kanbanParentRefLine(task);
+  const linkKey = taskBoardLinkKey(task);
 
   return (
     <div
       ref={setNodeRef}
       style={style}
-      className={cn(
-        "select-none rounded-md border border-zinc-200 bg-white p-3 text-sm shadow-sm transition-[box-shadow,transform]",
-        "border-l-[3px] border-l-solid",
-        priorityBorderClass(pr),
-        !readOnly && "cursor-grab touch-none active:cursor-grabbing",
-        readOnly && "cursor-pointer opacity-[0.92]",
-        isDragging && "z-10 opacity-50 shadow-lg ring-2 ring-sky-400/80",
-        onOpen && !readOnly && "hover:-translate-y-px hover:shadow-md",
-      )}
       {...(!readOnly ? listeners : {})}
       {...(!readOnly ? attributes : {})}
-      {...(readOnly && onOpen
-        ? ({ role: "button" as const, tabIndex: 0 } as const)
-        : {})}
-      onClick={() => {
-        if (skipClickRef.current) return;
-        onOpen?.(task.id);
-      }}
-      onKeyDown={(e) => {
-        if (!onOpen) return;
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen(task.id);
-        }
-      }}
+      className={cn(
+        "select-none rounded-md border border-zinc-200 bg-white text-sm shadow-sm transition-[box-shadow,transform]",
+        "border-l-[3px] border-l-solid",
+        priorityBorderClass(pr),
+        isDragging && "z-10 opacity-50 shadow-lg ring-2 ring-sky-400/80",
+        !readOnly && "cursor-grab touch-none active:cursor-grabbing",
+      )}
     >
+      <div
+        className={cn(
+          "min-w-0 flex-1 p-3",
+          onOpen && "cursor-pointer",
+          !readOnly && onOpen && "hover:-translate-y-px hover:shadow-md",
+          readOnly && "opacity-[0.92]",
+        )}
+        {...(onOpen ? ({ role: "button" as const, tabIndex: 0 } as const) : {})}
+        onClick={(e) => {
+          if (skipClickRef.current) return;
+          e.stopPropagation();
+          onOpen?.(linkKey);
+        }}
+        onKeyDown={(e) => {
+          if (!onOpen) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onOpen(linkKey);
+          }
+        }}
+      >
       <div className="mb-2 flex flex-wrap gap-1">
         <span
           className={cn(typeBadgeClass(), "inline-flex items-center gap-0.5")}
@@ -454,6 +522,30 @@ function BoardTaskCard({
       <p className="mb-2 line-clamp-3 text-sm font-medium leading-snug text-zinc-900">
         {task.title}
       </p>
+      {depCount > 0 || parentRef ? (
+        <div className="mb-2 space-y-1 rounded-md border border-zinc-100 bg-zinc-50/50 px-2 py-1.5 text-[10px] leading-snug">
+          {depCount > 0 ? (
+            <p
+              className="flex items-start gap-1 font-medium text-amber-800/95"
+              title="Task ini punya dependensi yang memblokir progres sampai task tersebut selesai."
+            >
+              <Link2 className="size-3 shrink-0 opacity-90" aria-hidden />
+              <span>
+                {depCount} dependensi
+              </span>
+            </p>
+          ) : null}
+          {parentRef ? (
+            <p
+              className="flex items-start gap-1 text-zinc-600"
+              title={parentRef.title}
+            >
+              <CornerDownRight className="size-3 shrink-0 opacity-90" aria-hidden />
+              <span className="line-clamp-2">Referensi: {parentRef.short}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {projectLabel ? (
         <p
           className="mb-2 truncate text-[11px] font-medium text-zinc-600"
@@ -558,6 +650,7 @@ function BoardTaskCard({
       <p className="mt-1.5 font-mono text-[10px] font-medium tracking-wide text-zinc-500">
         {formatKanbanTaskPublicId(task)}
       </p>
+      </div>
     </div>
   );
 }

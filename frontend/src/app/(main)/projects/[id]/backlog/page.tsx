@@ -67,6 +67,7 @@ import {
   type ListPageSize,
 } from "@/lib/list-pagination";
 import { cmpOptionalStringDir } from "@/lib/column-sort";
+import { statusToBoardColumn } from "@/components/features/board/board-constants";
 
 type ListMetaOffset = {
   mode: "offset";
@@ -207,7 +208,7 @@ export default function BacklogPage() {
     queryFn: async () => {
       const statusParams =
         statusF === "__backlog_view__"
-          ? { statuses: "backlog,todo" }
+          ? { backlogTodoBand: "1" }
           : statusF && statusF !== "__all__"
             ? { status: statusF }
             : {};
@@ -269,8 +270,10 @@ export default function BacklogPage() {
   const rows = useMemo(() => {
     let r = rowsRaw;
     if (statusF === "__backlog_view__") {
-      const ok = new Set(["backlog", "todo"]);
-      r = r.filter((row) => ok.has(row.status));
+      r = r.filter((row) => {
+        const col = statusToBoardColumn(row.status);
+        return col === "backlog" || col === "todo";
+      });
     }
     if (paginationMode !== "offset" || !isClientSort) return r;
     if (sortBy === "epic") {

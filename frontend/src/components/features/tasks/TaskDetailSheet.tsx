@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  defaultLinkAttachmentLabel,
+  normalizeAttachmentUrl,
+} from "@/lib/attachment-url";
 import { uploadFile } from "@/lib/upload";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
 import { format } from "date-fns";
@@ -24,6 +29,7 @@ import {
   Activity,
   MessageSquare,
   Paperclip,
+  Plus,
   CalendarDays,
   User2,
   RotateCcw,
@@ -33,6 +39,7 @@ import {
   LifeBuoy,
   Database,
   RefreshCw,
+  Link2,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -61,9 +68,28 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { taskTypeLabel } from "@/lib/task-types";
 import { canParticipateInDiscussion } from "@/lib/project-detail-permissions";
+import {
+  BOARD_MAIN_PIPELINE,
+  BOARD_PARKING_LOT,
+  statusToBoardColumn,
+  type BoardColumnStatus,
+} from "@/components/features/board/board-constants";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
 
 export type TaskDetailPayload = {
   id: string;
+  /** Token unik untuk tautan berbagi; GET detail mengikat aturan akses ketat. */
+  shareToken?: string | null;
   taskNumber: number;
   projectId: string;
   title: string;
@@ -93,7 +119,12 @@ export type TaskDetailPayload = {
     mimeType: string | null;
     size: number | null;
   }[];
-  checklists: { id: string; text: string; done: boolean; order: number }[];
+  checklistGroups: {
+    id: string;
+    title: string;
+    order: number;
+    items: { id: string; text: string; done: boolean; order: number }[];
+  }[];
   dependsOn: {
     id: string;
     type: string;
@@ -105,6 +136,7 @@ type CommentRow = {
   id: string;
   content: string;
   createdAt: string;
+  editedAt: string | null;
   authorId: string;
   author: { id: string; name: string; image: string | null };
   attachments: {
@@ -133,6 +165,8 @@ type Props = {
   onUpdated?: () => void;
   presentation?: "default" | "trackly";
   onRequestEdit?: () => void;
+  /** Jika true: task dimuat dari deep link board proyek lain → redirect ke board proyek tugas. */
+  syncBoardDeepLink?: boolean;
 };
 
 const TASK_TYPE_ICONS: Record<string, typeof CheckSquare> = {
@@ -201,6 +235,27 @@ const PRIORITY_BADGE: Record<string, string> = {
   critical: "bg-red-50 text-red-700 border-red-200",
 };
 
+/** Selaras dengan `progressStatuses` di backend `tasks.service.ts` — memicu cek dependensi. */
+const STATUSES_REQUIRING_DEPS_CLEAR = new Set<string>([
+  "in_progress",
+  "awaiting_approval",
+  "on_check",
+  "need_revision",
+  "completed",
+]);
+
+const TASK_BOARD_COLUMN_SELECT_ITEMS = [
+  ...BOARD_MAIN_PIPELINE.map((x) => ({ value: x.value, label: x.label })),
+  ...BOARD_PARKING_LOT.map((x) => ({ value: x.value, label: x.label })),
+];
+
+function taskFetchErrorMessage(err: unknown): string {
+  const msg = (err as { response?: { data?: { message?: string } } })?.response
+    ?.data?.message;
+  if (typeof msg === "string" && msg.trim()) return msg.trim();
+  return "Gagal memuat tugas.";
+}
+
 function formatTaskCode(project: { code: string } | undefined, taskNumber: number) {
   if (!project?.code || !taskNumber) return null;
   return `${project.code}-${String(taskNumber).padStart(4, "0")}`;
@@ -249,8 +304,15 @@ function describeActivity(log: ActivityLogRow): string {
 }
 
 export function TaskDetailSheet({
-  taskId, projectId, open, onOpenChange, onUpdated, onRequestEdit,
+  taskId,
+  projectId,
+  open,
+  onOpenChange,
+  onUpdated,
+  onRequestEdit,
+  syncBoardDeepLink = false,
 }: Props) {
+  const router = useRouter();
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string; id?: string } | undefined)?.role ?? "";
@@ -260,11 +322,21 @@ export function TaskDetailSheet({
 
   const [commentText, setCommentText] = useState("");
   const [commentPendingFiles, setCommentPendingFiles] = useState<File[]>([]);
-  const [checkText, setCheckText] = useState("");
+  const [newItemByGroup, setNewItemByGroup] = useState<Record<string, string>>({});
+  const [deleteChecklistGroupId, setDeleteChecklistGroupId] = useState<string | null>(null);
   const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
   const [editingChecklistText, setEditingChecklistText] = useState("");
   const [attBusy, setAttBusy] = useState(false);
+  const [newLinkUrl, setNewLinkUrl] = useState("");
+  const [newLinkName, setNewLinkName] = useState("");
+  const [editingAttachmentId, setEditingAttachmentId] = useState<string | null>(
+    null,
+  );
+  const [editingAttachmentUrl, setEditingAttachmentUrl] = useState("");
+  const [editingAttachmentName, setEditingAttachmentName] = useState("");
   const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState("");
 
   const MAX_COMMENT_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -277,49 +349,91 @@ export function TaskDetailSheet({
     enabled: open && Boolean(taskId),
   });
 
+  const rowId = taskQ.data?.id ?? null;
+  const commentTaskKey = rowId ?? taskId;
+
+  useEffect(() => {
+    if (!syncBoardDeepLink || !open || !taskQ.isSuccess || !taskQ.data) return;
+    const loaded = taskQ.data;
+    if (loaded.projectId !== projectId) {
+      toast.info("Membuka papan proyek untuk tugas ini…");
+      const linkParam = loaded.shareToken ?? loaded.id;
+      router.replace(`/projects/${loaded.projectId}/board?task=${linkParam}`);
+    }
+  }, [
+    syncBoardDeepLink,
+    open,
+    taskQ.isSuccess,
+    taskQ.data,
+    projectId,
+    router,
+  ]);
+
   const commentsQ = useQuery({
-    queryKey: ["task", taskId, "comments"],
+    queryKey: ["task", commentTaskKey, "comments"],
     queryFn: async () => {
-      const res = await api.get<CommentRow[]>(`/api/tasks/${taskId}/comments`);
+      const res = await api.get<CommentRow[]>(
+        `/api/tasks/${commentTaskKey}/comments`,
+      );
       return res.data;
     },
-    enabled: open && Boolean(taskId),
+    enabled: open && Boolean(String(commentTaskKey ?? "").trim()),
   });
 
   const activityQ = useQuery({
-    queryKey: ["task", taskId, "activity"],
+    queryKey: ["task", rowId, "activity"],
     queryFn: async () => {
+      const id = rowId;
+      if (!id) return [];
       const res = await api.get<{ data: ActivityLogRow[] }>("/api/activity-log", {
-        params: { entityType: "task", entityId: taskId, projectId, take: "50" },
+        params: { entityType: "task", entityId: id, projectId, take: "50" },
       });
       return res.data.data;
     },
-    enabled: open && Boolean(taskId) && canViewTaskActivity,
+    enabled: open && Boolean(rowId) && canViewTaskActivity,
   });
 
   function handleOpenChange(next: boolean) {
     if (!next) {
       setCommentText("");
       setCommentPendingFiles([]);
-      setCheckText("");
+      setNewItemByGroup({});
+      setDeleteChecklistGroupId(null);
       setEditingChecklistId(null);
       setEditingChecklistText("");
+      setNewLinkUrl("");
+      setNewLinkName("");
+      setEditingAttachmentId(null);
+      setEditingAttachmentUrl("");
+      setEditingAttachmentName("");
+      setEditingCommentId(null);
+      setEditingCommentText("");
     }
     onOpenChange(next);
   }
 
   function invalidateTask() {
     void qc.invalidateQueries({ queryKey: ["task", taskId] });
+    if (rowId && rowId !== taskId) {
+      void qc.invalidateQueries({ queryKey: ["task", rowId] });
+    }
     void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
     void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
+    if (rowId && rowId !== taskId) {
+      void qc.invalidateQueries({ queryKey: ["task", rowId, "activity"] });
+    }
     onUpdated?.();
   }
 
   const updateStatus = useMutation({
     mutationFn: async (newStatus: string) => {
-      await api.patch(`/api/tasks/${taskId}`, { status: newStatus });
+      if (!rowId) return;
+      await api.patch(`/api/tasks/${rowId}`, { status: newStatus });
     },
-    onSuccess: () => { invalidateTask(); toast.success("Status diperbarui"); },
+    onSuccess: () => {
+      invalidateTask();
+      toast.success("Posisi di papan diperbarui");
+    },
     onError: (err: unknown) => {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message ?? "Gagal mengubah status";
       toast.error(msg);
@@ -328,7 +442,10 @@ export function TaskDetailSheet({
 
   const addComment = useMutation({
     mutationFn: async () => {
-      if (!taskId) return;
+      const idKey = (rowId ?? taskId)?.trim();
+      if (!idKey) {
+        throw new Error("no_task");
+      }
       const text = commentText.trim();
       const atts: { url: string; name: string; mimeType: string; size: number }[] = [];
       for (const file of commentPendingFiles) {
@@ -343,12 +460,21 @@ export function TaskDetailSheet({
         const err = new Error("empty");
         throw err;
       }
-      await api.post(`/api/tasks/${taskId}/comments`, { content: text, attachments: atts.length ? atts : undefined });
+      await api.post(`/api/tasks/${idKey}/comments`, {
+        content: text,
+        attachments: atts.length ? atts : undefined,
+      });
     },
     onSuccess: () => {
       setCommentText("");
       setCommentPendingFiles([]);
+      void qc.invalidateQueries({
+        queryKey: ["task", commentTaskKey, "comments"],
+      });
       void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] });
+      if (rowId && rowId !== taskId) {
+        void qc.invalidateQueries({ queryKey: ["task", rowId, "comments"] });
+      }
       toast.success("Komentar ditambahkan");
     },
     onError: (e: unknown) => {
@@ -356,22 +482,59 @@ export function TaskDetailSheet({
         toast.error("Tulis komentar atau lampirkan setidaknya satu file");
         return;
       }
+      if (e instanceof Error && e.message === "no_task") {
+        toast.error("Tunggu data tugas selesai dimuat, lalu coba lagi");
+        return;
+      }
       toast.error("Gagal menambah komentar");
     },
   });
-
   const toggleCheck = useMutation({
     mutationFn: async ({ checklistId, done }: { checklistId: string; done: boolean }) => {
-      await api.patch(`/api/tasks/${taskId}/checklists/${checklistId}`, { done });
+      if (!rowId) return;
+      await api.patch(`/api/tasks/${rowId}/checklists/${checklistId}`, { done });
     },
     onSuccess: () => invalidateTask(),
     onError: () => toast.error("Gagal update checklist"),
   });
 
+  const createChecklistGroup = useMutation({
+    mutationFn: async () => {
+      if (!rowId) return;
+      await api.post(`/api/tasks/${rowId}/checklist-groups`, {});
+    },
+    onSuccess: () => {
+      invalidateTask();
+      toast.success("Checklist baru dibuat");
+    },
+    onError: () => toast.error("Gagal membuat checklist"),
+  });
+
+  const removeChecklistGroup = useMutation({
+    mutationFn: async (groupId: string) => {
+      if (!rowId) return;
+      await api.delete(`/api/tasks/${rowId}/checklist-groups/${groupId}`);
+    },
+    onSuccess: () => {
+      setDeleteChecklistGroupId(null);
+      setEditingChecklistId(null);
+      invalidateTask();
+      toast.success("Checklist beserta isinya dihapus");
+    },
+    onError: () => toast.error("Gagal menghapus checklist"),
+  });
+
   const addCheck = useMutation({
-    mutationFn: async () => { await api.post(`/api/tasks/${taskId}/checklists`, { text: checkText.trim() }); },
-    onSuccess: () => { setCheckText(""); invalidateTask(); toast.success("Item checklist ditambahkan"); },
-    onError: () => toast.error("Gagal menambah checklist"),
+    mutationFn: async ({ groupId, text }: { groupId: string; text: string }) => {
+      if (!rowId) return;
+      await api.post(`/api/tasks/${rowId}/checklists`, { groupId, text });
+    },
+    onSuccess: (_, vars) => {
+      setNewItemByGroup((prev) => ({ ...prev, [vars.groupId]: "" }));
+      invalidateTask();
+      toast.success("Item checklist ditambahkan");
+    },
+    onError: () => toast.error("Gagal menambah item checklist"),
   });
 
   const updateCheckText = useMutation({
@@ -382,7 +545,8 @@ export function TaskDetailSheet({
       checklistId: string;
       text: string;
     }) => {
-      await api.patch(`/api/tasks/${taskId}/checklists/${checklistId}`, { text });
+      if (!rowId) return;
+      await api.patch(`/api/tasks/${rowId}/checklists/${checklistId}`, { text });
     },
     onSuccess: () => {
       setEditingChecklistId(null);
@@ -395,12 +559,13 @@ export function TaskDetailSheet({
 
   const deleteCheck = useMutation({
     mutationFn: async (checklistId: string) => {
-      await api.delete(`/api/tasks/${taskId}/checklists/${checklistId}`);
+      if (!rowId) return;
+      await api.delete(`/api/tasks/${rowId}/checklists/${checklistId}`);
     },
     onSuccess: (_, checklistId) => {
       setEditingChecklistId((id) => (id === checklistId ? null : id));
       invalidateTask();
-      toast.success("Item checklist dihapus");
+      toast.success("Item dihapus");
     },
     onError: () => toast.error("Gagal menghapus checklist"),
   });
@@ -428,7 +593,7 @@ export function TaskDetailSheet({
       toast.error("Teks checklist tidak boleh kosong");
       return;
     }
-    if (!taskId || !editingChecklistId) return;
+    if (!rowId || !editingChecklistId) return;
     if (trimmed === originalText) {
       cancelEditChecklist();
       return;
@@ -437,14 +602,14 @@ export function TaskDetailSheet({
   }
 
   async function uploadAndAttach(files: File[]) {
-    if (!taskId || attBusy) return;
+    if (!rowId || attBusy) return;
     setAttBusy(true);
     let completed = 0;
     try {
       for (const file of files) {
         if (file.size > 10 * 1024 * 1024) { toast.warning(`"${file.name}" terlalu besar (maks 10 MB)`); continue; }
         const { url, name } = await uploadFile(file, "tasks");
-        await api.post(`/api/tasks/${taskId}/attachments`, { url, name });
+        await api.post(`/api/tasks/${rowId}/attachments`, { url, name });
         completed++;
       }
       invalidateTask();
@@ -462,26 +627,170 @@ export function TaskDetailSheet({
   }
 
   const delAtt = useMutation({
-    mutationFn: async (attachmentId: string) => { await api.delete(`/api/tasks/${taskId}/attachments/${attachmentId}`); },
+    mutationFn: async (attachmentId: string) => {
+      if (!rowId) return;
+      await api.delete(`/api/tasks/${rowId}/attachments/${attachmentId}`);
+    },
     onSuccess: () => { invalidateTask(); toast.success("Lampiran dihapus"); },
     onError: () => toast.error("Gagal menghapus lampiran"),
   });
 
-  const deleteComment = useMutation({
-    mutationFn: async (commentId: string) => {
-      await api.delete(`/api/tasks/${taskId}/comments/${commentId}`);
+  const addUrlAttachment = useMutation({
+    mutationFn: async () => {
+      if (!rowId) return;
+      const normalized = normalizeAttachmentUrl(newLinkUrl);
+      if (!normalized) throw new Error("bad_url");
+      const label =
+        newLinkName.trim() || defaultLinkAttachmentLabel(normalized);
+      await api.post(`/api/tasks/${rowId}/attachments`, {
+        url: normalized,
+        name: label,
+      });
     },
     onSuccess: () => {
+      setNewLinkUrl("");
+      setNewLinkName("");
+      invalidateTask();
+      toast.success("Tautan ditambahkan");
+    },
+    onError: (e: unknown) => {
+      if (e instanceof Error && e.message === "bad_url") {
+        toast.error("URL tidak valid");
+        return;
+      }
+      toast.error("Gagal menambah tautan");
+    },
+  });
+
+  const updateUrlAttachment = useMutation({
+    mutationFn: async (p: {
+      attachmentId: string;
+      url: string;
+      name: string;
+    }) => {
+      if (!rowId) return;
+      const normalized = normalizeAttachmentUrl(p.url);
+      if (!normalized) throw new Error("bad_url");
+      const n = p.name.trim();
+      if (!n) throw new Error("bad_name");
+      await api.patch(`/api/tasks/${rowId}/attachments/${p.attachmentId}`, {
+        url: normalized,
+        name: n,
+      });
+    },
+    onSuccess: () => {
+      setEditingAttachmentId(null);
+      setEditingAttachmentUrl("");
+      setEditingAttachmentName("");
+      invalidateTask();
+      toast.success("Lampiran diperbarui");
+    },
+    onError: (e: unknown) => {
+      if (e instanceof Error && e.message === "bad_url") {
+        toast.error("URL tidak valid");
+        return;
+      }
+      if (e instanceof Error && e.message === "bad_name") {
+        toast.error("Label tidak boleh kosong");
+        return;
+      }
+      toast.error("Gagal memperbarui lampiran");
+    },
+  });
+
+  function startEditAttachment(a: { id: string; url: string; name: string }) {
+    setEditingAttachmentId(a.id);
+    setEditingAttachmentUrl(a.url);
+    setEditingAttachmentName(a.name);
+  }
+
+  function cancelEditAttachment() {
+    setEditingAttachmentId(null);
+    setEditingAttachmentUrl("");
+    setEditingAttachmentName("");
+  }
+
+  function commitEditAttachment(orig: { url: string; name: string }) {
+    if (!rowId || !editingAttachmentId) return;
+    const url = editingAttachmentUrl.trim();
+    const name = editingAttachmentName.trim();
+    if (!name) {
+      toast.error("Label tidak boleh kosong");
+      return;
+    }
+    const norm = normalizeAttachmentUrl(url);
+    if (!norm) {
+      toast.error("URL tidak valid");
+      return;
+    }
+    if (norm === orig.url.trim() && name === orig.name.trim()) {
+      cancelEditAttachment();
+      return;
+    }
+    updateUrlAttachment.mutate({
+      attachmentId: editingAttachmentId,
+      url: url,
+      name,
+    });
+  }
+
+  const deleteComment = useMutation({
+    mutationFn: async (commentId: string) => {
+      const idKey = (rowId ?? taskId)?.trim();
+      if (!idKey) throw new Error("no_task");
+      await api.delete(`/api/tasks/${idKey}/comments/${commentId}`);
+    },
+    onSuccess: () => {
+      setEditingCommentId(null);
+      setEditingCommentText("");
+      void qc.invalidateQueries({
+        queryKey: ["task", commentTaskKey, "comments"],
+      });
       void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] });
+      if (rowId && rowId !== taskId) {
+        void qc.invalidateQueries({ queryKey: ["task", rowId, "comments"] });
+      }
+      void qc.invalidateQueries({ queryKey: ["task", rowId, "activity"] });
       void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
       toast.success("Komentar dihapus");
     },
     onError: () => toast.error("Gagal menghapus komentar"),
   });
 
+  const updateCommentM = useMutation({
+    mutationFn: async (p: { commentId: string; content: string }) => {
+      const idKey = (rowId ?? taskId)?.trim();
+      if (!idKey) throw new Error("no_task");
+      await api.patch(`/api/tasks/${idKey}/comments/${p.commentId}`, {
+        content: p.content,
+      });
+    },
+    onSuccess: () => {
+      setEditingCommentId(null);
+      setEditingCommentText("");
+      void qc.invalidateQueries({
+        queryKey: ["task", commentTaskKey, "comments"],
+      });
+      void qc.invalidateQueries({ queryKey: ["task", taskId, "comments"] });
+      if (rowId && rowId !== taskId) {
+        void qc.invalidateQueries({ queryKey: ["task", rowId, "comments"] });
+      }
+      void qc.invalidateQueries({ queryKey: ["task", rowId, "activity"] });
+      void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
+      toast.success("Komentar diperbarui");
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Gagal memperbarui komentar";
+      toast.error(msg);
+    },
+  });
+
   const deleteTask = useMutation({
     mutationFn: async () => {
-      await api.delete(`/api/tasks/${taskId}`);
+      if (!rowId) return;
+      await api.delete(`/api/tasks/${rowId}`);
     },
     onSuccess: () => {
       setDeleteTaskOpen(false);
@@ -498,15 +807,31 @@ export function TaskDetailSheet({
   });
 
   const t = taskQ.data;
+  const boardColumn: BoardColumnStatus | null = t
+    ? statusToBoardColumn(t.status)
+    : null;
   const TypeIcon = t ? (TASK_TYPE_ICONS[t.type] ?? CheckSquare) : CheckSquare;
   const taskCode = t ? formatTaskCode(t.project, t.taskNumber) : null;
-  const isOverdue = t?.dueDate && new Date(t.dueDate) < new Date() && !["done", "completed", "cancelled"].includes(t.status);
-  const checkDone = t?.checklists.filter((c) => c.done).length ?? 0;
-  const checkTotal = t?.checklists.length ?? 0;
+  const isOverdue = Boolean(
+    t?.dueDate &&
+      new Date(t.dueDate) < new Date() &&
+      boardColumn &&
+      !["completed", "cancelled"].includes(boardColumn),
+  );
+  const checklistItemsFlat = t?.checklistGroups.flatMap((g) => g.items) ?? [];
+  const checkDone = checklistItemsFlat.filter((c) => c.done).length;
+  const checkTotal = checklistItemsFlat.length;
   const checkPct = checkTotal > 0 ? Math.round((checkDone / checkTotal) * 100) : 0;
-  const currentPipelineIdx = t ? PIPELINE_STATUSES.findIndex((s) => s.value === t.status) : -1;
-  const nextStatus = currentPipelineIdx >= 0 && currentPipelineIdx < PIPELINE_STATUSES.length - 1 ? PIPELINE_STATUSES[currentPipelineIdx + 1] : null;
-  const isParked = t ? ["on_hold", "cancelled"].includes(t.status) : false;
+  const currentPipelineIdx = boardColumn
+    ? PIPELINE_STATUSES.findIndex((s) => s.value === boardColumn)
+    : -1;
+  const nextStatus =
+    currentPipelineIdx >= 0 && currentPipelineIdx < PIPELINE_STATUSES.length - 1
+      ? PIPELINE_STATUSES[currentPipelineIdx + 1]
+      : null;
+  const isParked = boardColumn
+    ? ["on_hold", "cancelled"].includes(boardColumn)
+    : false;
   const blockedDeps = (t?.dependsOn ?? []).filter((d) => !["completed", "done"].includes(d.dependsOn.status));
 
   const isAssignee = Boolean(
@@ -516,6 +841,44 @@ export function TaskDetailSheet({
   const canComment =
     baseParticipate && (role !== "developer" || isAssignee);
   const canMutate = canComment;
+
+  async function copyBoardTaskLink() {
+    const pid = t?.projectId ?? projectId;
+    const linkKey = (t?.shareToken ?? t?.id) ?? rowId ?? taskId;
+    if (!linkKey || typeof window === "undefined") return;
+    const url = `${window.location.origin}/projects/${pid}/board?task=${linkKey}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Link task disalin");
+    } catch {
+      toast.error("Gagal menyalin link");
+    }
+  }
+
+  function startEditComment(c: CommentRow) {
+    setEditingCommentId(c.id);
+    setEditingCommentText(c.content ?? "");
+  }
+
+  function cancelEditComment() {
+    setEditingCommentId(null);
+    setEditingCommentText("");
+  }
+
+  function commitEditComment(c: CommentRow) {
+    const raw = editingCommentText;
+    const next = raw.trim();
+    const hasAtt = (c.attachments ?? []).length > 0;
+    if (!next && !hasAtt) {
+      toast.error("Komentar harus berisi teks atau setidaknya satu lampiran");
+      return;
+    }
+    if (next === (c.content ?? "").trim()) {
+      cancelEditComment();
+      return;
+    }
+    updateCommentM.mutate({ commentId: c.id, content: raw });
+  }
 
   return (
     <>
@@ -579,6 +942,19 @@ export function TaskDetailSheet({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                {taskId ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    onClick={() => void copyBoardTaskLink()}
+                    aria-label="Copy link task"
+                  >
+                    <Link2 className="size-3" />
+                    Copy link task
+                  </Button>
+                ) : null}
                 {canDeleteTask && (
                   <Button
                     type="button"
@@ -607,18 +983,22 @@ export function TaskDetailSheet({
             <div className="mt-4">
               <div className="flex items-center justify-center overflow-x-auto px-2 pb-1 pt-1">
                 {PIPELINE_STATUSES.map((step, idx) => {
-                  const isCurrent = t.status === step.value;
-                  const isPast = currentPipelineIdx > idx;
-                  const isFuture = currentPipelineIdx < idx || currentPipelineIdx === -1;
+                  const isCurrent =
+                    Boolean(boardColumn) && step.value === boardColumn && !isParked;
+                  const isPast =
+                    !isParked && currentPipelineIdx >= 0 && currentPipelineIdx > idx;
+                  const isFuture =
+                    isParked ||
+                    currentPipelineIdx < 0 ||
+                    currentPipelineIdx < idx;
                   return (
                     <div key={step.value} className="flex items-center">
                       <div className="flex min-w-0 flex-col items-center gap-1.5">
                         <div className={cn(
                           "flex size-10 items-center justify-center rounded-full border-[2.5px] text-[11px] font-bold transition-all",
-                          isCurrent && !isParked && "border-primary bg-primary text-white shadow-md shadow-primary/20",
+                          isCurrent && "border-primary bg-primary text-white shadow-md shadow-primary/20",
                           isPast && "border-emerald-500 bg-emerald-500 text-white",
-                          isFuture && "border-zinc-200 bg-zinc-50 text-zinc-400",
-                          isParked && isCurrent && "border-orange-300 bg-orange-50 text-orange-500",
+                          isFuture && !isCurrent && !isPast && "border-zinc-200 bg-zinc-50 text-zinc-400",
                         )}>
                           {isPast ? <CheckCircle2 className="size-4" /> : step.short}
                         </div>
@@ -642,9 +1022,9 @@ export function TaskDetailSheet({
                     <ChevronRight className="size-4 text-zinc-300" />
                     <span className={cn(
                       "rounded-full px-2.5 py-1 text-xs font-semibold",
-                      t.status === "on_hold" ? "bg-orange-100 text-orange-700" : "bg-red-100 text-red-700"
+                      boardColumn === "on_hold" ? "bg-orange-100 text-orange-700" : "bg-red-100 text-red-700"
                     )}>
-                      {t.status === "on_hold" ? "On Hold" : "Cancelled"}
+                      {boardColumn === "on_hold" ? "On Hold" : "Cancelled"}
                     </span>
                   </div>
                 )}
@@ -652,14 +1032,73 @@ export function TaskDetailSheet({
 
               {/* Action row */}
               {canMutate && (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <div className="mt-3 flex flex-col items-stretch gap-3">
+                  {boardColumn ? (
+                    <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:justify-center sm:gap-3">
+                      <Label
+                        htmlFor="task-detail-board-column"
+                        className="text-center text-[11px] font-semibold uppercase tracking-wider text-zinc-500 sm:shrink-0 sm:pt-0.5 sm:text-left"
+                      >
+                        Kolom papan
+                      </Label>
+                      <Select
+                        value={boardColumn}
+                        onValueChange={(v) => {
+                          if (v == null || v === boardColumn) return;
+                          updateStatus.mutate(v);
+                        }}
+                        items={TASK_BOARD_COLUMN_SELECT_ITEMS}
+                      >
+                        <SelectTrigger
+                          id="task-detail-board-column"
+                          size="sm"
+                          className="h-8 w-full max-w-xs border-zinc-200 bg-white"
+                          disabled={updateStatus.isPending}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent align="center">
+                          <SelectGroup>
+                            <SelectLabel className="text-zinc-500">Alur kerja</SelectLabel>
+                            {BOARD_MAIN_PIPELINE.map((col) => (
+                              <SelectItem
+                                key={col.value}
+                                value={col.value}
+                                disabled={
+                                  col.value === boardColumn ||
+                                  (blockedDeps.length > 0 &&
+                                    STATUSES_REQUIRING_DEPS_CLEAR.has(col.value))
+                                }
+                              >
+                                {col.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                          <SelectSeparator />
+                          <SelectGroup>
+                            <SelectLabel className="text-zinc-500">Parking</SelectLabel>
+                            {BOARD_PARKING_LOT.map((col) => (
+                              <SelectItem
+                                key={col.value}
+                                value={col.value}
+                                disabled={col.value === boardColumn}
+                              >
+                                {col.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                   {blockedDeps.length > 0 && nextStatus && (
                     <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs text-amber-700">
                       <AlertTriangle className="size-3 shrink-0" />
                       Diblokir: {blockedDeps.map((d) => d.dependsOn.title).join(", ")}
                     </div>
                   )}
-                  {nextStatus && !isParked && t.status !== "completed" && (
+                  {nextStatus && !isParked && boardColumn !== "completed" && (
                     <Button
                       size="sm"
                       className="h-7 gap-1 px-3 text-xs"
@@ -670,13 +1109,13 @@ export function TaskDetailSheet({
                       Mark as {nextStatus.label}
                     </Button>
                   )}
-                  {!["on_hold", "cancelled", "completed"].includes(t.status) && (
+                  {!["on_hold", "cancelled", "completed"].includes(boardColumn ?? "") && (
                     <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-orange-600 hover:border-orange-200 hover:bg-orange-50" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("on_hold")}>
                       <PauseCircle className="size-3" />
                       On Hold
                     </Button>
                   )}
-                  {!["cancelled", "completed"].includes(t.status) && (
+                  {!["cancelled", "completed"].includes(boardColumn ?? "") && (
                     <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-red-600 hover:border-red-200 hover:bg-red-50" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("cancelled")}>
                       <XCircle className="size-3" />
                       Cancel
@@ -688,6 +1127,7 @@ export function TaskDetailSheet({
                       Reopen
                     </Button>
                   )}
+                  </div>
                 </div>
               )}
             </div>
@@ -695,7 +1135,9 @@ export function TaskDetailSheet({
         ) : null}
 
         {taskQ.isError && (
-          <div className="p-6 text-sm text-red-600">Gagal memuat tugas.</div>
+          <div className="p-6 text-sm text-red-600">
+            {taskFetchErrorMessage(taskQ.error)}
+          </div>
         )}
 
         {/* ── BODY ── */}
@@ -718,8 +1160,23 @@ export function TaskDetailSheet({
 
                 {/* Checklist */}
                 <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Checklist</p>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Checklist</p>
+                      {canMutate && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 gap-1 px-2.5 text-xs"
+                          disabled={!rowId || createChecklistGroup.isPending}
+                          onClick={() => createChecklistGroup.mutate()}
+                        >
+                          <Plus className="size-3 shrink-0" />
+                          Checklist baru
+                        </Button>
+                      )}
+                    </div>
                     <span className="text-xs text-zinc-400">{checkDone}/{checkTotal}</span>
                   </div>
                   {checkTotal > 0 && (
@@ -730,130 +1187,186 @@ export function TaskDetailSheet({
                       <span className="text-[11px] tabular-nums text-zinc-400">{checkPct}%</span>
                     </div>
                   )}
-                  {t.checklists.length > 0 && (
-                    <ul className="mb-3 space-y-2">
-                      {t.checklists.map((c) => (
-                        <li key={c.id} className="flex items-start gap-2">
-                          <Checkbox
-                            checked={c.done}
-                            disabled={
-                              !canComment ||
-                              toggleCheck.isPending ||
-                              editingChecklistId === c.id ||
-                              updateCheckText.isPending
-                            }
-                            onCheckedChange={(v) => {
-                              if (
-                                canComment &&
-                                editingChecklistId !== c.id
-                              ) {
-                                toggleCheck.mutate({
-                                  checklistId: c.id,
-                                  done: Boolean(v),
-                                });
-                              }
-                            }}
-                            className="mt-0.5 shrink-0"
-                          />
-                          {editingChecklistId === c.id ? (
-                            <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center">
+                  {t.checklistGroups.length === 0 && (
+                    <p className="mb-3 text-sm text-zinc-400">
+                      Belum ada checklist.
+                      {canMutate
+                        ? ' Tekan "Checklist baru", lalu tambahkan item di dalamnya.'
+                        : ""}
+                    </p>
+                  )}
+                  <div className="space-y-4">
+                    {t.checklistGroups.map((group) => (
+                      <div key={group.id} className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
+                        <div className="flex items-center justify-between gap-2 border-b border-zinc-100 bg-zinc-50/80 px-3 py-2">
+                          <p className="min-w-0 truncate text-sm font-medium text-zinc-800">{group.title}</p>
+                          {canComment && (
+                            <button
+                              type="button"
+                              className="shrink-0 rounded p-1 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                              aria-label="Hapus checklist beserta semua item"
+                              disabled={removeChecklistGroup.isPending}
+                              onClick={() => setDeleteChecklistGroupId(group.id)}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-2 p-3">
+                          {group.items.length > 0 ? (
+                            <ul className="space-y-2">
+                              {group.items.map((c) => (
+                                <li key={c.id} className="flex items-start gap-2">
+                                  <Checkbox
+                                    checked={c.done}
+                                    disabled={
+                                      !canComment ||
+                                      toggleCheck.isPending ||
+                                      editingChecklistId === c.id ||
+                                      updateCheckText.isPending
+                                    }
+                                    onCheckedChange={(v) => {
+                                      if (
+                                        canComment &&
+                                        editingChecklistId !== c.id
+                                      ) {
+                                        toggleCheck.mutate({
+                                          checklistId: c.id,
+                                          done: Boolean(v),
+                                        });
+                                      }
+                                    }}
+                                    className="mt-0.5 shrink-0"
+                                  />
+                                  {editingChecklistId === c.id ? (
+                                    <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center">
+                                      <Input
+                                        value={editingChecklistText}
+                                        onChange={(e) =>
+                                          setEditingChecklistText(e.target.value)
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === "Enter") {
+                                            e.preventDefault();
+                                            commitEditChecklist(c.text);
+                                          }
+                                          if (e.key === "Escape") {
+                                            e.preventDefault();
+                                            cancelEditChecklist();
+                                          }
+                                        }}
+                                        className="h-8 text-sm"
+                                        autoFocus
+                                      />
+                                      <div className="flex shrink-0 gap-1">
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          className="h-8"
+                                          disabled={updateCheckText.isPending}
+                                          onClick={() => commitEditChecklist(c.text)}
+                                        >
+                                          Simpan
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-8"
+                                          disabled={updateCheckText.isPending}
+                                          onClick={cancelEditChecklist}
+                                        >
+                                          Batal
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <span
+                                        className={cn(
+                                          "min-w-0 flex-1 text-sm leading-snug",
+                                          c.done &&
+                                            "text-zinc-400 line-through",
+                                        )}
+                                      >
+                                        {c.text}
+                                      </span>
+                                      {canComment && (
+                                        <div className="flex shrink-0 items-center gap-0.5">
+                                          <button
+                                            type="button"
+                                            className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600"
+                                            aria-label="Edit item checklist"
+                                            disabled={
+                                              deleteCheck.isPending ||
+                                              updateCheckText.isPending ||
+                                              addCheck.isPending
+                                            }
+                                            onClick={() => startEditChecklist(c)}
+                                          >
+                                            <Pencil className="size-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="rounded p-1 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                                            aria-label="Hapus item checklist"
+                                            disabled={deleteCheck.isPending}
+                                            onClick={() => deleteCheck.mutate(c.id)}
+                                          >
+                                            <Trash2 className="size-3.5" />
+                                          </button>
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-zinc-400">Belum ada item di checklist ini.</p>
+                          )}
+                          {canComment && (
+                            <div className="flex gap-2 pt-1">
                               <Input
-                                value={editingChecklistText}
+                                placeholder="Tambah item…"
+                                value={newItemByGroup[group.id] ?? ""}
                                 onChange={(e) =>
-                                  setEditingChecklistText(e.target.value)
+                                  setNewItemByGroup((prev) => ({
+                                    ...prev,
+                                    [group.id]: e.target.value,
+                                  }))
                                 }
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
-                                    e.preventDefault();
-                                    commitEditChecklist(c.text);
-                                  }
-                                  if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    cancelEditChecklist();
+                                  const raw = (newItemByGroup[group.id] ?? "").trim();
+                                  if (e.key === "Enter" && raw) {
+                                    addCheck.mutate({ groupId: group.id, text: raw });
                                   }
                                 }}
                                 className="h-8 text-sm"
-                                autoFocus
                               />
-                              <div className="flex shrink-0 gap-1">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  className="h-8"
-                                  disabled={updateCheckText.isPending}
-                                  onClick={() => commitEditChecklist(c.text)}
-                                >
-                                  Simpan
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8"
-                                  disabled={updateCheckText.isPending}
-                                  onClick={cancelEditChecklist}
-                                >
-                                  Batal
-                                </Button>
-                              </div>
-                            </div>
-                          ) : (
-                            <>
-                              <span
-                                className={cn(
-                                  "min-w-0 flex-1 text-sm leading-snug",
-                                  c.done &&
-                                    "text-zinc-400 line-through",
-                                )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  !(newItemByGroup[group.id] ?? "").trim() ||
+                                  addCheck.isPending
+                                }
+                                onClick={() => {
+                                  const raw = (newItemByGroup[group.id] ?? "").trim();
+                                  if (raw) {
+                                    addCheck.mutate({ groupId: group.id, text: raw });
+                                  }
+                                }}
                               >
-                                {c.text}
-                              </span>
-                              {canComment && (
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  <button
-                                    type="button"
-                                    className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600"
-                                    aria-label="Edit item checklist"
-                                    disabled={
-                                      deleteCheck.isPending ||
-                                      updateCheckText.isPending ||
-                                      addCheck.isPending
-                                    }
-                                    onClick={() => startEditChecklist(c)}
-                                  >
-                                    <Pencil className="size-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="rounded p-1 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500"
-                                    aria-label="Hapus item checklist"
-                                    disabled={deleteCheck.isPending}
-                                    onClick={() => deleteCheck.mutate(c.id)}
-                                  >
-                                    <Trash2 className="size-3.5" />
-                                  </button>
-                                </div>
-                              )}
-                            </>
+                                Tambah
+                              </Button>
+                            </div>
                           )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {canComment && (
-                    <div className="flex gap-2">
-                      <Input
-                        placeholder="Tambah item checklist…"
-                        value={checkText}
-                        onChange={(e) => setCheckText(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === "Enter" && checkText.trim()) addCheck.mutate(); }}
-                        className="h-8 text-sm"
-                      />
-                      <Button type="button" size="sm" variant="outline" disabled={!checkText.trim() || addCheck.isPending} onClick={() => addCheck.mutate()}>
-                        Tambah
-                      </Button>
-                    </div>
-                  )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Attachments */}
@@ -865,29 +1378,214 @@ export function TaskDetailSheet({
                     </p>
                   </div>
                   {t.attachments.length > 0 && (
-                    <ul className="mb-3 divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-100">
-                      {t.attachments.map((a) => (
-                        <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                          <a href={a.url} target="_blank" rel="noreferrer" className="truncate text-sm text-primary underline-offset-2 hover:underline">
-                            {a.name}
-                          </a>
-                          {canComment && (
-                            <button type="button" className="shrink-0 rounded p-0.5 text-zinc-400 hover:bg-red-50 hover:text-red-500" onClick={() => delAtt.mutate(a.id)}>
-                              <X className="size-3.5" />
-                            </button>
-                          )}
-                        </li>
-                      ))}
+                    <ul className="mb-3 space-y-2">
+                      {t.attachments.map((a) => {
+                        const isUpload = a.url.startsWith("/uploads/");
+                        const AttIcon = isUpload ? Paperclip : Link2;
+                        return (
+                          <li
+                            key={a.id}
+                            className="rounded-lg border border-zinc-100 bg-white px-3 py-2"
+                          >
+                            {editingAttachmentId === a.id ? (
+                              <div className="flex flex-col gap-2">
+                                <div className="space-y-1">
+                                  <label className="text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+                                    URL
+                                  </label>
+                                  <Input
+                                    value={editingAttachmentUrl}
+                                    onChange={(e) =>
+                                      setEditingAttachmentUrl(e.target.value)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        commitEditAttachment({
+                                          url: a.url,
+                                          name: a.name,
+                                        });
+                                      }
+                                      if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        cancelEditAttachment();
+                                      }
+                                    }}
+                                    className="h-8 font-mono text-xs"
+                                    placeholder="https://…"
+                                    autoFocus
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+                                    Label
+                                  </label>
+                                  <Input
+                                    value={editingAttachmentName}
+                                    onChange={(e) =>
+                                      setEditingAttachmentName(e.target.value)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        commitEditAttachment({
+                                          url: a.url,
+                                          name: a.name,
+                                        });
+                                      }
+                                      if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        cancelEditAttachment();
+                                      }
+                                    }}
+                                    className="h-8 text-sm"
+                                  />
+                                </div>
+                                <div className="flex gap-1">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-8"
+                                    disabled={updateUrlAttachment.isPending}
+                                    onClick={() =>
+                                      commitEditAttachment({
+                                        url: a.url,
+                                        name: a.name,
+                                      })
+                                    }
+                                  >
+                                    Simpan
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-8"
+                                    disabled={updateUrlAttachment.isPending}
+                                    onClick={cancelEditAttachment}
+                                  >
+                                    Batal
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-start gap-2">
+                                <AttIcon className="mt-0.5 size-3.5 shrink-0 text-zinc-400" />
+                                <div className="min-w-0 flex-1">
+                                  <a
+                                    href={a.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="break-all text-sm text-primary underline-offset-2 hover:underline"
+                                  >
+                                    {a.name}
+                                  </a>
+                                  <p className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+                                    {a.url}
+                                  </p>
+                                </div>
+                                {canComment && (
+                                  <div className="flex shrink-0 items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600"
+                                      aria-label="Edit lampiran"
+                                      disabled={
+                                        delAtt.isPending ||
+                                        addUrlAttachment.isPending ||
+                                        updateUrlAttachment.isPending
+                                      }
+                                      onClick={() => startEditAttachment(a)}
+                                    >
+                                      <Pencil className="size-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="rounded p-1 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                                      aria-label="Hapus lampiran"
+                                      disabled={delAtt.isPending}
+                                      onClick={() => delAtt.mutate(a.id)}
+                                    >
+                                      <Trash2 className="size-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                   {canComment && (
-                    <FileDropZone
-                      busy={attBusy}
-                      onFiles={uploadAndAttach}
-                      accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
-                      label="Klik atau seret file"
-                      hint="Bisa beberapa file sekaligus — maks 10 MB per file"
-                    />
+                    <>
+                      <div className="mb-3 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 p-3">
+                        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                          Tautan
+                        </p>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <Input
+                              placeholder="https:// atau domain…"
+                              value={newLinkUrl}
+                              onChange={(e) => setNewLinkUrl(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === "Enter" &&
+                                  newLinkUrl.trim() &&
+                                  !addUrlAttachment.isPending
+                                ) {
+                                  e.preventDefault();
+                                  addUrlAttachment.mutate();
+                                }
+                              }}
+                              className="h-8 font-mono text-xs"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <Input
+                              placeholder="Label (opsional)"
+                              value={newLinkName}
+                              onChange={(e) => setNewLinkName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (
+                                  e.key === "Enter" &&
+                                  newLinkUrl.trim() &&
+                                  !addUrlAttachment.isPending
+                                ) {
+                                  e.preventDefault();
+                                  addUrlAttachment.mutate();
+                                }
+                              }}
+                              className="h-8 text-sm"
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 shrink-0"
+                            disabled={
+                              !newLinkUrl.trim() || addUrlAttachment.isPending
+                            }
+                            onClick={() => addUrlAttachment.mutate()}
+                          >
+                            <Plus className="mr-1 size-3" />
+                            Tambah
+                          </Button>
+                        </div>
+                        <p className="mt-2 text-[11px] text-zinc-400">
+                          Bisa beberapa tautan — sama seperti menambah item checklist.
+                        </p>
+                      </div>
+                      <FileDropZone
+                        busy={attBusy}
+                        onFiles={uploadAndAttach}
+                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                        label="Klik atau seret file"
+                        hint="Bisa beberapa file sekaligus — maks 10 MB per file"
+                      />
+                    </>
                   )}
                 </div>
 
@@ -935,43 +1633,133 @@ export function TaskDetailSheet({
                             <AvatarFallback className="text-[10px]">{c.author.name.slice(0, 2).toUpperCase()}</AvatarFallback>
                           </Avatar>
                           <div className="flex-1 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
-                            <div className="mb-1 flex items-baseline justify-between gap-2">
-                              <div className="flex items-baseline gap-2">
+                            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                                 <span className="text-xs font-semibold text-zinc-800">{c.author.name}</span>
-                                <span className="text-[11px] text-zinc-400">{format(new Date(c.createdAt), "PP · HH:mm")}</span>
+                                <span className="text-[11px] text-zinc-400">
+                                  {format(new Date(c.createdAt), "PP · HH:mm")}
+                                </span>
+                                {c.editedAt ? (
+                                  <span className="text-[11px] text-zinc-400">
+                                    · Diedit {format(new Date(c.editedAt), "PP · HH:mm")}
+                                  </span>
+                                ) : null}
                               </div>
-                              {userId && c.authorId === userId && (
-                                <button
-                                  type="button"
-                                  className="shrink-0 text-[11px] font-medium text-red-600 hover:underline disabled:opacity-50"
-                                  disabled={deleteComment.isPending}
-                                  onClick={() => {
-                                    if (typeof window !== "undefined" && !window.confirm("Hapus komentar ini?")) return;
-                                    deleteComment.mutate(c.id);
-                                  }}
-                                >
-                                  Hapus
-                                </button>
-                              )}
-                            </div>
-                            <p className="whitespace-pre-wrap text-sm text-zinc-700">{c.content}</p>
-                            {(c.attachments ?? []).length > 0 ? (
-                              <ul className="mt-2 space-y-1 border-t border-zinc-100 pt-2">
-                                {(c.attachments ?? []).map((a) => (
-                                  <li key={a.id}>
-                                    <a
-                                      href={a.url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex max-w-full items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
+                              {userId && c.authorId === userId ? (
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {editingCommentId === c.id ? null : (
+                                    <button
+                                      type="button"
+                                      className="text-[11px] font-medium text-zinc-600 hover:underline disabled:opacity-50"
+                                      disabled={
+                                        deleteComment.isPending || updateCommentM.isPending
+                                      }
+                                      onClick={() => startEditComment(c)}
                                     >
-                                      <Paperclip className="size-3.5 shrink-0" />
-                                      <span className="truncate">{a.name}</span>
-                                    </a>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : null}
+                                      Edit
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="text-[11px] font-medium text-red-600 hover:underline disabled:opacity-50"
+                                    disabled={deleteComment.isPending || updateCommentM.isPending}
+                                    onClick={() => {
+                                      if (typeof window !== "undefined" && !window.confirm("Hapus komentar ini?")) return;
+                                      deleteComment.mutate(c.id);
+                                    }}
+                                  >
+                                    Hapus
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                            {editingCommentId === c.id ? (
+                              <div className="space-y-2">
+                                <Textarea
+                                  value={editingCommentText}
+                                  onChange={(e) => setEditingCommentText(e.target.value)}
+                                  rows={3}
+                                  className="resize-none text-sm"
+                                  placeholder={
+                                    (c.attachments ?? []).length > 0
+                                      ? "Teks komentar (boleh kosong jika hanya lampiran)"
+                                      : "Teks komentar…"
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      cancelEditComment();
+                                    }
+                                  }}
+                                />
+                                {(c.attachments ?? []).length > 0 ? (
+                                  <ul className="space-y-1 border-t border-zinc-200 pt-2">
+                                    <p className="text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+                                      Lampiran
+                                    </p>
+                                    {(c.attachments ?? []).map((a) => (
+                                      <li key={a.id}>
+                                        <a
+                                          href={a.url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="inline-flex max-w-full items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
+                                        >
+                                          <Paperclip className="size-3.5 shrink-0" />
+                                          <span className="truncate">{a.name}</span>
+                                        </a>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : null}
+                                <div className="flex flex-wrap gap-2">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-8"
+                                    disabled={updateCommentM.isPending}
+                                    onClick={() => commitEditComment(c)}
+                                  >
+                                    Simpan
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-8"
+                                    disabled={updateCommentM.isPending}
+                                    onClick={cancelEditComment}
+                                  >
+                                    Batal
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                {(c.content ?? "").trim() ? (
+                                  <p className="whitespace-pre-wrap text-sm text-zinc-700">{c.content}</p>
+                                ) : (c.attachments ?? []).length > 0 ? (
+                                  <p className="text-sm italic text-zinc-400">(Hanya lampiran)</p>
+                                ) : null}
+                                {(c.attachments ?? []).length > 0 ? (
+                                  <ul className="mt-2 space-y-1 border-t border-zinc-100 pt-2">
+                                    {(c.attachments ?? []).map((a) => (
+                                      <li key={a.id}>
+                                        <a
+                                          href={a.url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          className="inline-flex max-w-full items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
+                                        >
+                                          <Paperclip className="size-3.5 shrink-0" />
+                                          <span className="truncate">{a.name}</span>
+                                        </a>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : null}
+                              </>
+                            )}
                           </div>
                         </li>
                       ))}
@@ -1196,6 +1984,35 @@ export function TaskDetailSheet({
         )}
       </DialogContent>
     </Dialog>
+    <AlertDialog
+      open={deleteChecklistGroupId !== null}
+      onOpenChange={(open) => {
+        if (!open) setDeleteChecklistGroupId(null);
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Hapus checklist ini?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Seluruh item di dalam checklist ini ikut dihapus. Anda bisa membuat checklist baru kapan saja.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Batal</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-red-600 text-white hover:bg-red-600/90"
+            disabled={removeChecklistGroup.isPending || !deleteChecklistGroupId}
+            onClick={() => {
+              if (deleteChecklistGroupId) {
+                removeChecklistGroup.mutate(deleteChecklistGroupId);
+              }
+            }}
+          >
+            {removeChecklistGroup.isPending ? "Menghapus…" : "Hapus checklist"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={deleteTaskOpen} onOpenChange={setDeleteTaskOpen}>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -1210,7 +2027,7 @@ export function TaskDetailSheet({
           <AlertDialogCancel>Batal</AlertDialogCancel>
           <AlertDialogAction
             className="bg-red-600 text-white hover:bg-red-600/90"
-            disabled={deleteTask.isPending || !taskId}
+            disabled={deleteTask.isPending || !rowId}
             onClick={() => deleteTask.mutate()}
           >
             {deleteTask.isPending ? "Menghapus…" : "Hapus"}

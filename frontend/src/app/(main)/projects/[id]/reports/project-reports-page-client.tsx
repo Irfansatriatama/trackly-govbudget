@@ -102,7 +102,7 @@ type TaskRow = {
   } | null;
   assignees: { user: { id: string; name: string; image: string | null } }[];
   sprint?: { id: string; name: string } | null;
-  _count?: { comments: number; checklists: number };
+  _count?: { comments: number; checklistItems: number };
 };
 
 type ListResponse = {

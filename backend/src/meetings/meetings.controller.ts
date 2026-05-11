@@ -11,7 +11,48 @@ import {
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
 import { auth } from '../auth/auth';
-import { MeetingsService } from './meetings.service';
+import { MeetingsService, type MeetingsListFilters } from './meetings.service';
+
+type MeetingListQuery = {
+  from?: string;
+  to?: string;
+  order?: string;
+  q?: string;
+  status?: string;
+  type?: string;
+  projectId?: string;
+  past?: string;
+  upcoming?: string;
+  limit?: string;
+  offset?: string;
+};
+
+function meetingListFiltersFromQuery(raw: MeetingListQuery): MeetingsListFilters {
+  const orderNorm =
+    raw.order === 'desc' ? ('desc' as const) : ('asc' as const);
+  const pastOnly = raw.past === '1' || raw.past === 'true';
+  const upcomingOnly = raw.upcoming === '1' || raw.upcoming === 'true';
+  const limit = raw.limit != null ? parseInt(raw.limit, 10) : undefined;
+  const offset = raw.offset != null ? parseInt(raw.offset, 10) : undefined;
+
+  return {
+    from: raw.from,
+    to: raw.to,
+    order: orderNorm,
+    search: raw.q,
+    statusCsv: raw.status,
+    type: raw.type,
+    projectId: raw.projectId,
+    pastOnly,
+    upcomingOnly,
+    limit:
+      typeof limit === 'number' && !Number.isNaN(limit) ? limit : undefined,
+    offset:
+      typeof offset === 'number' && !Number.isNaN(offset)
+        ? Math.max(0, offset)
+        : undefined,
+  };
+}
 
 @Controller('meetings')
 export class MeetingsController {
@@ -22,13 +63,61 @@ export class MeetingsController {
     @Session() session: UserSession<typeof auth>,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('order') order?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('type') type?: string,
+    @Query('projectId') projectId?: string,
+    @Query('past') past?: string,
+    @Query('upcoming') upcoming?: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
   ) {
+    const filters = meetingListFiltersFromQuery({
+      from,
+      to,
+      order,
+      q,
+      status,
+      type,
+      projectId,
+      past,
+      upcoming,
+      limit,
+      offset,
+    });
     return this.meetings.list(
       session.user.id,
       session.user.role as string,
+      filters,
+    );
+  }
+
+  @Get('count')
+  listCount(
+    @Session() session: UserSession<typeof auth>,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('type') type?: string,
+    @Query('projectId') projectId?: string,
+    @Query('past') past?: string,
+    @Query('upcoming') upcoming?: string,
+  ) {
+    const filters = meetingListFiltersFromQuery({
       from,
       to,
-    );
+      q,
+      status,
+      type,
+      projectId,
+      past,
+      upcoming,
+    });
+    return this.meetings
+      .countList(session.user.id, session.user.role as string, filters)
+      .then((total) => ({ total }));
   }
 
   @Post()

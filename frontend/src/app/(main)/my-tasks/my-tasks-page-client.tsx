@@ -95,10 +95,20 @@ const BOARD_STALE_PRESET_ITEMS = [
 export function MyTasksPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
-  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const role = String(
+    (session?.user as { role?: string } | undefined)?.role ?? "",
+  )
+    .trim()
+    .toLowerCase();
   const readOnly = isMyTasksBoardReadOnlyRole(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
   const isAdmin = role === "admin";
+
+  /** Deskripsi memakai role dari session; di SSR session kosong sehingga must defer untuk hindari hydration mismatch. */
+  const [subtitleReady, setSubtitleReady] = useState(false);
+  useEffect(() => {
+    setSubtitleReady(true);
+  }, []);
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -421,13 +431,22 @@ export function MyTasksPageClient() {
     },
   });
 
-  function openTaskDetail(id: string) {
+  function taskRowByBoardKey(
+    key: string,
+    lists: typeof tasksForLookup,
+  ): (typeof tasksForLookup)[0] | undefined {
+    return lists.find(
+      (x) => x.id === key || (x.shareToken != null && x.shareToken === key),
+    );
+  }
+
+  function openTaskDetail(boardKey: string) {
     const t =
-      tasksForLookup.find((x) => x.id === id) ??
-      boardTasks.find((x) => x.id === id) ??
-      listRows.find((x) => x.id === id);
+      taskRowByBoardKey(boardKey, tasksForLookup) ??
+      taskRowByBoardKey(boardKey, boardTasks) ??
+      taskRowByBoardKey(boardKey, listRows);
     setDetailProjectId(t?.project?.id ?? null);
-    setDetailTaskId(id);
+    setDetailTaskId(boardKey);
     setDetailOpen(true);
   }
 
@@ -447,11 +466,15 @@ export function MyTasksPageClient() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="text-lg font-semibold text-zinc-900">My tasks</h2>
-          <p className="text-sm text-zinc-600">
-            {isAdmin
-              ? "Semua task (opsional filter user & proyek). Ubah status di sini tercermin di board proyek."
-              : "Task yang di-assign ke Anda di proyek yang Anda ikuti. Sinkron dengan board tiap proyek."}
-          </p>
+          <div className="text-sm text-zinc-600">
+            {!subtitleReady ? (
+              <Skeleton className="mt-0.5 h-4 w-[min(100%,28rem)]" />
+            ) : isAdmin ? (
+              "Semua task (opsional filter user & proyek). Ubah status di sini tercermin di board proyek."
+            ) : (
+              "Task yang di-assign ke Anda di proyek yang Anda ikuti. Sinkron dengan board tiap proyek."
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-zinc-200 bg-white p-0.5">
@@ -815,10 +838,10 @@ export function MyTasksPageClient() {
         />
       ) : null}
 
-      {detailTaskId && detailProjectId ? (
+      {detailTaskId ? (
         <TaskDetailSheet
           taskId={detailTaskId}
-          projectId={detailProjectId}
+          projectId={detailProjectId ?? ""}
           open={detailOpen}
           onOpenChange={(o) => {
             setDetailOpen(o);

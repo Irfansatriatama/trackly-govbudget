@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,7 +8,6 @@ import {
   addWeeks,
   format,
   isSameDay,
-  isSameMonth,
   startOfMonth,
   endOfMonth,
   startOfWeek,
@@ -20,6 +19,8 @@ import {
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
+  History,
+  ListFilter,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -45,16 +46,35 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
   initialsFromName,
+  MEETING_STATUS_OPTIONS,
+  MEETING_TYPE_OPTIONS,
   meetingStatusBadge,
   meetingTypeBarClass,
   meetingTypeLabel,
 } from "@/lib/meetings-constants";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type MeetingListRow = {
   id: string;
@@ -82,6 +102,159 @@ function agendaProgress(items: { done: boolean }[]) {
   return { done, total };
 }
 
+const HISTORY_PAGE_SIZE = 40;
+
+function MeetingCardRow({
+  m,
+  canManageMeetings,
+  openEdit,
+  setDeleteTarget,
+  showDateLine,
+}: {
+  m: MeetingListRow;
+  canManageMeetings: boolean;
+  openEdit: (id: string) => void;
+  setDeleteTarget: (row: MeetingListRow | null) => void;
+  showDateLine?: boolean;
+}) {
+  const st = meetingStatusBadge(m.status);
+  const { done, total } = agendaProgress(m.agendaItems ?? []);
+  const bar = meetingTypeBarClass(m.type);
+  const inviteeFaces = (m.attendees ?? []).filter(
+    (a) => a.user.id !== m.createdBy.id,
+  );
+
+  return (
+    <li
+      className="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-shadow hover:shadow-md"
+    >
+      <div className="flex gap-0">
+        <div className={cn("w-1 shrink-0", bar)} aria-hidden />
+        <div className="min-w-0 flex-1 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <Link
+              href={`/meetings/${m.id}`}
+              className="min-w-0 flex-1 space-y-2"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "rounded-md border px-2 py-0.5 text-xs font-medium",
+                    st.className,
+                  )}
+                >
+                  {st.label}
+                </span>
+                <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs font-medium text-zinc-700">
+                  {meetingTypeLabel(m.type)}
+                </span>
+              </div>
+              <p className="font-semibold text-zinc-900 group-hover:text-blue-600">
+                {m.title}
+              </p>
+              {showDateLine ? (
+                <p className="text-xs font-medium text-zinc-500">
+                  {format(new Date(m.date), "EEEE, d MMMM yyyy")}
+                </p>
+              ) : null}
+              <p className="text-sm text-zinc-600">
+                {m.startTime} – {m.endTime}
+                {m.location ? ` · ${m.location}` : ""}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">
+                <span className="shrink-0 font-medium text-zinc-500">
+                  Pembuat
+                </span>
+                <Avatar className="size-6 border border-zinc-200">
+                  <AvatarImage
+                    src={m.createdBy.image ?? undefined}
+                    alt=""
+                  />
+                  <AvatarFallback className="text-[9px]">
+                    {initialsFromName(m.createdBy.name)}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="min-w-0 truncate font-medium text-zinc-800">
+                  {m.createdBy.name}
+                </span>
+              </div>
+              {inviteeFaces.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-zinc-500">
+                  <span className="shrink-0 font-medium">Undangan</span>
+                  <div className="flex -space-x-2">
+                    {inviteeFaces.slice(0, 6).map((a) => (
+                      <Avatar
+                        key={a.user.id}
+                        className="size-6 border-2 border-white"
+                      >
+                        <AvatarImage src={a.user.image ?? undefined} alt="" />
+                        <AvatarFallback className="text-[9px]">
+                          {initialsFromName(a.user.name)}
+                        </AvatarFallback>
+                      </Avatar>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {m.projects.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {m.projects.map((p) => (
+                    <span
+                      key={p.project.id}
+                      className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-800"
+                    >
+                      {p.project.name}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {total > 0 ? (
+                <p className="text-xs text-zinc-500">
+                  Agenda {done}/{total} selesai
+                </p>
+              ) : null}
+            </Link>
+            <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
+              {canManageMeetings ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label="Aksi"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-36">
+                    <DropdownMenuItem
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEdit(m.id);
+                      }}
+                    >
+                      <Pencil className="mr-2 h-3.5 w-3.5" />
+                      Edit
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-red-600 focus:text-red-600"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteTarget(m);
+                      }}
+                    >
+                      <Trash2 className="mr-2 h-3.5 w-3.5" />
+                      Hapus
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    </li>
+  );
+}
+
 export function MeetingsPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
@@ -99,6 +272,157 @@ export function MeetingsPageClient() {
   const [deleteTarget, setDeleteTarget] = useState<MeetingListRow | null>(
     null,
   );
+
+  const [mainTab, setMainTab] = useState<"calendar" | "history">("calendar");
+
+  const [histSearch, setHistSearch] = useState("");
+  const deferredHistSearch = useDeferredValue(histSearch.trim());
+  const [histTimeScope, setHistTimeScope] = useState<
+    "all" | "past" | "upcoming"
+  >("all");
+  const [histStatus, setHistStatus] = useState<string>("__all");
+  const [histType, setHistType] = useState<string>("__all");
+  const [histProjectId, setHistProjectId] = useState<string>("__all");
+  const [histLimit, setHistLimit] = useState(HISTORY_PAGE_SIZE);
+  const [histFilterOpen, setHistFilterOpen] = useState(false);
+
+  useEffect(() => {
+    setHistLimit(HISTORY_PAGE_SIZE);
+  }, [
+    deferredHistSearch,
+    histTimeScope,
+    histStatus,
+    histType,
+    histProjectId,
+  ]);
+
+  type ProjectOption = { id: string; name: string; code: string };
+
+  const projectsHistQ = useQuery({
+    queryKey: ["projects", "meetings-history-filter"],
+    queryFn: async () => {
+      const res = await api.get<ProjectOption[]>("/api/projects");
+      return res.data;
+    },
+    enabled: mainTab === "history",
+    staleTime: 60_000,
+  });
+
+  const historyListParams = useMemo(() => {
+    const params: Record<string, string | number> = {
+      order: "desc",
+      limit: histLimit,
+      offset: 0,
+    };
+    if (deferredHistSearch) params.q = deferredHistSearch;
+    if (histStatus !== "__all") params.status = histStatus;
+    if (histType !== "__all") params.type = histType;
+    if (histProjectId !== "__all") params.projectId = histProjectId;
+    if (histTimeScope === "past") params.past = "true";
+    if (histTimeScope === "upcoming") params.upcoming = "true";
+    return params;
+  }, [
+    deferredHistSearch,
+    histLimit,
+    histProjectId,
+    histStatus,
+    histTimeScope,
+    histType,
+  ]);
+
+  const historyCountParams = useMemo(() => {
+    const params: Record<string, string> = {};
+    if (deferredHistSearch) params.q = deferredHistSearch;
+    if (histStatus !== "__all") params.status = histStatus;
+    if (histType !== "__all") params.type = histType;
+    if (histProjectId !== "__all") params.projectId = histProjectId;
+    if (histTimeScope === "past") params.past = "true";
+    if (histTimeScope === "upcoming") params.upcoming = "true";
+    return params;
+  }, [
+    deferredHistSearch,
+    histProjectId,
+    histStatus,
+    histTimeScope,
+    histType,
+  ]);
+
+  const meetingsHistQ = useQuery({
+    queryKey: ["meetings", "history", historyListParams],
+    queryFn: async () => {
+      const res = await api.get<MeetingListRow[]>("/api/meetings", {
+        params: historyListParams,
+      });
+      return res.data;
+    },
+    enabled: mainTab === "history",
+  });
+
+  const meetingsHistCountQ = useQuery({
+    queryKey: ["meetings", "history-count", historyCountParams],
+    queryFn: async () => {
+      const res = await api.get<{ total: number }>("/api/meetings/count", {
+        params: historyCountParams,
+      });
+      return res.data.total;
+    },
+    enabled: mainTab === "history",
+  });
+
+  const meetingHistTimeSelectItems = useMemo(
+    () => [
+      { value: "all", label: "Semua" },
+      { value: "past", label: "Sudah lewat" },
+      { value: "upcoming", label: "Mendatang" },
+    ],
+    [],
+  );
+
+  const meetingHistStatusSelectItems = useMemo(
+    () => [
+      { value: "__all", label: "Semua" },
+      ...MEETING_STATUS_OPTIONS.map((o) => ({
+        value: o.value,
+        label: o.label,
+      })),
+    ],
+    [],
+  );
+
+  const meetingHistTypeSelectItems = useMemo(
+    () => [
+      { value: "__all", label: "Semua" },
+      ...MEETING_TYPE_OPTIONS.map((o) => ({
+        value: o.value,
+        label: o.label,
+      })),
+    ],
+    [],
+  );
+
+  const meetingHistProjectSelectItems = useMemo(() => {
+    const rows = [{ value: "__all", label: "Semua" }];
+    for (const p of projectsHistQ.data ?? []) {
+      rows.push({ value: p.id, label: p.name });
+    }
+    return rows;
+  }, [projectsHistQ.data]);
+
+  const histActiveFilterCount = useMemo(() => {
+    let n = 0;
+    if (histTimeScope !== "all") n += 1;
+    if (histStatus !== "__all") n += 1;
+    if (histType !== "__all") n += 1;
+    if (histProjectId !== "__all") n += 1;
+    return n;
+  }, [histProjectId, histStatus, histTimeScope, histType]);
+
+  function resetHistFilters() {
+    setHistTimeScope("all");
+    setHistStatus("__all");
+    setHistType("__all");
+    setHistProjectId("__all");
+  }
 
   const range = useMemo(() => {
     if (calendarMode === "month") {
@@ -120,6 +444,7 @@ export function MeetingsPageClient() {
       });
       return res.data;
     },
+    enabled: mainTab === "calendar",
   });
 
   const byDate = useMemo(() => {
@@ -188,6 +513,13 @@ export function MeetingsPageClient() {
 
   const dowHeaders = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 
+  const histTotal = meetingsHistCountQ.data ?? 0;
+  const histLoaded = meetingsHistQ.data?.length ?? 0;
+  const canLoadMoreHist =
+    meetingsHistQ.isSuccess &&
+    histLoaded < histTotal &&
+    histLimit < 150;
+
   return (
     <div className="meetings-page space-y-6">
       <MeetingFormDialog
@@ -236,33 +568,58 @@ export function MeetingsPageClient() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5"
-            role="group"
-            aria-label="Tampilan kalender"
-          >
+          {mainTab === "calendar" ? (
+            <>
+              <div
+                className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5"
+                role="group"
+                aria-label="Tampilan kalender"
+              >
+                <Button
+                  type="button"
+                  variant={calendarMode === "month" ? "default" : "ghost"}
+                  size="sm"
+                  className="h-8 rounded-md px-3 text-xs"
+                  onClick={() => setCalendarMode("month")}
+                >
+                  Bulan
+                </Button>
+                <Button
+                  type="button"
+                  variant={calendarMode === "week" ? "default" : "ghost"}
+                  size="sm"
+                  className="h-8 rounded-md px-3 text-xs"
+                  onClick={() => {
+                    setCalendarMode("week");
+                    setWeekAnchor(selectedDate);
+                  }}
+                >
+                  Minggu
+                </Button>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setMainTab("history")}
+              >
+                <History className="h-4 w-4 shrink-0" aria-hidden />
+                Riwayat
+              </Button>
+            </>
+          ) : (
             <Button
               type="button"
-              variant={calendarMode === "month" ? "default" : "ghost"}
+              variant="outline"
               size="sm"
-              className="h-8 rounded-md px-3 text-xs"
-              onClick={() => setCalendarMode("month")}
+              className="gap-1"
+              onClick={() => setMainTab("calendar")}
             >
-              Bulan
+              <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden />
+              Kalender
             </Button>
-            <Button
-              type="button"
-              variant={calendarMode === "week" ? "default" : "ghost"}
-              size="sm"
-              className="h-8 rounded-md px-3 text-xs"
-              onClick={() => {
-                setCalendarMode("week");
-                setWeekAnchor(selectedDate);
-              }}
-            >
-              Minggu
-            </Button>
-          </div>
+          )}
           {canManageMeetings ? (
             <Button
               type="button"
@@ -277,6 +634,7 @@ export function MeetingsPageClient() {
         </div>
       </header>
 
+      {mainTab === "calendar" ? (
       <div className="grid gap-6 lg:grid-cols-[minmax(260px,280px)_1fr] lg:items-start">
         <aside className="lg:sticky lg:top-4">
           <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
@@ -484,151 +842,256 @@ export function MeetingsPageClient() {
             </div>
           ) : (
             <ul className="space-y-3">
-              {dayMeetings.map((m) => {
-                const st = meetingStatusBadge(m.status);
-                const { done, total } = agendaProgress(m.agendaItems ?? []);
-                const bar = meetingTypeBarClass(m.type);
-                const inviteeFaces = (m.attendees ?? []).filter(
-                  (a) => a.user.id !== m.createdBy.id,
-                );
-                return (
-                  <li
-                    key={m.id}
-                    className="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-shadow hover:shadow-md"
-                  >
-                    <div className="flex gap-0">
-                      <div
-                        className={cn("w-1 shrink-0", bar)}
-                        aria-hidden
-                      />
-                      <div className="min-w-0 flex-1 p-4">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <Link
-                            href={`/meetings/${m.id}`}
-                            className="min-w-0 flex-1 space-y-2"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={cn(
-                                  "rounded-md border px-2 py-0.5 text-xs font-medium",
-                                  st.className,
-                                )}
-                              >
-                                {st.label}
-                              </span>
-                              <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs font-medium text-zinc-700">
-                                {meetingTypeLabel(m.type)}
-                              </span>
-                            </div>
-                            <p className="font-semibold text-zinc-900 group-hover:text-blue-600">
-                              {m.title}
-                            </p>
-                            <p className="text-sm text-zinc-600">
-                              {m.startTime} – {m.endTime}
-                              {m.location ? ` · ${m.location}` : ""}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-600">
-                              <span className="shrink-0 font-medium text-zinc-500">
-                                Pembuat
-                              </span>
-                              <Avatar className="size-6 border border-zinc-200">
-                                <AvatarImage
-                                  src={m.createdBy.image ?? undefined}
-                                  alt=""
-                                />
-                                <AvatarFallback className="text-[9px]">
-                                  {initialsFromName(m.createdBy.name)}
-                                </AvatarFallback>
-                              </Avatar>
-                              <span className="min-w-0 truncate font-medium text-zinc-800">
-                                {m.createdBy.name}
-                              </span>
-                            </div>
-                            {inviteeFaces.length > 0 ? (
-                              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-zinc-500">
-                                <span className="shrink-0 font-medium">
-                                  Undangan
-                                </span>
-                                <div className="flex -space-x-2">
-                                  {inviteeFaces.slice(0, 6).map((a) => (
-                                    <Avatar
-                                      key={a.user.id}
-                                      className="size-6 border-2 border-white"
-                                    >
-                                      <AvatarImage
-                                        src={a.user.image ?? undefined}
-                                        alt=""
-                                      />
-                                      <AvatarFallback className="text-[9px]">
-                                        {initialsFromName(a.user.name)}
-                                      </AvatarFallback>
-                                    </Avatar>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : null}
-                            {m.projects.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {m.projects.map((p) => (
-                                  <span
-                                    key={p.project.id}
-                                    className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-800"
-                                  >
-                                    {p.project.name}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : null}
-                            {total > 0 ? (
-                              <p className="text-xs text-zinc-500">
-                                Agenda {done}/{total} selesai
-                              </p>
-                            ) : null}
-                          </Link>
-                          <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
-                            {canManageMeetings ? (
-                              <DropdownMenu>
-                                <DropdownMenuTrigger
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                  aria-label="Aksi"
-                                >
-                                  <MoreHorizontal className="h-4 w-4" />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-36">
-                                  <DropdownMenuItem
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openEdit(m.id);
-                                    }}
-                                  >
-                                    <Pencil className="mr-2 h-3.5 w-3.5" />
-                                    Edit
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem
-                                    className="text-red-600 focus:text-red-600"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setDeleteTarget(m);
-                                    }}
-                                  >
-                                    <Trash2 className="mr-2 h-3.5 w-3.5" />
-                                    Hapus
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
+              {dayMeetings.map((m) => (
+                <MeetingCardRow
+                  key={m.id}
+                  m={m}
+                  canManageMeetings={canManageMeetings}
+                  openEdit={openEdit}
+                  setDeleteTarget={setDeleteTarget}
+                />
+              ))}
             </ul>
           )}
         </section>
       </div>
+      ) : (
+      <>
+      <Dialog open={histFilterOpen} onOpenChange={setHistFilterOpen}>
+        <DialogContent
+          showCloseButton
+          className="max-h-[85vh] max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-md"
+        >
+          <DialogHeader>
+            <DialogTitle>Filter riwayat</DialogTitle>
+            <DialogDescription>
+              Sempitkan daftar menurut tanggal, status, jenis, atau proyek.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-1">
+            <div className="space-y-2">
+              <Label>Tanggal</Label>
+              <Select
+                value={histTimeScope}
+                onValueChange={(v) => {
+                  if (v === "all" || v === "past" || v === "upcoming") {
+                    setHistTimeScope(v);
+                  }
+                }}
+                items={meetingHistTimeSelectItems}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Rentang waktu" />
+                </SelectTrigger>
+                <SelectContent>
+                  {meetingHistTimeSelectItems.map((it) => (
+                    <SelectItem key={it.value} value={it.value}>
+                      {it.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select
+                value={histStatus}
+                onValueChange={(v) => setHistStatus(v ?? "__all")}
+                items={meetingHistStatusSelectItems}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  {meetingHistStatusSelectItems.map((it) => (
+                    <SelectItem key={it.value} value={it.value}>
+                      {it.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Jenis</Label>
+              <Select
+                value={histType}
+                onValueChange={(v) => setHistType(v ?? "__all")}
+                items={meetingHistTypeSelectItems}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Jenis" />
+                </SelectTrigger>
+                <SelectContent>
+                  {meetingHistTypeSelectItems.map((it) => (
+                    <SelectItem key={it.value} value={it.value}>
+                      {it.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Proyek</Label>
+              <Select
+                value={histProjectId}
+                onValueChange={(v) =>
+                  setHistProjectId(v ?? "__all")
+                }
+                items={meetingHistProjectSelectItems}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="Proyek" />
+                </SelectTrigger>
+                <SelectContent>
+                  {meetingHistProjectSelectItems.map((it) => (
+                    <SelectItem key={it.value} value={it.value}>
+                      {it.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter className="-mx-4 flex-row flex-wrap gap-2 sm:justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              disabled={histActiveFilterCount === 0}
+              onClick={() => {
+                resetHistFilters();
+              }}
+            >
+              Reset filter
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setHistFilterOpen(false)}
+            >
+              Selesai
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <div className="space-y-6">
+          <div className="rounded-xl border border-zinc-200 bg-white px-4 py-3 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <Label htmlFor="meet-hist-search" className="sr-only">
+                  Cari riwayat meeting
+                </Label>
+                <Input
+                  id="meet-hist-search"
+                  placeholder="Cari judul atau deskripsi…"
+                  value={histSearch}
+                  onChange={(e) => setHistSearch(e.target.value)}
+                  autoComplete="off"
+                  className="h-10"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="shrink-0 gap-2 sm:h-10"
+                aria-expanded={histFilterOpen}
+                onClick={() => setHistFilterOpen(true)}
+              >
+                <ListFilter className="h-4 w-4 shrink-0 text-zinc-600" aria-hidden />
+                Filter
+                {histActiveFilterCount > 0 ? (
+                  <span className="inline-flex min-w-[1.25rem] justify-center rounded-md bg-blue-600 px-1.5 text-[11px] font-semibold text-white tabular-nums">
+                    {histActiveFilterCount}
+                  </span>
+                ) : null}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1 border-b border-zinc-200 pb-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-zinc-900">
+                Daftar riwayat
+              </h2>
+              <p className="text-sm text-zinc-500">
+                {meetingsHistCountQ.isLoading
+                  ? "Menghitung hasil filter…"
+                  : meetingsHistCountQ.isError
+                    ? "Tidak dapat memuat total hasil."
+                    : histTotal === 0
+                      ? "Tidak ada rapat untuk filter ini"
+                      : histTotal === 1
+                        ? "1 rapat sesuai filter"
+                        : `${histTotal} rapat sesuai filter`}
+                {meetingsHistQ.isSuccess && histTotal > 0 ? (
+                  <span className="text-zinc-400">
+                    {" "}
+                    · menampilkan {histLoaded} terbaru
+                  </span>
+                ) : null}
+              </p>
+            </div>
+          </div>
+
+          {meetingsHistQ.isLoading ? (
+            <p className="text-sm text-zinc-500">Memuat…</p>
+          ) : meetingsHistQ.isError ? (
+            <div className="rounded-xl border border-dashed border-rose-200 bg-rose-50/40 px-6 py-10 text-center text-sm text-rose-900">
+              Gagal memuat riwayat meeting. Periksa koneksi atau coba lagi.
+            </div>
+          ) : histLoaded === 0 ? (
+            <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 px-6 py-12 text-center">
+              <p className="text-sm font-medium text-zinc-700">
+                Tidak ada meeting yang cocok
+              </p>
+              <p className="mt-1 text-xs text-zinc-500">
+                Ubah kata kunci atau filter, atau lengkapi jadwal di kalender.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <ul className="grid list-none gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {(meetingsHistQ.data ?? []).map((m) => (
+                  <MeetingCardRow
+                    key={m.id}
+                    m={m}
+                    canManageMeetings={canManageMeetings}
+                    openEdit={openEdit}
+                    setDeleteTarget={setDeleteTarget}
+                    showDateLine
+                  />
+                ))}
+              </ul>
+              {histLimit >= 150 && histLoaded < histTotal ? (
+                <p className="text-center text-xs text-zinc-500">
+                  Menampilkan maksimum 150 rapat. Persempit pencarian atau filter
+                  untuk menemukan rapat lain.
+                </p>
+              ) : null}
+              {canLoadMoreHist ? (
+                <div className="flex justify-center">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setHistLimit((n) =>
+                        Math.min(n + HISTORY_PAGE_SIZE, 150),
+                      )
+                    }
+                  >
+                    Muat lebih banyak
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          )}
+      </div>
+      </>
+      )}
+
     </div>
   );
 }

@@ -9,6 +9,56 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { assertProjectAccess } from '../lib/project-access';
 
+/** Start of UTC calendar day — matches date-only Meeting rows stored from `yyyy-MM-dd` input. */
+function utcCalendarDayStart(reference = new Date()): Date {
+  return new Date(
+    Date.UTC(
+      reference.getUTCFullYear(),
+      reference.getUTCMonth(),
+      reference.getUTCDate(),
+    ),
+  );
+}
+
+export type MeetingsListFilters = {
+  from?: string;
+  to?: string;
+  order?: 'asc' | 'desc';
+  search?: string;
+  statusCsv?: string;
+  type?: string;
+  projectId?: string;
+  pastOnly?: boolean;
+  upcomingOnly?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+const MEETINGS_LIST_ROW_SELECT = {
+  id: true,
+  title: true,
+  type: true,
+  date: true,
+  startTime: true,
+  endTime: true,
+  status: true,
+  location: true,
+  projects: { select: { project: { select: { id: true, name: true } } } },
+  createdBy: {
+    select: { id: true, name: true, image: true },
+  },
+  attendees: {
+    take: 8,
+    select: {
+      user: { select: { id: true, name: true, image: true } },
+    },
+  },
+  agendaItems: {
+    where: { deletedAt: null },
+    select: { done: true },
+  },
+} satisfies Prisma.MeetingSelect;
+
 @Injectable()
 export class MeetingsService {
   constructor(
@@ -41,49 +91,100 @@ export class MeetingsService {
     return uniq.filter((id) => id !== creatorId);
   }
 
-  async list(userId: string, role: string, from?: string, to?: string) {
+  /** Shared filter for {@link MeetingsService.list} and {@link MeetingsService.countList}. */
+  private meetingListWhere(
+    userId: string,
+    role: string,
+    f: MeetingsListFilters,
+  ): Prisma.MeetingWhereInput {
+    if (f.pastOnly && f.upcomingOnly) {
+      throw new BadRequestException('past dan upcoming tidak bisa bersamaan');
+    }
+
     const parts: Prisma.MeetingWhereInput[] = [
       this.meetingAccessWhere(userId, role),
     ];
-    if (from || to) {
+
+    if (f.from || f.to) {
       parts.push({
         date: {
-          ...(from ? { gte: new Date(from) } : {}),
-          ...(to ? { lte: new Date(to) } : {}),
+          ...(f.from ? { gte: new Date(f.from) } : {}),
+          ...(f.to ? { lte: new Date(f.to) } : {}),
         },
       });
     }
-    const where: Prisma.MeetingWhereInput =
-      parts.length === 1 ? parts[0]! : { AND: parts };
+
+    const dayStart = utcCalendarDayStart();
+    if (f.pastOnly) {
+      parts.push({ date: { lt: dayStart } });
+    } else if (f.upcomingOnly) {
+      parts.push({ date: { gte: dayStart } });
+    }
+
+    const q = typeof f.search === 'string' ? f.search.trim() : '';
+    if (q) {
+      parts.push({
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { description: { contains: q, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    const statRaw = typeof f.statusCsv === 'string' ? f.statusCsv.trim() : '';
+    if (statRaw) {
+      const statusIn = [
+        ...new Set(
+          statRaw
+            .split(',')
+            .map((x) => x.trim())
+            .filter(Boolean),
+        ),
+      ];
+      if (statusIn.length > 0) {
+        parts.push({ status: { in: statusIn } });
+      }
+    }
+
+    const typeTrim = typeof f.type === 'string' ? f.type.trim() : '';
+    if (typeTrim && typeTrim !== '__all') {
+      parts.push({ type: typeTrim });
+    }
+
+    const projectTrim = typeof f.projectId === 'string' ? f.projectId.trim() : '';
+    if (projectTrim) {
+      parts.push({
+        projects: { some: { projectId: projectTrim } },
+      });
+    }
+
+    return parts.length === 1 ? parts[0]! : { AND: parts };
+  }
+
+  async list(userId: string, role: string, filters?: MeetingsListFilters) {
+    const f = filters ?? {};
+    const where = this.meetingListWhere(userId, role, f);
+
+    let takeLimit: number | undefined;
+    let skipN: number | undefined;
+    if (typeof f.limit === 'number' && !Number.isNaN(f.limit) && f.limit > 0) {
+      takeLimit = Math.min(150, Math.max(1, Math.floor(f.limit)));
+      skipN = Math.max(0, Math.floor(f.offset ?? 0));
+    }
 
     return this.prisma.meeting.findMany({
       where,
-      orderBy: { date: 'asc' },
-      select: {
-        id: true,
-        title: true,
-        type: true,
-        date: true,
-        startTime: true,
-        endTime: true,
-        status: true,
-        location: true,
-        projects: { select: { project: { select: { id: true, name: true } } } },
-        createdBy: {
-          select: { id: true, name: true, image: true },
-        },
-        attendees: {
-          take: 8,
-          select: {
-            user: { select: { id: true, name: true, image: true } },
-          },
-        },
-        agendaItems: {
-          where: { deletedAt: null },
-          select: { done: true },
-        },
-      },
+      orderBy: { date: f.order === 'desc' ? 'desc' : 'asc' },
+      select: MEETINGS_LIST_ROW_SELECT,
+      ...(takeLimit !== undefined ? { take: takeLimit, skip: skipN ?? 0 } : {}),
     });
+  }
+
+  /** Count meetings matching filters (same access scope as {@link MeetingsService.list}). */
+  async countList(userId: string, role: string, filters?: MeetingsListFilters) {
+    const f = filters ?? {};
+    const where = this.meetingListWhere(userId, role, f);
+    return this.prisma.meeting.count({ where });
   }
 
   async create(

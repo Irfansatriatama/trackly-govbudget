@@ -9,7 +9,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TaskCommentDto = exports.CreateTaskCommentDto = exports.TaskCommentAttachmentItemDto = void 0;
+exports.UpdateTaskCommentDto = exports.CreateTaskCommentDto = exports.TaskCommentAttachmentItemDto = void 0;
 const class_transformer_1 = require("class-transformer");
 const class_validator_1 = require("class-validator");
 class TaskCommentAttachmentItemDto {
@@ -34,6 +34,7 @@ __decorate([
 ], TaskCommentAttachmentItemDto.prototype, "mimeType", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),
+    (0, class_transformer_1.Type)(() => Number),
     (0, class_validator_1.IsInt)(),
     (0, class_validator_1.Min)(0),
     __metadata("design:type", Number)
@@ -44,6 +45,7 @@ class CreateTaskCommentDto {
 }
 exports.CreateTaskCommentDto = CreateTaskCommentDto;
 __decorate([
+    (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsString)(),
     __metadata("design:type", String)
 ], CreateTaskCommentDto.prototype, "content", void 0);
@@ -54,13 +56,12 @@ __decorate([
     (0, class_transformer_1.Type)(() => TaskCommentAttachmentItemDto),
     __metadata("design:type", Array)
 ], CreateTaskCommentDto.prototype, "attachments", void 0);
-class TaskCommentDto {
+class UpdateTaskCommentDto {
     content;
 }
-exports.TaskCommentDto = TaskCommentDto;
+exports.UpdateTaskCommentDto = UpdateTaskCommentDto;
 __decorate([
     (0, class_validator_1.IsString)(),
-    (0, class_validator_1.MinLength)(1),
     __metadata("design:type", String)
-], TaskCommentDto.prototype, "content", void 0);
+], UpdateTaskCommentDto.prototype, "content", void 0);
 //# sourceMappingURL=comment.dto.js.map

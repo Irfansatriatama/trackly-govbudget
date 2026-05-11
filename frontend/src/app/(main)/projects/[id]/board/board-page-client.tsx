@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LayoutGrid, List, Plus, Rows } from "lucide-react";
 import { api } from "@/lib/api/client";
@@ -104,10 +104,18 @@ const BOARD_PRIORITY_FILTER_ITEMS = [
 
 export function BoardPageClient() {
   const { id: projectId } = useParams<{ id: string }>();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const taskQuery = searchParams.get("task")?.trim() ?? "";
   const { project } = useProjectDetail();
   const qc = useQueryClient();
   const { data: session } = useSession();
-  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const role = String(
+    (session?.user as { role?: string } | undefined)?.role ?? "",
+  )
+    .trim()
+    .toLowerCase();
   const readOnly = isTaskAndPlanningReadOnlyRole(role);
   const canCreateTask = canCreateInProjectContext(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
@@ -132,12 +140,25 @@ export function BoardPageClient() {
   const [formDefaultStatus, setFormDefaultStatus] = useState<string>("backlog");
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [listPage, setListPage] = useState(1);
   const [listPageSize, setListPageSize] = useState<ListPageSize>(
     DEFAULT_LIST_PAGE_SIZE,
   );
+
+  const replaceBoardTaskQuery = useCallback(
+    (taskId: string | null) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (taskId) params.set("task", taskId);
+      else params.delete("task");
+      const qs = params.toString();
+      const path = pathname || "";
+      router.replace(qs ? `${path}?${qs}` : path, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const detailTaskId = taskQuery || null;
+  const detailOpen = Boolean(detailTaskId);
 
   const boardKanbanBaseParams = useMemo(() => {
     const params: Record<string, string> = { projectId };
@@ -213,7 +234,10 @@ export function BoardPageClient() {
   });
 
   useEffect(() => {
-    setListPage(1);
+    const id = window.setTimeout(() => {
+      setListPage(1);
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [
     search,
     appliedAssignee,
@@ -229,7 +253,10 @@ export function BoardPageClient() {
 
   useEffect(() => {
     const p = listQ.data?.meta.pages ?? 1;
-    setListPage((cur) => (cur > p ? Math.max(1, p) : cur));
+    const id = window.setTimeout(() => {
+      setListPage((cur) => (cur > p ? Math.max(1, p) : cur));
+    }, 0);
+    return () => window.clearTimeout(id);
   }, [listQ.data?.meta?.pages]);
 
   const membersQ = useQuery({
@@ -404,13 +431,12 @@ export function BoardPageClient() {
   }
 
   function openTaskDetail(id: string) {
-    setDetailTaskId(id);
-    setDetailOpen(true);
+    replaceBoardTaskQuery(id);
   }
 
   function openEditFromDetail() {
     const id = detailTaskId;
-    setDetailOpen(false);
+    replaceBoardTaskQuery(null);
     if (id) {
       setEditTaskId(id);
       setEditModalOpen(true);
@@ -706,13 +732,13 @@ export function BoardPageClient() {
         projectId={projectId}
         open={detailOpen}
         onOpenChange={(o) => {
-          setDetailOpen(o);
-          if (!o) setDetailTaskId(null);
+          if (!o) replaceBoardTaskQuery(null);
         }}
         onUpdated={() =>
           void qc.invalidateQueries({ queryKey: ["tasks", projectId] })
         }
         presentation="trackly"
+        syncBoardDeepLink
         onRequestEdit={
           canOpenTaskEditor ? openEditFromDetail : undefined
         }
