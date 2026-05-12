@@ -10,7 +10,7 @@ export function parseListPage(raw?: string): number {
  */
 export function parseListPageSize(
   raw?: string,
-  fallback: ListPageSize = 25,
+  fallback: ListPageSize = 10,
 ): ListPageSize {
   const n = parseInt(raw ?? '', 10);
   return (LIST_PAGE_SIZES as readonly number[]).includes(n)

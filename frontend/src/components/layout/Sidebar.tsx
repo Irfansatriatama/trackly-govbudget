@@ -35,6 +35,8 @@ type NavItem = {
   icon: typeof LayoutDashboard;
   tooltip: string;
   roles?: string[];
+  /** Sembunyikan item untuk peran ini (mis. portal viewer/client). */
+  excludeRoles?: string[];
 };
 
 type NavSection = { section: string | null; items: NavItem[] };
@@ -62,6 +64,7 @@ const NAV_SECTIONS: NavSection[] = [
         icon: ListTodo,
         tooltip:
           "Task Anda lintas proyek — board / list, sinkron dengan board proyek",
+        excludeRoles: ["viewer", "client"],
       },
     ],
   },
@@ -116,9 +119,10 @@ function NavSections({
       aria-label="Navigasi utama"
     >
       {NAV_SECTIONS.map(({ section, items }) => {
-        const visible = items.filter(
-          (item) => !item.roles || item.roles.includes(role),
-        );
+        const visible = items.filter((item) => {
+          if (item.excludeRoles?.includes(role)) return false;
+          return !item.roles || item.roles.includes(role);
+        });
         if (visible.length === 0) return null;
 
         return (

@@ -346,12 +346,21 @@ export class ReportsService {
   async progress(userId: string, role: string, projectId: string) {
     await assertProjectAccess(this.prisma, userId, role, projectId);
     if (role !== 'admin' && role !== 'pm') throw new ForbiddenException();
-    const byStatus = await this.prisma.task.groupBy({
-      by: ['status'],
-      where: { projectId, deletedAt: null },
-      _count: { id: true },
-    });
-    return { byStatus };
+    const [byStatus, byPriority] = await this.prisma.$transaction([
+      this.prisma.task.groupBy({
+        by: ['status'],
+        where: { projectId, deletedAt: null },
+        _count: { id: true },
+        orderBy: { status: 'asc' },
+      }),
+      this.prisma.task.groupBy({
+        by: ['priority'],
+        where: { projectId, deletedAt: null },
+        _count: { id: true },
+        orderBy: { priority: 'asc' },
+      }),
+    ]);
+    return { byStatus, byPriority };
   }
 
   async workload(userId: string, role: string, projectId: string) {

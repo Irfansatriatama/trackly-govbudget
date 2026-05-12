@@ -168,6 +168,19 @@ export class TasksController {
     );
   }
 
+  /** Riwayat audit komentar pada task: buat / edit / hapus (anggota proyek). */
+  @Get(':id/comment-audit')
+  commentAudit(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+  ) {
+    return this.tasks.listCommentAudit(
+      session.user.id,
+      session.user.role as string,
+      id,
+    );
+  }
+
   @Get(':id')
   get(
     @Session() session: UserSession<typeof auth>,
@@ -249,7 +262,11 @@ export class TasksController {
     @Body() dto: UpdateTaskCommentDto,
   ) {
     return this.tasks.updateComment(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       commentId,
       dto,

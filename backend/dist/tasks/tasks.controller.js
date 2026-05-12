@@ -89,6 +89,9 @@ let TasksController = class TasksController {
             role: session.user.role,
         }, dto);
     }
+    commentAudit(session, id) {
+        return this.tasks.listCommentAudit(session.user.id, session.user.role, id);
+    }
     get(session, id) {
         return this.tasks.getById(session.user.id, session.user.role, id);
     }
@@ -117,7 +120,11 @@ let TasksController = class TasksController {
         return this.tasks.listComments(session.user.id, session.user.role, id);
     }
     patchComment(session, id, commentId, dto) {
-        return this.tasks.updateComment({ id: session.user.id, role: session.user.role }, id, commentId, dto);
+        return this.tasks.updateComment({
+            id: session.user.id,
+            name: session.user.name,
+            role: session.user.role,
+        }, id, commentId, dto);
     }
     delComment(session, id, commentId) {
         return this.tasks.removeComment({
@@ -235,6 +242,14 @@ __decorate([
     __metadata("design:paramtypes", [Object, create_task_dto_1.CreateTaskDto]),
     __metadata("design:returntype", void 0)
 ], TasksController.prototype, "create", null);
+__decorate([
+    (0, common_1.Get)(':id/comment-audit'),
+    __param(0, (0, nestjs_better_auth_1.Session)()),
+    __param(1, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], TasksController.prototype, "commentAudit", null);
 __decorate([
     (0, common_1.Get)(':id'),
     __param(0, (0, nestjs_better_auth_1.Session)()),

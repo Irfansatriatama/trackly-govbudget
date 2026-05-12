@@ -56,7 +56,7 @@ import { toast } from "sonner";
 import {
   canCreateInProjectContext,
   canOpenTaskFormEditor,
-  isTaskAndPlanningReadOnlyRole,
+  isMyTasksBoardReadOnlyRole,
 } from "@/lib/project-detail-permissions";
 
 type MemberRow = {
@@ -116,7 +116,8 @@ export function BoardPageClient() {
   )
     .trim()
     .toLowerCase();
-  const readOnly = isTaskAndPlanningReadOnlyRole(role);
+  /** Viewer/client saja; developer boleh drag status di board (backend: hanya task yang di-assign). */
+  const readOnly = isMyTasksBoardReadOnlyRole(role);
   const canCreateTask = canCreateInProjectContext(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
 
@@ -742,6 +743,7 @@ export function BoardPageClient() {
         onRequestEdit={
           canOpenTaskEditor ? openEditFromDetail : undefined
         }
+        onDuplicated={(newTaskId) => replaceBoardTaskQuery(newTaskId)}
       />
 
       {loadingBoard ? (

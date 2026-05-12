@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import {
   Bar,
@@ -44,8 +44,6 @@ import { Button } from "@/components/ui/button";
 import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -263,9 +261,11 @@ function SummaryCard({
 export function ProjectReportsPageClient() {
   const { id: projectId } = useParams<{ id: string }>();
   const { project } = useProjectDetail();
+  const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
   const allowed = role === "admin" || role === "pm";
+  const [exportTasksLoading, setExportTasksLoading] = useState(false);
 
   // ── Tab 2: task table state ──
   const [tableSearch, setTableSearch] = useState("");
@@ -278,6 +278,7 @@ export function ProjectReportsPageClient() {
   const [tableSortCol, setTableSortCol] = useState<string>("taskNumber");
   const [tableSortDir, setTableSortDir] = useState<SortDirection>("asc");
   const [pdfExporting, setPdfExporting] = useState(false);
+  const [reportTab, setReportTab] = useState("infografis");
 
   useEffect(() => {
     setTablePage(1);
@@ -313,10 +314,10 @@ export function ProjectReportsPageClient() {
   const progressQ = useQuery({
     queryKey: ["report-progress", projectId],
     queryFn: async () => {
-      const res = await api.get<{ byStatus: { status: string; _count: { id: number } }[] }>(
-        "/api/reports/progress",
-        { params: { projectId } },
-      );
+      const res = await api.get<{
+        byStatus: { status: string; _count: { id: number } }[];
+        byPriority: { priority: string | null; _count: { id: number } }[];
+      }>("/api/reports/progress", { params: { projectId } });
       return res.data;
     },
     enabled: allowed,
@@ -342,7 +343,6 @@ export function ProjectReportsPageClient() {
     enabled: allowed && Boolean(effectiveSprintId),
   });
 
-  // All tasks for table (paginated) — take enough for display
   const tableQ = useQuery({
     queryKey: [
       "report-tasks-table",
@@ -369,26 +369,7 @@ export function ProjectReportsPageClient() {
       const res = await api.get<ListResponse>("/api/tasks", { params });
       return res.data;
     },
-    enabled: allowed,
-  });
-
-  // Data export (CSV/XLSX): backend /api/tasks + forGantt hanya mengembalikan task dengan deletedAt null.
-  const allTasksQ = useQuery({
-    queryKey: ["report-tasks-all", projectId],
-    queryFn: async () => {
-      const res = await api.get<ListResponse>("/api/tasks", {
-        params: {
-          projectId,
-          page: "1",
-          take: "2000",
-          forGantt: "1",
-          sortBy: "taskNumber",
-          sortDir: "asc",
-        },
-      });
-      return res.data;
-    },
-    enabled: allowed,
+    enabled: allowed && reportTab === "tabel",
   });
 
   // ── Derived data ──
@@ -439,16 +420,35 @@ export function ProjectReportsPageClient() {
   );
 
   const priorityData = useMemo(() => {
+    const rows = progressQ.data?.byPriority ?? [];
     const map: Record<string, number> = {};
-    for (const t of allTasksQ.data?.data ?? []) {
-      if (t.priority) map[t.priority] = (map[t.priority] ?? 0) + 1;
+    for (const r of rows) {
+      const k = String(r.priority ?? "medium").toLowerCase();
+      map[k] = (map[k] ?? 0) + r._count.id;
     }
-    return Object.entries(map).map(([k, v]) => ({
-      name: priorityLabel(k),
-      count: v,
-      fill: PRIORITY_COLORS[k] ?? "#94a3b8",
-    }));
-  }, [allTasksQ.data]);
+    const order = ["critical", "high", "medium", "low"] as const;
+    const out: { name: string; count: number; fill: string }[] = [];
+    for (const k of order) {
+      const c = map[k] ?? 0;
+      if (c > 0) {
+        out.push({
+          name: priorityLabel(k),
+          count: c,
+          fill: PRIORITY_COLORS[k] ?? "#94a3b8",
+        });
+      }
+    }
+    for (const [k, c] of Object.entries(map)) {
+      if (!(order as readonly string[]).includes(k) && c > 0) {
+        out.push({
+          name: priorityLabel(k),
+          count: c,
+          fill: "#94a3b8",
+        });
+      }
+    }
+    return out;
+  }, [progressQ.data?.byPriority]);
 
   const tableRows = tableQ.data?.data ?? [];
   const tableMeta = tableQ.data?.meta;
@@ -456,9 +456,38 @@ export function ProjectReportsPageClient() {
 
   // ── Export handlers ──
 
-  function exportCSV() {
-    const all = allTasksQ.data?.data ?? [];
-    if (!all.length) { return; }
+  async function loadExportTaskRows(): Promise<TaskRow[]> {
+    const data = await qc.fetchQuery({
+      queryKey: ["report-tasks-export", projectId],
+      queryFn: async () => {
+        const res = await api.get<ListResponse>("/api/tasks", {
+          params: {
+            projectId,
+            page: "1",
+            take: "2000",
+            forGantt: "1",
+            sortBy: "taskNumber",
+            sortDir: "asc",
+          },
+        });
+        return res.data;
+      },
+      staleTime: 60_000,
+    });
+    return data?.data ?? [];
+  }
+
+  async function exportCSV() {
+    setExportTasksLoading(true);
+    let all: TaskRow[] = [];
+    try {
+      all = await loadExportTaskRows();
+    } finally {
+      setExportTasksLoading(false);
+    }
+    if (!all.length) {
+      return;
+    }
     const rows = all.map((t, i) => ({
       No: i + 1,
       "ID Task": formatTaskPublicId(t.project?.code, t.taskNumber),
@@ -526,8 +555,14 @@ export function ProjectReportsPageClient() {
     }
   }
 
-  function exportXLSX() {
-    const all = allTasksQ.data?.data ?? [];
+  async function exportXLSX() {
+    setExportTasksLoading(true);
+    let all: TaskRow[] = [];
+    try {
+      all = await loadExportTaskRows();
+    } finally {
+      setExportTasksLoading(false);
+    }
     if (!all.length) return;
     const rows = all.map((t, i) => ({
       No: i + 1,
@@ -573,7 +608,7 @@ export function ProjectReportsPageClient() {
         </div>
       </div>
 
-      <Tabs defaultValue="infografis">
+      <Tabs value={reportTab} onValueChange={setReportTab}>
         <TabsList className="grid w-full grid-cols-2 print:hidden">
           <TabsTrigger value="infografis" className="gap-2">
             <TrendingUp className="size-4" />
@@ -721,7 +756,7 @@ export function ProjectReportsPageClient() {
                 <CardTitle className="text-sm font-semibold">Distribusi Prioritas</CardTitle>
               </CardHeader>
               <CardContent>
-                {allTasksQ.isLoading ? (
+                {progressQ.isLoading ? (
                   <Skeleton className="h-56 w-full" />
                 ) : priorityData.length === 0 ? (
                   <p className="py-10 text-center text-sm text-muted-foreground">Belum ada task</p>
@@ -887,8 +922,8 @@ export function ProjectReportsPageClient() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
-                onClick={exportCSV}
-                disabled={allTasksQ.isLoading}
+                onClick={() => void exportCSV()}
+                disabled={exportTasksLoading}
               >
                 <FileText className="size-3.5" />
                 CSV
@@ -898,8 +933,8 @@ export function ProjectReportsPageClient() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
-                onClick={exportXLSX}
-                disabled={allTasksQ.isLoading}
+                onClick={() => void exportXLSX()}
+                disabled={exportTasksLoading}
               >
                 <FileSpreadsheet className="size-3.5" />
                 Excel
@@ -910,7 +945,7 @@ export function ProjectReportsPageClient() {
                 size="sm"
                 className="gap-1.5"
                 onClick={() => void exportPdf()}
-                disabled={pdfExporting || allTasksQ.isLoading}
+                disabled={pdfExporting}
               >
                 {pdfExporting ? (
                   <Loader2 className="size-3.5 animate-spin" />

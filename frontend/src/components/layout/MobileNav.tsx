@@ -18,7 +18,12 @@ import { cn } from "@/lib/utils";
 const baseItems = [
   { href: "/dashboard", label: "Home", icon: LayoutDashboard },
   { href: "/projects", label: "Projects", icon: FolderKanban },
-  { href: "/my-tasks", label: "My tasks", icon: ListTodo },
+  {
+    href: "/my-tasks",
+    label: "My tasks",
+    icon: ListTodo,
+    excludeRoles: ["viewer", "client"],
+  },
   { href: "/clients", label: "Clients", icon: Building2, managementOnly: true },
   {
     href: "/members",
@@ -41,6 +46,12 @@ export function MobileNav({ role }: { role: string }) {
       return false;
     }
     if ("managementOnly" in item && item.managementOnly && !isManagement) {
+      return false;
+    }
+    if (
+      "excludeRoles" in item &&
+      item.excludeRoles?.includes(role)
+    ) {
       return false;
     }
     return true;

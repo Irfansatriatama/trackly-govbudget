@@ -8,7 +8,7 @@ exports.LIST_PAGE_SIZES = [10, 25, 50, 100];
 function parseListPage(raw) {
     return Math.max(1, parseInt(raw || '1', 10) || 1);
 }
-function parseListPageSize(raw, fallback = 25) {
+function parseListPageSize(raw, fallback = 10) {
     const n = parseInt(raw ?? '', 10);
     return exports.LIST_PAGE_SIZES.includes(n)
         ? n

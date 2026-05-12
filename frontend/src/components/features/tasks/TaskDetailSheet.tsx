@@ -40,6 +40,8 @@ import {
   Database,
   RefreshCw,
   Link2,
+  CopyPlus,
+  History,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -67,7 +69,10 @@ import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { taskTypeLabel } from "@/lib/task-types";
-import { canParticipateInDiscussion } from "@/lib/project-detail-permissions";
+import {
+  canOpenTaskFormEditor,
+  canParticipateInDiscussion,
+} from "@/lib/project-detail-permissions";
 import {
   BOARD_MAIN_PIPELINE,
   BOARD_PARKING_LOT,
@@ -110,6 +115,9 @@ export type TaskDetailPayload = {
   pmReporter: { id: string; name: string; image: string | null } | null;
   clientUser: { id: string; name: string; image: string | null } | null;
   reporter: { id: string; name: string; image: string | null } | null;
+  sprintId?: string | null;
+  epicId?: string | null;
+  parentTaskId?: string | null;
   project: { id: string; code: string; name?: string };
   assignees: { user: { id: string; name: string; image: string | null } }[];
   attachments: {
@@ -167,6 +175,8 @@ type Props = {
   onRequestEdit?: () => void;
   /** Jika true: task dimuat dari deep link board proyek lain → redirect ke board proyek tugas. */
   syncBoardDeepLink?: boolean;
+  /** Setelah duplikasi (mis. pembaruan query `task` di URL board). */
+  onDuplicated?: (newTaskId: string) => void;
 };
 
 const TASK_TYPE_ICONS: Record<string, typeof CheckSquare> = {
@@ -265,6 +275,40 @@ function typeLabel(type: string) {
   return taskTypeLabel(type);
 }
 
+const TASK_COMMENT_AUDIT_ACTIONS = new Set([
+  "comment_created",
+  "comment_updated",
+  "comment_deleted",
+]);
+
+function describeTaskCommentAudit(log: ActivityLogRow): string {
+  if (log.action === "comment_created") {
+    const hint = log.entityName?.trim();
+    if (hint && hint !== "(tanpa teks)") {
+      return `Menambah komentar — ${hint} — oleh ${log.actorName}`;
+    }
+    return `Menambah komentar oleh ${log.actorName}`;
+  }
+  if (log.action === "comment_deleted") {
+    const hint = log.entityName?.trim();
+    if (hint && hint !== "(komentar)" && hint !== "(tanpa teks)") {
+      return `Menghapus komentar — ${hint} — oleh ${log.actorName}`;
+    }
+    return `Menghapus komentar oleh ${log.actorName}`;
+  }
+  if (log.action === "comment_updated" && log.changes) {
+    const ch = log.changes as Record<string, unknown>;
+    const content = ch.content;
+    if (isBeforeAfter(content)) {
+      return `Mengedit komentar (${String(content.before)} → ${String(content.after)}) oleh ${log.actorName}`;
+    }
+  }
+  if (log.action === "comment_updated") {
+    return `Mengedit komentar oleh ${log.actorName}`;
+  }
+  return log.action;
+}
+
 function describeActivity(log: ActivityLogRow): string {
   if (log.action === "created") return `Dibuat oleh ${log.actorName}`;
   if (log.action === "deleted") return `Dihapus oleh ${log.actorName}`;
@@ -300,6 +344,13 @@ function describeActivity(log: ActivityLogRow): string {
       return `Assignee diperbarui oleh ${log.actorName}`;
     }
   }
+  if (
+    log.action === "comment_created" ||
+    log.action === "comment_updated" ||
+    log.action === "comment_deleted"
+  ) {
+    return describeTaskCommentAudit(log);
+  }
   return `Diperbarui oleh ${log.actorName}`;
 }
 
@@ -311,14 +362,25 @@ export function TaskDetailSheet({
   onUpdated,
   onRequestEdit,
   syncBoardDeepLink = false,
+  onDuplicated,
 }: Props) {
   const router = useRouter();
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string; id?: string } | undefined)?.role ?? "";
   const userId = session?.user?.id ?? "";
+  const roleNorm = role.trim().toLowerCase();
+  const canViewCommentAudit =
+    roleNorm === "admin" || roleNorm === "administrator";
   const canViewTaskActivity = role === "admin" || role === "pm";
   const canDeleteTask = role === "admin" || role === "pm";
+  const canDuplicateTask = canOpenTaskFormEditor(
+    String(
+      (session?.user as { role?: string } | undefined)?.role ?? "",
+    )
+      .trim()
+      .toLowerCase(),
+  );
 
   const [commentText, setCommentText] = useState("");
   const [commentPendingFiles, setCommentPendingFiles] = useState<File[]>([]);
@@ -393,6 +455,20 @@ export function TaskDetailSheet({
     enabled: open && Boolean(rowId) && canViewTaskActivity,
   });
 
+  const commentAuditQ = useQuery({
+    queryKey: ["task", commentTaskKey, "comment-audit"],
+    queryFn: async () => {
+      const id = (rowId ?? taskId)?.trim();
+      if (!id) return [];
+      const res = await api.get<ActivityLogRow[]>(`/api/tasks/${id}/comment-audit`);
+      return res.data;
+    },
+    enabled:
+      open &&
+      canViewCommentAudit &&
+      Boolean(String(commentTaskKey ?? "").trim()),
+  });
+
   function handleOpenChange(next: boolean) {
     if (!next) {
       setCommentText("");
@@ -421,6 +497,10 @@ export function TaskDetailSheet({
     void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
     if (rowId && rowId !== taskId) {
       void qc.invalidateQueries({ queryKey: ["task", rowId, "activity"] });
+    }
+    void qc.invalidateQueries({ queryKey: ["task", taskId, "comment-audit"] });
+    if (rowId && rowId !== taskId) {
+      void qc.invalidateQueries({ queryKey: ["task", rowId, "comment-audit"] });
     }
     onUpdated?.();
   }
@@ -475,6 +555,7 @@ export function TaskDetailSheet({
       if (rowId && rowId !== taskId) {
         void qc.invalidateQueries({ queryKey: ["task", rowId, "comments"] });
       }
+      void qc.invalidateQueries({ queryKey: ["task", commentTaskKey, "comment-audit"] });
       toast.success("Komentar ditambahkan");
     },
     onError: (e: unknown) => {
@@ -752,6 +833,7 @@ export function TaskDetailSheet({
       }
       void qc.invalidateQueries({ queryKey: ["task", rowId, "activity"] });
       void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
+      void qc.invalidateQueries({ queryKey: ["task", commentTaskKey, "comment-audit"] });
       toast.success("Komentar dihapus");
     },
     onError: () => toast.error("Gagal menghapus komentar"),
@@ -777,6 +859,7 @@ export function TaskDetailSheet({
       }
       void qc.invalidateQueries({ queryKey: ["task", rowId, "activity"] });
       void qc.invalidateQueries({ queryKey: ["task", taskId, "activity"] });
+      void qc.invalidateQueries({ queryKey: ["task", commentTaskKey, "comment-audit"] });
       toast.success("Komentar diperbarui");
     },
     onError: (err: unknown) => {
@@ -802,6 +885,108 @@ export function TaskDetailSheet({
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
         "Gagal menghapus tugas";
+      toast.error(msg);
+    },
+  });
+
+  const duplicateTask = useMutation({
+    mutationFn: async (src: TaskDetailPayload) => {
+      const assigneeIds = src.assignees?.map((a) => a.user.id) ?? [];
+      const dependsOnIds = src.dependsOn?.map((d) => d.dependsOn.id) ?? [];
+
+      const payload: Record<string, unknown> = {
+        projectId: src.projectId,
+        title: `${src.title.trimEnd()} (salinan)`,
+        description: src.description?.trim() ? src.description : undefined,
+        type: src.type,
+        status: src.status,
+        priority: src.priority,
+        ...(src.storyPoints != null ? { storyPoints: src.storyPoints } : {}),
+        ...(src.startDate ? { startDate: src.startDate } : {}),
+        ...(src.dueDate ? { dueDate: src.dueDate } : {}),
+        assigneeIds,
+        tags: src.tags?.length ? [...src.tags] : undefined,
+        ...(dependsOnIds.length ? { dependsOnIds } : {}),
+        ...(src.clientUserId?.trim() ? { clientUserId: src.clientUserId } : {}),
+        ...(src.pmReporterId?.trim() ? { pmReporterId: src.pmReporterId } : {}),
+        ...(src.sprintId?.trim() ? { sprintId: src.sprintId } : {}),
+        ...(src.epicId?.trim() ? { epicId: src.epicId } : {}),
+        ...(src.parentTaskId?.trim()
+          ? { parentTaskId: src.parentTaskId }
+          : {}),
+      };
+
+      const res = await api.post<{ id: string }>("/api/tasks", payload);
+      const newId = res.data.id;
+
+      let checklistOrAttWarning = false;
+      const groups = [...(src.checklistGroups ?? [])].sort(
+        (a, b) => a.order - b.order,
+      );
+      for (const g of groups) {
+        try {
+          const gr = await api.post<{ id: string }>(
+            `/api/tasks/${newId}/checklist-groups`,
+            { title: g.title, order: g.order },
+          );
+          const gid = gr.data.id;
+          const items = [...(g.items ?? [])].sort((a, b) => a.order - b.order);
+          for (const it of items) {
+            await api.post(`/api/tasks/${newId}/checklists`, {
+              groupId: gid,
+              text: it.text,
+              order: it.order,
+            });
+          }
+        } catch {
+          checklistOrAttWarning = true;
+          break;
+        }
+      }
+
+      for (const att of src.attachments ?? []) {
+        try {
+          await api.post(`/api/tasks/${newId}/attachments`, {
+            url: att.url,
+            name: att.name,
+            ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+            ...(att.size != null ? { size: att.size } : {}),
+          });
+        } catch {
+          checklistOrAttWarning = true;
+        }
+      }
+
+      if (checklistOrAttWarning) {
+        toast.warning(
+          "Tugas baru dibuat; beberapa checklist atau lampiran mungkin tidak tersalin sepenuhnya.",
+        );
+      }
+
+      return { newId, hadPartialFailure: checklistOrAttWarning };
+    },
+    onSuccess: ({ newId, hadPartialFailure }) => {
+      const row = taskQ.data;
+      const pid = row?.projectId ?? projectId;
+      if (!hadPartialFailure) toast.success("Tugas berhasil diduplikasi");
+      void qc.invalidateQueries({ queryKey: ["tasks", pid] });
+      void qc.invalidateQueries({ queryKey: ["task", taskId] });
+      void qc.invalidateQueries({ queryKey: ["task", newId] });
+      if (rowId && rowId !== taskId) {
+        void qc.invalidateQueries({ queryKey: ["task", rowId] });
+      }
+      onUpdated?.();
+
+      if (onDuplicated) {
+        onDuplicated(newId);
+      } else if (syncBoardDeepLink) {
+        router.replace(`/projects/${pid}/board?task=${newId}`);
+      }
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Gagal menduplikasi tugas";
       toast.error(msg);
     },
   });
@@ -838,9 +1023,12 @@ export function TaskDetailSheet({
     userId && t?.assignees?.some((a) => a.user.id === userId),
   );
   const baseParticipate = canParticipateInDiscussion(role);
-  const canComment =
+  const canMutate =
     baseParticipate && (role !== "developer" || isAssignee);
-  const canMutate = canComment;
+  const canCommentOnTask =
+    canMutate ||
+    role === "viewer" ||
+    role === "client";
 
   async function copyBoardTaskLink() {
     const pid = t?.projectId ?? projectId;
@@ -953,6 +1141,23 @@ export function TaskDetailSheet({
                   >
                     <Link2 className="size-3" />
                     Copy link task
+                  </Button>
+                ) : null}
+                {canDuplicateTask && rowId ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2.5 text-xs"
+                    disabled={duplicateTask.isPending || !t}
+                    onClick={() => {
+                      if (!t) return;
+                      duplicateTask.mutate(t);
+                    }}
+                    aria-label="Duplikat tugas"
+                  >
+                    <CopyPlus className="size-3" />
+                    Duplikat
                   </Button>
                 ) : null}
                 {canDeleteTask && (
@@ -1200,7 +1405,7 @@ export function TaskDetailSheet({
                       <div key={group.id} className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
                         <div className="flex items-center justify-between gap-2 border-b border-zinc-100 bg-zinc-50/80 px-3 py-2">
                           <p className="min-w-0 truncate text-sm font-medium text-zinc-800">{group.title}</p>
-                          {canComment && (
+                          {canMutate && (
                             <button
                               type="button"
                               className="shrink-0 rounded p-1 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600"
@@ -1220,14 +1425,14 @@ export function TaskDetailSheet({
                                   <Checkbox
                                     checked={c.done}
                                     disabled={
-                                      !canComment ||
+                                      !canMutate ||
                                       toggleCheck.isPending ||
                                       editingChecklistId === c.id ||
                                       updateCheckText.isPending
                                     }
                                     onCheckedChange={(v) => {
                                       if (
-                                        canComment &&
+                                        canMutate &&
                                         editingChecklistId !== c.id
                                       ) {
                                         toggleCheck.mutate({
@@ -1291,7 +1496,7 @@ export function TaskDetailSheet({
                                       >
                                         {c.text}
                                       </span>
-                                      {canComment && (
+                                      {canMutate && (
                                         <div className="flex shrink-0 items-center gap-0.5">
                                           <button
                                             type="button"
@@ -1325,7 +1530,7 @@ export function TaskDetailSheet({
                           ) : (
                             <p className="text-xs text-zinc-400">Belum ada item di checklist ini.</p>
                           )}
-                          {canComment && (
+                          {canMutate && (
                             <div className="flex gap-2 pt-1">
                               <Input
                                 placeholder="Tambah item…"
@@ -1484,7 +1689,7 @@ export function TaskDetailSheet({
                                     {a.url}
                                   </p>
                                 </div>
-                                {canComment && (
+                                {canMutate && (
                                   <div className="flex shrink-0 items-center gap-0.5">
                                     <button
                                       type="button"
@@ -1517,7 +1722,7 @@ export function TaskDetailSheet({
                       })}
                     </ul>
                   )}
-                  {canComment && (
+                  {canMutate && (
                     <>
                       <div className="mb-3 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/50 p-3">
                         <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
@@ -1599,11 +1804,21 @@ export function TaskDetailSheet({
                     <div className="max-h-52 overflow-y-auto rounded-lg border border-zinc-100 bg-zinc-50/50 px-4 py-3">
                       {activityQ.isPending ? (
                         <p className="text-xs text-zinc-400">Memuat…</p>
-                      ) : (activityQ.data ?? []).length === 0 ? (
+                      ) : (activityQ.data ?? []).filter((log) =>
+                          canViewCommentAudit
+                            ? !TASK_COMMENT_AUDIT_ACTIONS.has(log.action)
+                            : true,
+                        ).length === 0 ? (
                         <p className="text-xs text-zinc-400">Belum ada aktivitas.</p>
                       ) : (
                         <div className="relative space-y-3 pl-4 before:absolute before:left-1.5 before:top-0 before:h-full before:w-px before:bg-zinc-200">
-                          {(activityQ.data ?? []).map((log) => (
+                          {(activityQ.data ?? [])
+                            .filter((log) =>
+                              canViewCommentAudit
+                                ? !TASK_COMMENT_AUDIT_ACTIONS.has(log.action)
+                                : true,
+                            )
+                            .map((log) => (
                             <div key={log.id} className="relative">
                               <div className="absolute -left-[11px] top-1.5 size-2 rounded-full bg-zinc-300 ring-2 ring-zinc-50" />
                               <p className="text-sm text-zinc-700">{describeActivity(log)}</p>
@@ -1712,7 +1927,7 @@ export function TaskDetailSheet({
                                     ))}
                                   </ul>
                                 ) : null}
-                                <div className="flex flex-wrap gap-2">
+                                <div className="flex w-full flex-wrap justify-end gap-2">
                                   <Button
                                     type="button"
                                     size="sm"
@@ -1765,7 +1980,7 @@ export function TaskDetailSheet({
                       ))}
                     </ul>
                   )}
-                  {canComment && (
+                  {canCommentOnTask && (
                     <div className="space-y-2">
                       <Textarea
                         placeholder="Tulis komentar…"
@@ -1814,6 +2029,36 @@ export function TaskDetailSheet({
                       </div>
                     </div>
                   )}
+
+                  {canViewCommentAudit ? (
+                  <div className="mt-6 border-t border-zinc-100 pt-6">
+                    <div className="mb-3 flex items-center gap-1.5">
+                      <History className="size-3.5 text-zinc-400" />
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                        Riwayat audit komentar
+                      </p>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto rounded-lg border border-zinc-100 bg-zinc-50/50 px-4 py-3">
+                      {commentAuditQ.isPending ? (
+                        <p className="text-xs text-zinc-400">Memuat…</p>
+                      ) : (commentAuditQ.data ?? []).length === 0 ? (
+                        <p className="text-xs text-zinc-400">Belum ada peristiwa komentar.</p>
+                      ) : (
+                        <div className="relative space-y-3 pl-4 before:absolute before:left-1.5 before:top-0 before:h-full before:w-px before:bg-zinc-200">
+                          {(commentAuditQ.data ?? []).map((log) => (
+                            <div key={log.id} className="relative">
+                              <div className="absolute -left-[11px] top-1.5 size-2 rounded-full bg-zinc-300 ring-2 ring-zinc-50" />
+                              <p className="text-sm text-zinc-700">{describeTaskCommentAudit(log)}</p>
+                              <p className="mt-0.5 text-[11px] text-zinc-400">
+                                {format(new Date(log.createdAt), "PPp")}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  ) : null}
                 </div>
               </div>
 

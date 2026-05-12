@@ -1,7 +1,7 @@
 export const LIST_PAGE_SIZES = [10, 25, 50, 100] as const;
 export type ListPageSize = (typeof LIST_PAGE_SIZES)[number];
 
-export const DEFAULT_LIST_PAGE_SIZE: ListPageSize = 25;
+export const DEFAULT_LIST_PAGE_SIZE: ListPageSize = 10;
 
 export function coerceListPageSize(n: unknown, fallback = DEFAULT_LIST_PAGE_SIZE): ListPageSize {
   const x = typeof n === "number" ? n : parseInt(String(n), 10);

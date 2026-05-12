@@ -1,16 +1,17 @@
 /**
  * Keizinan di konteks /projects/[id] (bukan peran ProjectMember di DB, melainkan user.role / sesi app).
- * Admin & PM: perencanaan penuh (proyek, tugas, sprint, gantt edit). Developer: akses baca untuk tugas/sprint/gantt; diskusi tetap partisipatif.
+ * Admin & PM: perencanaan penuh (proyek, tugas, sprint, gantt edit).
+ * Developer: board proyek sama seperti My tasks — boleh geser status task yang di-assign (PATCH status); sprint planning & gantt tetap read-only UI; diskusi partisipatif.
  */
 
-/** Hanya viewer / client portal — read-only ketat termasuk diskusi (edit/hapus post orang lain). */
+/** Viewer / client: board & perencanaan read-only; komentar pada kartu task (modal detail) diizinkan untuk tulisan sendiri. Diskusi proyek (tab Discussion) tetap sesuai `canParticipateInDiscussion`. */
 export function isReadOnlyProjectRole(role: string): boolean {
   return role === "viewer" || role === "client";
 }
 
 /**
- * Board / sprint / gantt per proyek: developer + viewer + client tidak menggeser kartu atau mengubah jadwal perencanaan.
- * (Workflow tugas yang di-assign: status & kolaborasi lewat sheet detail / halaman My tasks — beda aturan backend.)
+ * Sprint board tab & Gantt per proyek: developer + viewer + client — UI tidak menggeser kartu / mengubah jadwal perencanaan.
+ * Tab Board (`/projects/.../board`) memakai `isMyTasksBoardReadOnlyRole` supaya developer bisa drag status task yang di-assign (sesuai backend PATCH).
  */
 export function isTaskAndPlanningReadOnlyRole(role: string): boolean {
   return role === "developer" || isReadOnlyProjectRole(role);

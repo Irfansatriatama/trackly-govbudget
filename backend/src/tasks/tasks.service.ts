@@ -145,6 +145,13 @@ export class TasksService {
     return { id: s.id, name: s.name };
   }
 
+  /** Ringkas teks untuk `ActivityLog.entityName` dan snapshot audit (satu baris). */
+  private clipCommentAuditPreview(raw: string | null | undefined, max = 100): string {
+    const t = (raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!t) return '(tanpa teks)';
+    return t.length > max ? `${t.slice(0, max)}…` : t;
+  }
+
   private async assertAssigneesInProject(
     tx: Prisma.TransactionClient,
     projectId: string,
@@ -191,6 +198,26 @@ export class TasksService {
     const role = resolvedRole ?? session.role;
     if (role === 'viewer' || role === 'client') {
       throw new ForbiddenException();
+    }
+    if (role === 'developer') {
+      await this.assertDeveloperAssignee(taskId, session.id);
+      return;
+    }
+    this.assertPlanningMutableRole(role);
+  }
+
+  /**
+   * Komentar pada task: viewer/client boleh (anggota proyek); developer hanya jika assignee;
+   * admin/pm bebas. Tidak membuka checklist/lampiran/status — hanya untuk endpoint komentar.
+   */
+  private async assertTaskCommentCollaboration(
+    session: { id: string; role: string },
+    taskId: string,
+    resolvedRole?: string,
+  ) {
+    const role = resolvedRole ?? session.role;
+    if (role === 'viewer' || role === 'client') {
+      return;
     }
     if (role === 'developer') {
       await this.assertDeveloperAssignee(taskId, session.id);
@@ -1587,48 +1614,69 @@ export class TasksService {
     const t = await this.resolveTaskForScopedRoutes(taskLookup);
     if (!t) throw new NotFoundException();
     const effectiveRole = await assertProjectAccess(this.prisma, session.id, session.role, t.projectId);
-    await this.assertCollaborativeTaskMutation(session, t.id, effectiveRole);
+    await this.assertTaskCommentCollaboration(session, t.id, effectiveRole);
     const text = (dto.content ?? '').trim();
     const attIn = dto.attachments ?? [];
     if (!text && attIn.length === 0) {
       throw new BadRequestException('Komentar harus berisi teks atau setidaknya satu lampiran');
     }
-    return this.prisma.taskComment.create({
-      data: {
-        taskId: t.id,
-        authorId: session.id,
-        content: text,
-        ...(attIn.length > 0
-          ? {
-              attachments: {
-                create: attIn.map((a) => ({
-                  url: a.url,
-                  name: a.name,
-                  mimeType: a.mimeType ?? null,
-                  size: a.size ?? null,
-                })),
-              },
-            }
-          : {}),
-      },
-      select: {
-        id: true,
-        content: true,
-        createdAt: true,
-        editedAt: true,
-        authorId: true,
-        attachments: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            id: true,
-            url: true,
-            name: true,
-            mimeType: true,
-            size: true,
-            createdAt: true,
+    const previewLabel =
+      text.length > 0
+        ? this.clipCommentAuditPreview(text)
+        : attIn.length > 0
+          ? '(hanya lampiran)'
+          : '(tanpa teks)';
+
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.taskComment.create({
+        data: {
+          taskId: t.id,
+          authorId: session.id,
+          content: text,
+          ...(attIn.length > 0
+            ? {
+                attachments: {
+                  create: attIn.map((a) => ({
+                    url: a.url,
+                    name: a.name,
+                    mimeType: a.mimeType ?? null,
+                    size: a.size ?? null,
+                  })),
+                },
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          content: true,
+          createdAt: true,
+          editedAt: true,
+          authorId: true,
+          attachments: {
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              url: true,
+              name: true,
+              mimeType: true,
+              size: true,
+              createdAt: true,
+            },
           },
         },
-      },
+      });
+
+      await this.activityLog.log(tx, {
+        projectId: t.projectId,
+        entityType: 'task',
+        entityId: t.id,
+        entityName: previewLabel,
+        action: 'comment_created',
+        actor: this.actor(session),
+        metadata: { commentId: created.id, attachmentCount: attIn.length },
+      });
+
+      return created;
     });
   }
 
@@ -1675,8 +1723,38 @@ export class TasksService {
     }));
   }
 
+  async listCommentAudit(userId: string, role: string, taskLookup: string) {
+    const r = role.trim().toLowerCase();
+    if (r !== 'admin' && r !== 'administrator') {
+      throw new ForbiddenException();
+    }
+    const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+    if (!resolved) throw new NotFoundException();
+    await assertProjectAccess(this.prisma, userId, role, resolved.projectId);
+    return this.prisma.activityLog.findMany({
+      where: {
+        projectId: resolved.projectId,
+        entityType: 'task',
+        entityId: resolved.id,
+        action: {
+          in: ['comment_created', 'comment_updated', 'comment_deleted'],
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: {
+        id: true,
+        action: true,
+        actorName: true,
+        entityName: true,
+        changes: true,
+        createdAt: true,
+      },
+    });
+  }
+
   async updateComment(
-    session: { id: string; role: string },
+    session: { id: string; name: string; role: string },
     taskLookup: string,
     commentId: string,
     dto: UpdateTaskCommentDto,
@@ -1696,7 +1774,7 @@ export class TasksService {
     });
     if (!c || c.taskId !== taskId) throw new NotFoundException();
     const effectiveRole = await assertProjectAccess(this.prisma, session.id, session.role, c.task.projectId);
-    await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+    await this.assertTaskCommentCollaboration(session, taskId, effectiveRole);
     if (c.authorId !== session.id) throw new ForbiddenException();
 
     const trimmed = (dto.content ?? '').trim();
@@ -1728,26 +1806,47 @@ export class TasksService {
       });
     }
 
-    return this.prisma.taskComment.update({
-      where: { id: commentId },
-      data: { content: trimmed, editedAt: new Date() },
-      select: {
-        id: true,
-        content: true,
-        createdAt: true,
-        editedAt: true,
-        authorId: true,
-        attachments: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            id: true,
-            url: true,
-            name: true,
-            mimeType: true,
-            size: true,
+    const prevNorm = this.clipCommentAuditPreview(c.content ?? '');
+    const nextNorm = this.clipCommentAuditPreview(trimmed);
+    const changes: TaskUpdateActivityChanges = {
+      content: { before: prevNorm, after: nextNorm },
+    };
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.taskComment.update({
+        where: { id: commentId },
+        data: { content: trimmed, editedAt: new Date() },
+        select: {
+          id: true,
+          content: true,
+          createdAt: true,
+          editedAt: true,
+          authorId: true,
+          attachments: {
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              url: true,
+              name: true,
+              mimeType: true,
+              size: true,
+            },
           },
         },
-      },
+      });
+
+      await this.activityLog.log(tx, {
+        projectId: c.task.projectId,
+        entityType: 'task',
+        entityId: taskId,
+        entityName: nextNorm,
+        action: 'comment_updated',
+        actor: this.actor(session),
+        changes: changes as unknown as Prisma.InputJsonValue,
+        metadata: { commentId },
+      });
+
+      return updated;
     });
   }
 
@@ -1769,11 +1868,11 @@ export class TasksService {
     });
     if (!c) throw new NotFoundException();
     const effectiveRole = await assertProjectAccess(this.prisma, session.id, session.role, c.task.projectId);
-    await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+    await this.assertTaskCommentCollaboration(session, taskId, effectiveRole);
     if (c.authorId !== session.id) {
       throw new ForbiddenException();
     }
-    const clipped = (c.content ?? '').slice(0, 120);
+    const clipped = this.clipCommentAuditPreview(c.content ?? '', 120);
     await this.prisma.$transaction(async (tx) => {
       await tx.taskComment.update({
         where: { id: commentId },
@@ -1781,12 +1880,12 @@ export class TasksService {
       });
       await this.activityLog.log(tx, {
         projectId: c.task.projectId,
-        entityType: 'task_comment',
-        entityId: commentId,
-        entityName: clipped || '(komentar)',
-        action: 'deleted',
+        entityType: 'task',
+        entityId: taskId,
+        entityName: clipped !== '(tanpa teks)' ? clipped : '(komentar)',
+        action: 'comment_deleted',
         actor: this.actor(session),
-        metadata: { softDelete: true, taskId },
+        metadata: { softDelete: true, taskId, commentId },
       });
     });
     return { ok: true };
