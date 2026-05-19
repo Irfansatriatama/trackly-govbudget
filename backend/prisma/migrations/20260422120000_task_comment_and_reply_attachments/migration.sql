@@ -14,14 +14,9 @@ CREATE TABLE "TaskCommentAttachment" (
 -- CreateIndex
 CREATE INDEX "TaskCommentAttachment_commentId_idx" ON "TaskCommentAttachment"("commentId");
 
--- AddForeignKey
-ALTER TABLE "TaskCommentAttachment" ADD CONSTRAINT "TaskCommentAttachment_commentId_fkey" FOREIGN KEY ("commentId") REFERENCES "TaskComment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AlterTable
 ALTER TABLE "DiscussionAttachment" ADD COLUMN "replyId" TEXT;
 
 -- CreateIndex
 CREATE INDEX "DiscussionAttachment_replyId_idx" ON "DiscussionAttachment"("replyId");
-
--- AddForeignKey
-ALTER TABLE "DiscussionAttachment" ADD CONSTRAINT "DiscussionAttachment_replyId_fkey" FOREIGN KEY ("replyId") REFERENCES "DiscussionReply"("id") ON DELETE CASCADE ON UPDATE CASCADE;

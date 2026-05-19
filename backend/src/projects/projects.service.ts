@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, ProjectRole } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import { ProjectRole, type ProjectRole as ProjectRoleType } from '../common/prisma-enums';
 import {
   buildListMeta,
   parseListPage,
@@ -84,7 +85,7 @@ export class ProjectsService {
     return Number.isNaN(d.getTime()) ? null : d;
   }
 
-  private defaultCreatorProjectRole(sessionRole: string): ProjectRole {
+  private defaultCreatorProjectRole(sessionRole: string): ProjectRoleType {
     return sessionRole === 'pm' ? ProjectRole.PM : ProjectRole.DEVELOPER;
   }
 
@@ -120,8 +121,8 @@ export class ProjectsService {
   private buildMemberCreates(
     session: { id: string; role: string },
     assignments: ProjectMemberAssignmentDto[] | undefined,
-  ): { userId: string; projectRole: ProjectRole }[] {
-    const roleMap = new Map<string, ProjectRole>();
+  ): { userId: string; projectRole: ProjectRoleType }[] {
+    const roleMap = new Map<string, ProjectRoleType>();
     for (const m of assignments ?? []) {
       roleMap.set(m.userId, m.projectRole);
     }

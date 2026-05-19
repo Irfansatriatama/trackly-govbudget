@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { SprintStatus } from '@prisma/client';
+import { SprintStatus } from '../common/prisma-enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { assertProjectAccess } from '../lib/project-access';

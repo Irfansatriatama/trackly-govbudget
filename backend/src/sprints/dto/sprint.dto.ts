@@ -1,5 +1,5 @@
-import { IsDateString, IsEnum, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
-import { SprintStatus } from '@prisma/client';
+import { IsDateString, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { SprintStatus, type SprintStatus as SprintStatusType } from '../../common/prisma-enums';
 
 export class CreateSprintDto {
   @IsString()
@@ -40,8 +40,8 @@ export class UpdateSprintDto {
   endDate?: string;
 
   @IsOptional()
-  @IsEnum(SprintStatus)
-  status?: SprintStatus;
+  @IsIn(Object.values(SprintStatus))
+  status?: SprintStatusType;
 
   @IsOptional()
   @IsString()

@@ -21,6 +21,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:migrate:strip": "node scripts/strip-migration-fk-enums.mjs",
     "prisma:seed": "prisma db seed"
   },
   "prisma": {

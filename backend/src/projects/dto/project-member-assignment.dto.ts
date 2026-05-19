@@ -1,10 +1,10 @@
-import { ProjectRole } from '@prisma/client';
-import { IsEnum, IsString } from 'class-validator';
+import { IsIn, IsString } from 'class-validator';
+import { ProjectRole, type ProjectRole as ProjectRoleType } from '../../common/prisma-enums';
 
 export class ProjectMemberAssignmentDto {
   @IsString()
   userId!: string;
 
-  @IsEnum(ProjectRole)
-  projectRole!: ProjectRole;
+  @IsIn(Object.values(ProjectRole))
+  projectRole!: ProjectRoleType;
 }

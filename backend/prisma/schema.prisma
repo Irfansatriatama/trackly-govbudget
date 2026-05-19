@@ -4,29 +4,15 @@ generator client {
 
 // DATABASE_URL / DIRECT_DATABASE_URL: pada Aiven, tambahkan &connection_limit=…
 // (mis. connection_limit=3 untuk app, connection_limit=1 untuk DIRECT saat migrate).
-// Hentikan `nest start --watch` dan Prisma Studio sebelum `prisma migrate dev`.
+// Hentikan `nest start --watch` dan Prisma Studio sebelum migrate.
+//
+// Migrations: no PostgreSQL FK or ENUM — use String + src/common/prisma-enums.ts.
+// After creating/editing migration SQL: npm run prisma:migrate:strip
+// Deploy: npm run prisma:migrate:deploy
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")
   directUrl = env("DIRECT_DATABASE_URL")
-}
-
-enum ProjectRole {
-  PM
-  DEVELOPER
-  VIEWER
-  CLIENT
-}
-
-enum SprintStatus {
-  PLANNING
-  ACTIVE
-  COMPLETED
-}
-
-enum NotePermission {
-  VIEW
-  EDIT
 }
 
 model User {
@@ -210,7 +196,7 @@ model Project {
 model ProjectMember {
   projectId   String
   userId      String
-  projectRole ProjectRole @default(DEVELOPER)
+  projectRole String @default("DEVELOPER")
   createdAt   DateTime    @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -228,7 +214,7 @@ model Sprint {
   goal       String?
   startDate  DateTime?
   endDate    DateTime?
-  status     SprintStatus @default(PLANNING)
+  status     String @default("PLANNING")
   retroNotes String?
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
@@ -741,7 +727,7 @@ model Note {
 model NoteShare {
   noteId     String
   userId     String
-  permission NotePermission @default(VIEW)
+  permission String @default("VIEW")
 
   note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

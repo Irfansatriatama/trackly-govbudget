@@ -4,7 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
-import { Prisma, ProjectRole } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import { ProjectRole } from '../common/prisma-enums';
 import { formatTaskTypeLabel } from '../tasks/task-types';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertProjectAccess } from '../lib/project-access';
