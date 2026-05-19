@@ -19,7 +19,9 @@ export async function serverFetch<T>(path: string): Promise<T> {
     host != null && host.length > 0
       ? `${proto}://${host}`
       : (process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ??
-        "http://localhost:3000");
+        (process.env.PORT
+          ? `http://localhost:${process.env.PORT}`
+          : "http://localhost:3000"));
 
   const res = await fetch(`${base}${path}`, {
     headers: cookieHeader ? { cookie: cookieHeader } : {},

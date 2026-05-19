@@ -4,7 +4,10 @@ import { requestAppLayoutRevalidation } from "@/lib/revalidate-app-layout";
 const baseURL =
   typeof window !== "undefined"
     ? ""
-    : process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    : process.env.NEXT_PUBLIC_APP_URL ||
+      (process.env.PORT
+        ? `http://localhost:${process.env.PORT}`
+        : "http://localhost:3000");
 
 export const api = axios.create({
   baseURL,
