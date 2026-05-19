@@ -1,30 +1,30 @@
 import { cookies, headers } from "next/headers";
+import {
+  buildServerForwardHeaders,
+  resolveServerRequestBase,
+} from "@/lib/server-request-base";
 
 /**
  * Server-side fetch to the app’s own `/api/*` routes (rewritten to Nest).
- * Uses the incoming request Host so SSR works when Next runs on a non-default port
- * or behind a reverse proxy — `NEXT_PUBLIC_APP_URL` alone is easy to mismatch locally.
+ * Uses `NEXT_PUBLIC_APP_URL` when host matches (correct HTTPS behind misconfigured proxies).
  */
 export async function serverFetch<T>(path: string): Promise<T> {
+  const hdrs = await headers();
+  const base = resolveServerRequestBase(hdrs);
+
   const jar = await cookies();
-  const cookieHeader = jar
+  const cookieFromJar = jar
     .getAll()
     .map((c) => `${c.name}=${encodeURIComponent(c.value)}`)
     .join("; ");
 
-  const hdrs = await headers();
-  const host = hdrs.get("x-forwarded-host") ?? hdrs.get("host");
-  const proto = hdrs.get("x-forwarded-proto") ?? "http";
-  const base =
-    host != null && host.length > 0
-      ? `${proto}://${host}`
-      : (process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ??
-        (process.env.PORT
-          ? `http://localhost:${process.env.PORT}`
-          : "http://localhost:3000"));
+  const forwardHeaders = buildServerForwardHeaders(hdrs);
+  if (cookieFromJar) {
+    forwardHeaders.set("cookie", cookieFromJar);
+  }
 
   const res = await fetch(`${base}${path}`, {
-    headers: cookieHeader ? { cookie: cookieHeader } : {},
+    headers: forwardHeaders,
     cache: "no-store",
   });
   if (!res.ok) {
