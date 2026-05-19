@@ -28,6 +28,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? body
         : (body as { message?: string | string[] }).message;
 
+    console.log(exception);
+
     res.status(status).json({
       statusCode: status,
       message: Array.isArray(message) ? message.join(', ') : message,
