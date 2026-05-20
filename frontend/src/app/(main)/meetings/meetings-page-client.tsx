@@ -54,6 +54,8 @@ import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
   initialsFromName,
+  isMeetingsAdminRole,
+  isUserInvolvedInMeeting,
   MEETING_STATUS_OPTIONS,
   MEETING_TYPE_OPTIONS,
   meetingStatusBadge,
@@ -288,7 +290,9 @@ export function MeetingsPageClient() {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const userId = (session?.user as { id?: string } | undefined)?.id ?? "";
   const canManageMeetings = role === "admin" || role === "pm";
+  const isMeetingsAdmin = isMeetingsAdminRole(role);
 
   const [calendarMode, setCalendarMode] = useState<"month" | "week">("month");
   const [monthCursor, setMonthCursor] = useState(() => new Date());
@@ -480,16 +484,28 @@ export function MeetingsPageClient() {
     enabled: mainTab === "calendar",
   });
 
+  const visibleMeetings = useMemo(() => {
+    const rows = meetingsQ.data ?? [];
+    if (isMeetingsAdmin) return rows;
+    return rows.filter((m) => isUserInvolvedInMeeting(m, userId));
+  }, [isMeetingsAdmin, meetingsQ.data, userId]);
+
+  const visibleHistMeetings = useMemo(() => {
+    const rows = meetingsHistQ.data ?? [];
+    if (isMeetingsAdmin) return rows;
+    return rows.filter((m) => isUserInvolvedInMeeting(m, userId));
+  }, [isMeetingsAdmin, meetingsHistQ.data, userId]);
+
   const byDate = useMemo(() => {
     const map = new Map<string, MeetingListRow[]>();
-    for (const m of meetingsQ.data ?? []) {
+    for (const m of visibleMeetings) {
       const key = format(new Date(m.date), "yyyy-MM-dd");
       const list = map.get(key) ?? [];
       list.push(m);
       map.set(key, list);
     }
     return map;
-  }, [meetingsQ.data]);
+  }, [visibleMeetings]);
 
   const dayMeetings = useMemo(() => {
     const key = toYmd(selectedDate);
@@ -1102,7 +1118,7 @@ export function MeetingsPageClient() {
           ) : (
             <div className="space-y-4">
               <ul className="grid list-none gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {(meetingsHistQ.data ?? []).map((m) => (
+                {visibleHistMeetings.map((m) => (
                   <MeetingCardRow
                     key={m.id}
                     m={m}

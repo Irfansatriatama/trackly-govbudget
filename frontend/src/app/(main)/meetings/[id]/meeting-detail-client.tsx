@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isAxiosError } from "axios";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -152,7 +153,21 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
       const res = await api.get<MeetingDetail>(`/api/meetings/${meetingId}`);
       return res.data;
     },
+    retry: (failureCount, error) => {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      if (status === 404 || status === 403) return false;
+      return failureCount < 2;
+    },
   });
+
+  useEffect(() => {
+    if (!q.isError) return;
+    const status = isAxiosError(q.error) ? q.error.response?.status : undefined;
+    if (status === 404 || status === 403) {
+      toast.error("Meeting tidak ditemukan atau Anda tidak memiliki akses");
+      router.replace("/meetings");
+    }
+  }, [q.isError, q.error, router]);
 
   const attendeeUsers = useMemo(() => {
     if (!q.data) return [];
@@ -317,6 +332,18 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
     } catch {
       toast.error("Gagal menghapus lampiran");
     }
+  }
+
+  if (q.isError) {
+    const status = isAxiosError(q.error) ? q.error.response?.status : undefined;
+    if (status === 404 || status === 403) {
+      return <p className="text-sm text-zinc-500">Mengalihkan…</p>;
+    }
+    return (
+      <p className="text-sm text-red-600">
+        Gagal memuat meeting. Silakan coba lagi.
+      </p>
+    );
   }
 
   if (q.isLoading || !q.data) {

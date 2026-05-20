@@ -104,3 +104,21 @@ export function initialsFromName(name: string) {
   if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
   return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
 }
+
+/** Admin melihat semua meeting; selaras dengan `meetingAccessWhere` di backend. */
+export function isMeetingsAdminRole(role: string | undefined | null) {
+  return String(role ?? "").trim().toLowerCase() === "admin";
+}
+
+/** Pembuat atau peserta undangan (bukan admin global). */
+export function isUserInvolvedInMeeting(
+  meeting: {
+    createdBy: { id: string };
+    attendees: { user: { id: string } }[];
+  },
+  userId: string,
+) {
+  if (!userId) return false;
+  if (meeting.createdBy.id === userId) return true;
+  return meeting.attendees.some((a) => a.user.id === userId);
+}

@@ -7,7 +7,11 @@ import {
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
-import { assertProjectAccess } from '../lib/project-access';
+import {
+  assertProjectAccess,
+  isAdminRole,
+  resolveEffectiveRole,
+} from '../lib/project-access';
 
 /** Start of UTC calendar day — matches date-only Meeting rows stored from `yyyy-MM-dd` input. */
 function utcCalendarDayStart(reference = new Date()): Date {
@@ -67,12 +71,13 @@ export class MeetingsService {
     private readonly activityLog: ActivityLogService,
   ) {}
 
+  /** Hanya pembuat, peserta undangan (MeetingAttendee), atau admin yang boleh akses. */
   private meetingAccessWhere(
     userId: string,
-    role: string,
+    effectiveRole: string,
   ): Prisma.MeetingWhereInput {
     const active: Prisma.MeetingWhereInput = { deletedAt: null };
-    if (role === 'admin') return active;
+    if (isAdminRole(effectiveRole)) return active;
     return {
       AND: [
         active,
@@ -86,6 +91,10 @@ export class MeetingsService {
     };
   }
 
+  private resolveRole(userId: string, sessionRole: string | undefined | null) {
+    return resolveEffectiveRole(this.prisma, userId, sessionRole);
+  }
+
   /** Creator is tracked via createdById, not MeetingAttendee. */
   private filterInviteeUserIds(inviteeIds: string[], creatorId: string): string[] {
     const uniq = [...new Set(inviteeIds)].filter(Boolean);
@@ -95,7 +104,7 @@ export class MeetingsService {
   /** Shared filter for {@link MeetingsService.list} and {@link MeetingsService.countList}. */
   private meetingListWhere(
     userId: string,
-    role: string,
+    effectiveRole: string,
     f: MeetingsListFilters,
   ): Prisma.MeetingWhereInput {
     if (f.pastOnly && f.upcomingOnly) {
@@ -103,7 +112,7 @@ export class MeetingsService {
     }
 
     const parts: Prisma.MeetingWhereInput[] = [
-      this.meetingAccessWhere(userId, role),
+      this.meetingAccessWhere(userId, effectiveRole),
     ];
 
     if (f.from || f.to) {
@@ -163,8 +172,9 @@ export class MeetingsService {
   }
 
   async list(userId: string, role: string, filters?: MeetingsListFilters) {
+    const effectiveRole = await this.resolveRole(userId, role);
     const f = filters ?? {};
-    const where = this.meetingListWhere(userId, role, f);
+    const where = this.meetingListWhere(userId, effectiveRole, f);
 
     let takeLimit: number | undefined;
     let skipN: number | undefined;
@@ -183,8 +193,9 @@ export class MeetingsService {
 
   /** Count meetings matching filters (same access scope as {@link MeetingsService.list}). */
   async countList(userId: string, role: string, filters?: MeetingsListFilters) {
+    const effectiveRole = await this.resolveRole(userId, role);
     const f = filters ?? {};
-    const where = this.meetingListWhere(userId, role, f);
+    const where = this.meetingListWhere(userId, effectiveRole, f);
     return this.prisma.meeting.count({ where });
   }
 
@@ -248,8 +259,9 @@ export class MeetingsService {
   }
 
   async getById(userId: string, role: string, id: string) {
+    const effectiveRole = await this.resolveRole(userId, role);
     const m = await this.prisma.meeting.findFirst({
-      where: { AND: [{ id }, this.meetingAccessWhere(userId, role)] },
+      where: { AND: [{ id }, this.meetingAccessWhere(userId, effectiveRole)] },
       include: {
         projects: { include: { project: true } },
         attendees: {
@@ -295,9 +307,10 @@ export class MeetingsService {
     }
     const projectIds = body.projectIds as string[] | undefined;
     const attendeeIds = body.attendeeIds as string[] | undefined;
+    const effectiveRole = await this.resolveRole(session.id, session.role);
     const creatorRow = await this.prisma.meeting.findFirst({
       where: {
-        AND: [{ id }, this.meetingAccessWhere(session.id, session.role)],
+        AND: [{ id }, this.meetingAccessWhere(session.id, effectiveRole)],
       },
       select: { createdById: true },
     });
