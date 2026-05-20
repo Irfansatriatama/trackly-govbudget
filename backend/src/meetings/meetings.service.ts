@@ -24,6 +24,32 @@ function utcCalendarDayStart(reference = new Date()): Date {
   );
 }
 
+const MS_24H = 24 * 60 * 60 * 1000;
+
+function normalizeStoredMeetingStatus(status: string): string {
+  if (status === 'completed') return 'done';
+  if (status === 'canceled') return 'cancelled';
+  return status;
+}
+
+/** Combine UTC calendar `date` with `HH:mm` startTime (same convention as list date filters). */
+function meetingStartAtUtc(date: Date, startTime: string): Date {
+  const parts = startTime.trim().split(':');
+  const hours = Math.min(23, Math.max(0, parseInt(parts[0] ?? '0', 10) || 0));
+  const minutes = Math.min(59, Math.max(0, parseInt(parts[1] ?? '0', 10) || 0));
+  return new Date(
+    Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate(),
+      hours,
+      minutes,
+      0,
+      0,
+    ),
+  );
+}
+
 export type MeetingsListFilters = {
   from?: string;
   to?: string;
@@ -93,6 +119,68 @@ export class MeetingsService {
 
   private resolveRole(userId: string, sessionRole: string | undefined | null) {
     return resolveEffectiveRole(this.prisma, userId, sessionRole);
+  }
+
+  /**
+   * scheduled → ongoing when start time is reached;
+   * ongoing → done 24h after start if not marked done manually.
+   */
+  private async syncAutomaticMeetingStatuses(): Promise<void> {
+    const now = new Date();
+    const rows = await this.prisma.meeting.findMany({
+      where: {
+        deletedAt: null,
+        status: { in: ['scheduled', 'ongoing', 'completed', 'canceled'] },
+      },
+      select: { id: true, date: true, startTime: true, status: true },
+    });
+
+    const toOngoing: string[] = [];
+    const toDone: string[] = [];
+    const toNormalize: { id: string; status: string }[] = [];
+
+    for (const row of rows) {
+      const canonical = normalizeStoredMeetingStatus(row.status);
+      if (canonical !== row.status) {
+        toNormalize.push({ id: row.id, status: canonical });
+      }
+      if (canonical !== 'scheduled' && canonical !== 'ongoing') continue;
+
+      const startAt = meetingStartAtUtc(row.date, row.startTime);
+      const autoDoneAt = startAt.getTime() + MS_24H;
+
+      if (canonical === 'scheduled') {
+        if (now.getTime() >= autoDoneAt) {
+          toDone.push(row.id);
+        } else if (now.getTime() >= startAt.getTime()) {
+          toOngoing.push(row.id);
+        }
+      } else if (canonical === 'ongoing' && now.getTime() >= autoDoneAt) {
+        toDone.push(row.id);
+      }
+    }
+
+    if (toOngoing.length === 0 && toDone.length === 0 && toNormalize.length === 0) {
+      return;
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (toOngoing.length > 0) {
+        await tx.meeting.updateMany({
+          where: { id: { in: toOngoing } },
+          data: { status: 'ongoing' },
+        });
+      }
+      if (toDone.length > 0) {
+        await tx.meeting.updateMany({
+          where: { id: { in: toDone } },
+          data: { status: 'done' },
+        });
+      }
+      for (const { id, status } of toNormalize) {
+        await tx.meeting.update({ where: { id }, data: { status } });
+      }
+    });
   }
 
   /** Creator is tracked via createdById, not MeetingAttendee. */
@@ -172,6 +260,7 @@ export class MeetingsService {
   }
 
   async list(userId: string, role: string, filters?: MeetingsListFilters) {
+    await this.syncAutomaticMeetingStatuses();
     const effectiveRole = await this.resolveRole(userId, role);
     const f = filters ?? {};
     const where = this.meetingListWhere(userId, effectiveRole, f);
@@ -193,6 +282,7 @@ export class MeetingsService {
 
   /** Count meetings matching filters (same access scope as {@link MeetingsService.list}). */
   async countList(userId: string, role: string, filters?: MeetingsListFilters) {
+    await this.syncAutomaticMeetingStatuses();
     const effectiveRole = await this.resolveRole(userId, role);
     const f = filters ?? {};
     const where = this.meetingListWhere(userId, effectiveRole, f);
@@ -259,6 +349,7 @@ export class MeetingsService {
   }
 
   async getById(userId: string, role: string, id: string) {
+    await this.syncAutomaticMeetingStatuses();
     const effectiveRole = await this.resolveRole(userId, role);
     const m = await this.prisma.meeting.findFirst({
       where: { AND: [{ id }, this.meetingAccessWhere(userId, effectiveRole)] },

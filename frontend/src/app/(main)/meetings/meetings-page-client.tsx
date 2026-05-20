@@ -53,10 +53,13 @@ import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
+  ACTIVE_MEETING_STATUS_CSV,
+  HISTORY_MEETING_STATUS_FILTER_OPTIONS,
+  historyMeetingStatusCsv,
   initialsFromName,
   isMeetingsAdminRole,
   isUserInvolvedInMeeting,
-  MEETING_STATUS_OPTIONS,
+  MEETINGS_LIST_PAGE_SIZE,
   MEETING_TYPE_OPTIONS,
   meetingStatusBadge,
   meetingTypeBarClass,
@@ -120,7 +123,64 @@ function agendaProgress(items: { done: boolean }[]) {
   return { done, total };
 }
 
-const HISTORY_PAGE_SIZE = 40;
+function MeetingsFixedPagination({
+  total,
+  page,
+  onPageChange,
+  disabled,
+}: {
+  total: number;
+  page: number;
+  onPageChange: (next: number) => void;
+  disabled?: boolean;
+}) {
+  const pages = Math.max(1, Math.ceil(total / MEETINGS_LIST_PAGE_SIZE) || 1);
+  const safePage = Math.min(Math.max(1, page), pages);
+  if (total <= MEETINGS_LIST_PAGE_SIZE) return null;
+
+  const from = (safePage - 1) * MEETINGS_LIST_PAGE_SIZE + 1;
+  const to = Math.min(safePage * MEETINGS_LIST_PAGE_SIZE, total);
+
+  return (
+    <div className="flex flex-col items-center justify-between gap-3 border-t border-zinc-100 pt-4 sm:flex-row">
+      <p className="text-sm text-zinc-500">
+        Menampilkan{" "}
+        <span className="font-medium tabular-nums text-zinc-800">
+          {from}–{to}
+        </span>{" "}
+        dari{" "}
+        <span className="font-medium tabular-nums text-zinc-800">{total}</span>
+      </p>
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-9 w-9"
+          aria-label="Halaman sebelumnya"
+          disabled={disabled || safePage <= 1}
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <span className="min-w-[7rem] px-2 text-center text-sm tabular-nums text-zinc-600">
+          Halaman {safePage} / {pages}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-9 w-9"
+          aria-label="Halaman berikutnya"
+          disabled={disabled || safePage >= pages}
+          onClick={() => onPageChange(Math.min(pages, safePage + 1))}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function MeetingCardRow({
   m,
@@ -320,11 +380,12 @@ export function MeetingsPageClient() {
   const [histStatus, setHistStatus] = useState<string>("__all");
   const [histType, setHistType] = useState<string>("__all");
   const [histProjectId, setHistProjectId] = useState<string>("__all");
-  const [histLimit, setHistLimit] = useState(HISTORY_PAGE_SIZE);
+  const [histPage, setHistPage] = useState(1);
+  const [activeDayPage, setActiveDayPage] = useState(1);
   const [histFilterOpen, setHistFilterOpen] = useState(false);
 
   useEffect(() => {
-    setHistLimit(HISTORY_PAGE_SIZE);
+    setHistPage(1);
   }, [
     deferredHistSearch,
     histTimeScope,
@@ -332,6 +393,10 @@ export function MeetingsPageClient() {
     histType,
     histProjectId,
   ]);
+
+  useEffect(() => {
+    setActiveDayPage(1);
+  }, [selectedDate]);
 
   type ProjectOption = { id: string; name: string; code: string };
 
@@ -345,14 +410,16 @@ export function MeetingsPageClient() {
     staleTime: 60_000,
   });
 
+  const historyStatusCsv = historyMeetingStatusCsv(histStatus);
+
   const historyListParams = useMemo(() => {
     const params: Record<string, string | number> = {
       order: "desc",
-      limit: histLimit,
-      offset: 0,
+      status: historyStatusCsv,
+      limit: MEETINGS_LIST_PAGE_SIZE,
+      offset: (histPage - 1) * MEETINGS_LIST_PAGE_SIZE,
     };
     if (deferredHistSearch) params.q = deferredHistSearch;
-    if (histStatus !== "__all") params.status = histStatus;
     if (histType !== "__all") params.type = histType;
     if (histProjectId !== "__all") params.projectId = histProjectId;
     if (histTimeScope === "past") params.past = "true";
@@ -360,17 +427,18 @@ export function MeetingsPageClient() {
     return params;
   }, [
     deferredHistSearch,
-    histLimit,
+    histPage,
     histProjectId,
-    histStatus,
     histTimeScope,
     histType,
+    historyStatusCsv,
   ]);
 
   const historyCountParams = useMemo(() => {
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = {
+      status: historyStatusCsv,
+    };
     if (deferredHistSearch) params.q = deferredHistSearch;
-    if (histStatus !== "__all") params.status = histStatus;
     if (histType !== "__all") params.type = histType;
     if (histProjectId !== "__all") params.projectId = histProjectId;
     if (histTimeScope === "past") params.past = "true";
@@ -379,9 +447,9 @@ export function MeetingsPageClient() {
   }, [
     deferredHistSearch,
     histProjectId,
-    histStatus,
     histTimeScope,
     histType,
+    historyStatusCsv,
   ]);
 
   const meetingsHistQ = useQuery({
@@ -393,6 +461,7 @@ export function MeetingsPageClient() {
       return res.data;
     },
     enabled: mainTab === "history",
+    refetchInterval: 60_000,
   });
 
   const meetingsHistCountQ = useQuery({
@@ -416,13 +485,11 @@ export function MeetingsPageClient() {
   );
 
   const meetingHistStatusSelectItems = useMemo(
-    () => [
-      { value: "__all", label: "Semua" },
-      ...MEETING_STATUS_OPTIONS.map((o) => ({
+    () =>
+      HISTORY_MEETING_STATUS_FILTER_OPTIONS.map((o) => ({
         value: o.value,
         label: o.label,
       })),
-    ],
     [],
   );
 
@@ -474,14 +541,19 @@ export function MeetingsPageClient() {
   }, [calendarMode, monthCursor, weekAnchor]);
 
   const meetingsQ = useQuery({
-    queryKey: ["meetings", range.from, range.to],
+    queryKey: ["meetings", "active", range.from, range.to],
     queryFn: async () => {
       const res = await api.get<MeetingListRow[]>("/api/meetings", {
-        params: { from: range.from, to: range.to },
+        params: {
+          from: range.from,
+          to: range.to,
+          status: ACTIVE_MEETING_STATUS_CSV,
+        },
       });
       return res.data;
     },
     enabled: mainTab === "calendar",
+    refetchInterval: 60_000,
   });
 
   const visibleMeetings = useMemo(() => {
@@ -515,6 +587,11 @@ export function MeetingsPageClient() {
       return a.title.localeCompare(b.title);
     });
   }, [byDate, selectedDate]);
+
+  const paginatedDayMeetings = useMemo(() => {
+    const start = (activeDayPage - 1) * MEETINGS_LIST_PAGE_SIZE;
+    return dayMeetings.slice(start, start + MEETINGS_LIST_PAGE_SIZE);
+  }, [activeDayPage, dayMeetings]);
 
   const deleteMut = useMutation({
     mutationFn: async (id: string) => {
@@ -569,11 +646,6 @@ export function MeetingsPageClient() {
   const dowHeaders = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
 
   const histTotal = meetingsHistCountQ.data ?? 0;
-  const histLoaded = meetingsHistQ.data?.length ?? 0;
-  const canLoadMoreHist =
-    meetingsHistQ.isSuccess &&
-    histLoaded < histTotal &&
-    histLimit < 150;
 
   return (
     <div className="meetings-page space-y-6">
@@ -905,18 +977,25 @@ export function MeetingsPageClient() {
               </p>
             </div>
           ) : (
-            <ul className="space-y-3">
-              {dayMeetings.map((m) => (
-                <MeetingCardRow
-                  key={m.id}
-                  m={m}
-                  canManageMeetings={canManageMeetings}
-                  openEdit={openEdit}
-                  openParticipants={openParticipants}
-                  setDeleteTarget={setDeleteTarget}
-                />
-              ))}
-            </ul>
+            <div className="space-y-4">
+              <ul className="space-y-3">
+                {paginatedDayMeetings.map((m) => (
+                  <MeetingCardRow
+                    key={m.id}
+                    m={m}
+                    canManageMeetings={canManageMeetings}
+                    openEdit={openEdit}
+                    openParticipants={openParticipants}
+                    setDeleteTarget={setDeleteTarget}
+                  />
+                ))}
+              </ul>
+              <MeetingsFixedPagination
+                total={dayMeetings.length}
+                page={activeDayPage}
+                onPageChange={setActiveDayPage}
+              />
+            </div>
           )}
         </section>
       </div>
@@ -1090,10 +1169,11 @@ export function MeetingsPageClient() {
                       : histTotal === 1
                         ? "1 rapat sesuai filter"
                         : `${histTotal} rapat sesuai filter`}
-                {meetingsHistQ.isSuccess && histTotal > 0 ? (
+                {meetingsHistQ.isSuccess && histTotal > MEETINGS_LIST_PAGE_SIZE ? (
                   <span className="text-zinc-400">
                     {" "}
-                    · menampilkan {histLoaded} terbaru
+                    · halaman {histPage} dari{" "}
+                    {Math.max(1, Math.ceil(histTotal / MEETINGS_LIST_PAGE_SIZE))}
                   </span>
                 ) : null}
               </p>
@@ -1106,7 +1186,7 @@ export function MeetingsPageClient() {
             <div className="rounded-xl border border-dashed border-rose-200 bg-rose-50/40 px-6 py-10 text-center text-sm text-rose-900">
               Gagal memuat riwayat meeting. Periksa koneksi atau coba lagi.
             </div>
-          ) : histLoaded === 0 ? (
+          ) : (meetingsHistQ.data?.length ?? 0) === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 px-6 py-12 text-center">
               <p className="text-sm font-medium text-zinc-700">
                 Tidak ada meeting yang cocok
@@ -1117,7 +1197,7 @@ export function MeetingsPageClient() {
             </div>
           ) : (
             <div className="space-y-4">
-              <ul className="grid list-none gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <ul className="list-none space-y-3">
                 {visibleHistMeetings.map((m) => (
                   <MeetingCardRow
                     key={m.id}
@@ -1130,28 +1210,12 @@ export function MeetingsPageClient() {
                   />
                 ))}
               </ul>
-              {histLimit >= 150 && histLoaded < histTotal ? (
-                <p className="text-center text-xs text-zinc-500">
-                  Menampilkan maksimum 150 rapat. Persempit pencarian atau filter
-                  untuk menemukan rapat lain.
-                </p>
-              ) : null}
-              {canLoadMoreHist ? (
-                <div className="flex justify-center">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      setHistLimit((n) =>
-                        Math.min(n + HISTORY_PAGE_SIZE, 150),
-                      )
-                    }
-                  >
-                    Muat lebih banyak
-                  </Button>
-                </div>
-              ) : null}
+              <MeetingsFixedPagination
+                total={histTotal}
+                page={histPage}
+                onPageChange={setHistPage}
+                disabled={meetingsHistQ.isFetching}
+              />
             </div>
           )}
       </div>

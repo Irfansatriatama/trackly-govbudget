@@ -35,6 +35,29 @@ export const MEETING_STATUS_OPTIONS = [
   { value: "cancelled", label: "Cancelled" },
 ] as const;
 
+/** Max meeting cards per page (aktif & riwayat). */
+export const MEETINGS_LIST_PAGE_SIZE = 5;
+
+/** Status untuk tab/kalender aktif. */
+export const ACTIVE_MEETING_STATUS_CSV = "scheduled,ongoing";
+
+/** Status untuk tab riwayat (termasuk alias legacy di DB). */
+export const HISTORY_MEETING_STATUS_CSV = "done,cancelled,completed,canceled";
+
+export const HISTORY_MEETING_STATUS_FILTER_OPTIONS = [
+  { value: "__all", label: "Semua" },
+  { value: "done", label: "Done" },
+  { value: "cancelled", label: "Cancelled" },
+] as const;
+
+/** CSV status untuk API riwayat sesuai filter UI. */
+export function historyMeetingStatusCsv(filter: string) {
+  if (filter === "__all") return HISTORY_MEETING_STATUS_CSV;
+  if (filter === "done") return "done,completed";
+  if (filter === "cancelled") return "cancelled,canceled";
+  return filter;
+}
+
 export const MEETING_STATUS_BADGE: Record<
   string,
   { label: string; className: string }
