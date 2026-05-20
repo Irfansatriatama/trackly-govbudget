@@ -20,4 +20,4 @@ uploads/maintenance/*
 uploads/clients/*
 !uploads/clients/.gitkeep
 
-dist
+/dist/

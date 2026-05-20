@@ -25,6 +25,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -34,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MeetingFormDialog } from "@/components/features/meetings/MeetingFormDialog";
+import { MeetingParticipantsDialog } from "@/components/features/meetings/MeetingParticipantsDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -85,9 +87,23 @@ type MeetingListRow = {
   endTime: string;
   status: string;
   location: string | null;
-  createdBy: { id: string; name: string; image: string | null };
+  createdBy: {
+    id: string;
+    name: string;
+    image: string | null;
+    role: string;
+    clientId: string | null;
+  };
   projects: { project: { id: string; name: string } }[];
-  attendees: { user: { id: string; name: string; image: string | null } }[];
+  attendees: {
+    user: {
+      id: string;
+      name: string;
+      image: string | null;
+      role: string;
+      clientId: string | null;
+    };
+  }[];
   agendaItems: { done: boolean }[];
 };
 
@@ -108,12 +124,14 @@ function MeetingCardRow({
   m,
   canManageMeetings,
   openEdit,
+  openParticipants,
   setDeleteTarget,
   showDateLine,
 }: {
   m: MeetingListRow;
   canManageMeetings: boolean;
   openEdit: (id: string) => void;
+  openParticipants: (row: MeetingListRow) => void;
   setDeleteTarget: (row: MeetingListRow | null) => void;
   showDateLine?: boolean;
 }) {
@@ -215,38 +233,49 @@ function MeetingCardRow({
               ) : null}
             </Link>
             <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
-              {canManageMeetings ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    aria-label="Aksi"
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label="Aksi"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-[11.5rem]">
+                  <DropdownMenuItem
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openParticipants(m);
+                    }}
                   >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-36">
-                    <DropdownMenuItem
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEdit(m.id);
-                      }}
-                    >
-                      <Pencil className="mr-2 h-3.5 w-3.5" />
-                      Edit
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-red-600 focus:text-red-600"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteTarget(m);
-                      }}
-                    >
-                      <Trash2 className="mr-2 h-3.5 w-3.5" />
-                      Hapus
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : null}
+                    <Users className="mr-2 h-3.5 w-3.5" />
+                    Peserta rapat
+                  </DropdownMenuItem>
+                  {canManageMeetings ? (
+                    <>
+                      <DropdownMenuItem
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEdit(m.id);
+                        }}
+                      >
+                        <Pencil className="mr-2 h-3.5 w-3.5" />
+                        Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-red-600 focus:text-red-600"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget(m);
+                        }}
+                      >
+                        <Trash2 className="mr-2 h-3.5 w-3.5" />
+                        Hapus
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         </div>
@@ -272,6 +301,10 @@ export function MeetingsPageClient() {
   const [deleteTarget, setDeleteTarget] = useState<MeetingListRow | null>(
     null,
   );
+  const [participantsOpen, setParticipantsOpen] = useState(false);
+  const [participantsMeeting, setParticipantsMeeting] =
+    useState<MeetingListRow | null>(null);
+  const [participantsSessionKey, setParticipantsSessionKey] = useState(0);
 
   const [mainTab, setMainTab] = useState<"calendar" | "history">("calendar");
 
@@ -496,6 +529,12 @@ export function MeetingsPageClient() {
     setFormOpen(true);
   }
 
+  function openParticipants(row: MeetingListRow) {
+    setParticipantsMeeting(row);
+    setParticipantsSessionKey((k) => k + 1);
+    setParticipantsOpen(true);
+  }
+
   const year = monthCursor.getFullYear();
   const monthIdx = monthCursor.getMonth();
   const firstDow = new Date(year, monthIdx, 1).getDay();
@@ -529,6 +568,15 @@ export function MeetingsPageClient() {
         meetingId={editMeetingId ?? undefined}
         defaultDateYmd={toYmd(selectedDate)}
       />
+
+      {participantsMeeting ? (
+        <MeetingParticipantsDialog
+          key={participantsSessionKey}
+          open={participantsOpen}
+          onOpenChange={setParticipantsOpen}
+          meeting={participantsMeeting}
+        />
+      ) : null}
 
       <AlertDialog
         open={!!deleteTarget}
@@ -848,6 +896,7 @@ export function MeetingsPageClient() {
                   m={m}
                   canManageMeetings={canManageMeetings}
                   openEdit={openEdit}
+                  openParticipants={openParticipants}
                   setDeleteTarget={setDeleteTarget}
                 />
               ))}
@@ -1059,6 +1108,7 @@ export function MeetingsPageClient() {
                     m={m}
                     canManageMeetings={canManageMeetings}
                     openEdit={openEdit}
+                    openParticipants={openParticipants}
                     setDeleteTarget={setDeleteTarget}
                     showDateLine
                   />

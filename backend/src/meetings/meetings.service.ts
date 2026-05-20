@@ -45,12 +45,13 @@ const MEETINGS_LIST_ROW_SELECT = {
   location: true,
   projects: { select: { project: { select: { id: true, name: true } } } },
   createdBy: {
-    select: { id: true, name: true, image: true },
+    select: { id: true, name: true, image: true, role: true, clientId: true },
   },
   attendees: {
-    take: 8,
     select: {
-      user: { select: { id: true, name: true, image: true } },
+      user: {
+        select: { id: true, name: true, image: true, role: true, clientId: true },
+      },
     },
   },
   agendaItems: {
