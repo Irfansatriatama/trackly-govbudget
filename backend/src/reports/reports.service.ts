@@ -526,7 +526,7 @@ export class ReportsService {
     const notDone = { notIn: [...DONE_STATUSES, ...CANCEL_STATUSES] };
 
     if (r === 'admin') {
-      const [projects, clients, users, totalTasks] = await this.prisma.$transaction([
+      const [projects, clients, users, totalTasks] = await Promise.all([
         this.prisma.project.count({ where: projectFilter }),
         this.prisma.client.count({
           where: { projects: { some: projectFilter } },
@@ -563,7 +563,7 @@ export class ReportsService {
     }
 
     if (r === 'pm') {
-      const [projects, clients, teamRows, totalTasks] = await this.prisma.$transaction([
+      const [projects, clients, teamRows, totalTasks] = await Promise.all([
         this.prisma.project.count({ where: projectFilter }),
         this.prisma.client.count({
           where: { projects: { some: projectFilter } },
@@ -612,7 +612,7 @@ export class ReportsService {
         deletedAt: null,
       };
       const [totalProjects, activeProjects, memberProjectRows, totalTasks, inProgress] =
-        await this.prisma.$transaction([
+        await Promise.all([
           this.prisma.project.count({ where: memberScope }),
           this.prisma.project.count({
             where: { AND: [memberScope, this.activeProjectWhere()] },
@@ -678,7 +678,7 @@ export class ReportsService {
 
     if (role.toLowerCase() !== 'developer') {
       const [totalTasks, openTasks, needRevision, completed] =
-        await this.prisma.$transaction([
+        await Promise.all([
           this.prisma.task.count({ where: taskInScope }),
           this.prisma.task.count({
             where: { ...taskInScope, status: notDone },
@@ -732,7 +732,7 @@ export class ReportsService {
       ],
     };
     const [totalTasks, openTasks, inProgress, needRevision, completed] =
-      await this.prisma.$transaction([
+      await Promise.all([
         this.prisma.task.count({ where: devTotalWhere }),
         this.prisma.task.count({
           where: { AND: [devAssigned, { status: notDone }] },
@@ -811,7 +811,7 @@ export class ReportsService {
       accessibleProjects,
       recentProjects,
       assigneeRows,
-    ] = await this.prisma.$transaction([
+    ] = await Promise.all([
       this.prisma.project.count({ where: projectFilter }),
       this.prisma.client.count({
         where: { projects: { some: projectFilter } },
