@@ -711,6 +711,8 @@ export function TaskFormSheet({
         void projectId;
         await api.patch(`/api/tasks/${taskId}`, {
           ...patch,
+          // Always send assigneeIds (including []) so clearing all assignees is persisted.
+          assigneeIds,
           dependsOnIds: depIds,
         });
         savedTaskId = taskId;
