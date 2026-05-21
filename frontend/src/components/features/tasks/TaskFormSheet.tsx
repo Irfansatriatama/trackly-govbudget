@@ -5,6 +5,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTaskPickerInfinite, type TaskPickRow } from "@/lib/hooks/use-task-picker-infinite";
+import { TaskPickerInfiniteList } from "@/components/features/tasks/TaskPickerInfiniteList";
 import { format } from "date-fns";
 import {
   ChevronDownIcon,
@@ -161,7 +163,6 @@ function normalizeAssigneeUsers(raw: unknown): AssigneeOptionUser[] {
   return out;
 }
 
-type TaskPickRow = { id: string; title: string; taskNumber: number; project?: { code: string } };
 type SprintRow = { id: string; name: string };
 
 function dateInput(v: string | Date | null | undefined) {
@@ -182,6 +183,12 @@ type TaskDetail = {
   dueDate: string | null;
   sprintId: string | null;
   parentTaskId: string | null;
+  parentTask?: {
+    id: string;
+    title: string;
+    taskNumber: number;
+    project?: { code: string };
+  } | null;
   pmReporterId: string | null;
   clientUserId: string | null;
   pmReporter?: { id: string; name: string } | null;
@@ -303,15 +310,16 @@ export function TaskFormSheet({
     enabled: formReady,
   });
 
-  const tasksPickQ = useQuery({
-    queryKey: ["tasks", projectId, "pick", "form-deps"],
-    queryFn: async () => {
-      const res = await api.get<{ data: TaskPickRow[] }>("/api/tasks", {
-        params: { projectId, page: "1", take: "5000" },
-      });
-      return res.data.data;
-    },
-    enabled: formReady,
+  const parentRefPickQ = useTaskPickerInfinite({
+    projectId,
+    search: parentRefSearch,
+    enabled: formReady && parentRefOpen,
+  });
+
+  const depPickQ = useTaskPickerInfinite({
+    projectId,
+    search: depSearch,
+    enabled: formReady && depOpen,
   });
 
   const { data: taskDetail, isFetching: taskLoading } = useQuery({
@@ -353,14 +361,28 @@ export function TaskFormSheet({
   }, [allAssigneeUsers, mode, taskDetail?.assignees]);
 
   const sprints = useMemo(() => sprintsQ.data ?? [], [sprintsQ.data]);
-  const allTasks = useMemo(
-    () => (tasksPickQ.data ?? []).filter((t) => t.id !== taskId),
-    [tasksPickQ.data, taskId],
-  );
 
-  /** Termasuk dependensi yang ada di API tapi tidak muncul di /tasks (pagination / filter); supaya bisa dihapus dan label tidak hilang. */
+  const parentRefPickerTasks = useMemo(() => {
+    const rows = (parentRefPickQ.data?.pages.flatMap((p) => p.data) ?? []).filter(
+      (t) => t.id !== taskId,
+    );
+    const pt = taskDetail?.parentTask;
+    if (pt?.id && !rows.some((r) => r.id === pt.id)) {
+      rows.unshift({
+        id: pt.id,
+        title: pt.title,
+        taskNumber: pt.taskNumber,
+        project: pt.project,
+      });
+    }
+    return rows;
+  }, [parentRefPickQ.data, taskId, taskDetail?.parentTask]);
+
+  /** Termasuk dependensi terpilih yang belum termuat di halaman berikutnya. */
   const tasksForDepsPicker = useMemo(() => {
-    const rows = [...allTasks];
+    const rows = (depPickQ.data?.pages.flatMap((p) => p.data) ?? []).filter(
+      (t) => t.id !== taskId,
+    );
     const seen = new Set(rows.map((r) => r.id));
     for (const depTaskId of depIds) {
       if (seen.has(depTaskId)) continue;
@@ -376,7 +398,7 @@ export function TaskFormSheet({
       });
     }
     return rows;
-  }, [allTasks, depIds, taskDetail?.dependsOn, taskDetail?.project]);
+  }, [depPickQ.data, depIds, taskId, taskDetail?.dependsOn, taskDetail?.project]);
 
   function getTaskLabel(t: TaskPickRow) {
     if (t.taskNumber && t.project?.code)
@@ -393,23 +415,6 @@ export function TaskFormSheet({
         (u.role ?? "").toLowerCase().includes(q),
     );
   }, [allAssigneeUsers, assigneeSearch]);
-
-  const filteredDepPickerTasks = useMemo(() => {
-    const q = depSearch.toLowerCase();
-    return q
-      ? tasksForDepsPicker.filter((t) =>
-          getTaskLabel(t).toLowerCase().includes(q),
-        )
-      : tasksForDepsPicker;
-  }, [tasksForDepsPicker, depSearch]);
-
-  const filteredParentRefTasks = useMemo(() => {
-    const q = parentRefSearch.toLowerCase().trim();
-    if (!q) return allTasks;
-    return allTasks.filter((t) =>
-      getTaskLabel(t).toLowerCase().includes(q),
-    );
-  }, [allTasks, parentRefSearch]);
 
   /** Base UI Select membutuhkan `items` agar nilai (UUID) terpetakan ke label dan tidak error. */
   const pmReporterSelectItems = useMemo(() => {
@@ -669,10 +674,13 @@ export function TaskFormSheet({
   const parentRefTriggerLabel = useMemo(() => {
     const pid = (wf.parentTaskId ?? "").trim();
     if (!pid) return "Pilih referensi task…";
-    const t = allTasks.find((x) => x.id === pid);
+    const t = parentRefPickerTasks.find((x) => x.id === pid);
     if (t) return getTaskLabel(t);
+    if (taskDetail?.parentTask?.id === pid) {
+      return getTaskLabel(taskDetail.parentTask as TaskPickRow);
+    }
     return "Referensi task (tidak di daftar)";
-  }, [wf.parentTaskId, allTasks]);
+  }, [wf.parentTaskId, parentRefPickerTasks, taskDetail?.parentTask]);
 
   async function onSubmit(values: Values) {
     if (submitLockRef.current) return;
@@ -1110,23 +1118,13 @@ export function TaskFormSheet({
                           onChange={(e) => setParentRefSearch(e.target.value)}
                           className="mb-2 h-8 text-xs"
                         />
-                        <div className="max-h-44 overflow-y-auto">
-                          {filteredParentRefTasks.length === 0 ? (
-                            <p className="py-3 text-center text-xs text-zinc-400">Tidak ada task</p>
-                          ) : filteredParentRefTasks.map((t) => {
-                            const checked = (wf.parentTaskId ?? "") === t.id;
-                            return (
-                              <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50">
-                                <Checkbox
-                                  checked={checked}
-                                  onCheckedChange={() => toggleParentRef(t.id)}
-                                  className="size-3.5"
-                                />
-                                <span className="truncate text-sm">{getTaskLabel(t)}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
+                        <TaskPickerInfiniteList
+                          query={parentRefPickQ}
+                          tasks={parentRefPickerTasks}
+                          getLabel={getTaskLabel}
+                          isSelected={(id) => (wf.parentTaskId ?? "") === id}
+                          onToggle={toggleParentRef}
+                        />
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -1145,16 +1143,13 @@ export function TaskFormSheet({
                       </PopoverTrigger>
                       <PopoverContent className="w-72 p-2" align="start">
                         <Input placeholder="Cari task…" value={depSearch} onChange={(e) => setDepSearch(e.target.value)} className="mb-2 h-8 text-xs" />
-                        <div className="max-h-44 overflow-y-auto">
-                          {filteredDepPickerTasks.length === 0 ? (
-                            <p className="py-3 text-center text-xs text-zinc-400">Tidak ada task</p>
-                          ) : filteredDepPickerTasks.map((t) => (
-                            <label key={t.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50">
-                              <Checkbox checked={depIds.includes(t.id)} onCheckedChange={() => toggleDep(t.id)} className="size-3.5" />
-                              <span className="truncate text-sm">{getTaskLabel(t)}</span>
-                            </label>
-                          ))}
-                        </div>
+                        <TaskPickerInfiniteList
+                          query={depPickQ}
+                          tasks={tasksForDepsPicker}
+                          getLabel={getTaskLabel}
+                          isSelected={(id) => depIds.includes(id)}
+                          onToggle={toggleDep}
+                        />
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -1163,8 +1158,12 @@ export function TaskFormSheet({
                   <div className="flex flex-wrap items-center gap-1 pt-1">
                     {(() => {
                       const id = (wf.parentTaskId ?? "").trim();
-                      const t = allTasks.find((x) => x.id === id);
-                      const label = t ? getTaskLabel(t) : "Referensi task (tidak di daftar)";
+                      const t = parentRefPickerTasks.find((x) => x.id === id);
+                      const label = t
+                        ? getTaskLabel(t)
+                        : taskDetail?.parentTask?.id === id
+                          ? getTaskLabel(taskDetail.parentTask as TaskPickRow)
+                          : "Referensi task (tidak di daftar)";
                       return (
                         <Badge key={id} variant="secondary" className="max-w-[220px] gap-1 truncate text-xs">
                           <span className="truncate">Induk: {label}</span>
