@@ -991,7 +991,7 @@ export class TasksService {
           projectId: t.projectId,
         })),
       );
-      await recalcProjectProgress(this.prisma, t.projectId);
+      await recalcProjectProgress(tx, t.projectId);
       return t;
     });
   }
@@ -1384,7 +1384,7 @@ export class TasksService {
           ? (changedFields as unknown as Prisma.InputJsonValue)
           : undefined,
       });
-      await recalcProjectProgress(this.prisma, t.projectId);
+      await recalcProjectProgress(tx, t.projectId);
       return t;
     });
   }

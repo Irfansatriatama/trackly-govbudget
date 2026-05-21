@@ -1,7 +1,10 @@
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
+type ProgressDbClient = Prisma.TransactionClient | PrismaService;
+
 export async function recalcProjectProgress(
-  prisma: PrismaService,
+  prisma: ProgressDbClient,
   projectId: string,
 ) {
   const tasks = await prisma.task.findMany({
