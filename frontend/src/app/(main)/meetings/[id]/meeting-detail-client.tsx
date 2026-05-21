@@ -46,6 +46,9 @@ import { api } from "@/lib/api/client";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
 import { useSession } from "@/lib/auth-client";
 import {
+  canEditDeleteActiveMeeting,
+  canEditDeleteHistoryMeeting,
+  canEditMeetingContent,
   canonicalMeetingStatus,
   initialsFromName,
   meetingStatusBadge,
@@ -135,9 +138,12 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const userId = (session?.user as { id?: string } | undefined)?.id ?? "";
   const canEdit = role !== "viewer" && role !== "client";
-  const canManageMeeting = role === "admin" || role === "pm";
-  const canDeleteMeeting = canManageMeeting;
+  const canManageMeetingStatus =
+    role === "admin" ||
+    role === "administrator" ||
+    role === "pm";
 
   const [newAgenda, setNewAgenda] = useState("");
 
@@ -355,15 +361,20 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
     (a, b) => a.order - b.order || a.id.localeCompare(b.id),
   );
 
-  const userId = (session?.user as { id?: string } | undefined)?.id ?? "";
   const isInvitedGuest =
-    !canManageMeeting &&
+    !canManageMeetingStatus &&
     canEdit &&
     !!userId &&
     m.createdBy.id !== userId &&
     m.attendees.some((a) => a.user.id === userId);
 
   const effStatus = canonicalMeetingStatus(m.status);
+  const isHistoryMeeting =
+    effStatus === "done" || effStatus === "cancelled";
+  const canEditMeetingHeader = isHistoryMeeting
+    ? canEditDeleteHistoryMeeting(role)
+    : canEditDeleteActiveMeeting(m, userId, role);
+  const canEditContent = canEditMeetingContent(role, m.status);
   const nextStatusAdvance =
     effStatus === "scheduled"
       ? "ongoing"
@@ -467,7 +478,7 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canManageMeeting && nextStatusAdvance && nextStatusLabel ? (
+          {canManageMeetingStatus && nextStatusAdvance && nextStatusLabel ? (
             <Button
               type="button"
               size="sm"
@@ -477,7 +488,7 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
               Tandai {nextStatusLabel}
             </Button>
           ) : null}
-          {canManageMeeting && effStatus !== "cancelled" ? (
+          {canManageMeetingStatus && effStatus !== "cancelled" ? (
             <Button
               type="button"
               variant="outline"
@@ -489,7 +500,7 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
               Batalkan
             </Button>
           ) : null}
-          {canManageMeeting ? (
+          {canEditMeetingHeader ? (
             <Button
               type="button"
               variant="outline"
@@ -501,7 +512,7 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
               Edit
             </Button>
           ) : null}
-          {canDeleteMeeting ? (
+          {canEditMeetingHeader ? (
             <Button
               type="button"
               variant="destructive"
@@ -565,7 +576,7 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
                 <ListChecks className="h-4 w-4 text-zinc-500" />
                 Agenda
               </CardTitle>
-              {canManageMeeting ? (
+              {canEditContent ? (
                 <p className="text-xs text-zinc-500">
                   Seret ikon grip untuk mengubah urutan (Admin / PM).
                 </p>
@@ -574,14 +585,14 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
             <CardContent className="space-y-4">
               <SortableAgendaBlock
                 items={agendaSorted}
-                canEdit={canManageMeeting}
+                canEdit={canEditContent}
                 onPatch={(itemId, body) =>
                   patchAgenda.mutate({ itemId, body })
                 }
                 onReorder={(orderedIds) => reorderAgenda.mutate(orderedIds)}
                 reordering={reorderAgenda.isPending}
               />
-              {canManageMeeting ? (
+              {canEditContent ? (
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <Input
                     value={newAgenda}
@@ -609,7 +620,7 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              {canManageMeeting ? (
+              {canEditContent ? (
                 <Tabs
                   value={notulensiTab}
                   onValueChange={(v) =>

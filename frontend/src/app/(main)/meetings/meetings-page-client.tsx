@@ -54,6 +54,9 @@ import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
   ACTIVE_MEETING_STATUS_CSV,
+  canEditDeleteActiveMeeting,
+  canEditDeleteHistoryMeeting,
+  canRemoveMeetingParticipants,
   HISTORY_MEETING_STATUS_FILTER_OPTIONS,
   historyMeetingStatusCsv,
   initialsFromName,
@@ -184,14 +187,14 @@ function MeetingsFixedPagination({
 
 function MeetingCardRow({
   m,
-  canManageMeetings,
+  canEditDelete,
   openEdit,
   openParticipants,
   setDeleteTarget,
   showDateLine,
 }: {
   m: MeetingListRow;
-  canManageMeetings: boolean;
+  canEditDelete: boolean;
   openEdit: (id: string) => void;
   openParticipants: (row: MeetingListRow) => void;
   setDeleteTarget: (row: MeetingListRow | null) => void;
@@ -312,7 +315,7 @@ function MeetingCardRow({
                     <Users className="mr-2 h-3.5 w-3.5" />
                     Peserta rapat
                   </DropdownMenuItem>
-                  {canManageMeetings ? (
+                  {canEditDelete ? (
                     <>
                       <DropdownMenuItem
                         onClick={(e) => {
@@ -663,6 +666,16 @@ export function MeetingsPageClient() {
           open={participantsOpen}
           onOpenChange={setParticipantsOpen}
           meeting={participantsMeeting}
+          canRemoveParticipants={canRemoveMeetingParticipants(
+            participantsMeeting,
+            userId,
+            role,
+          )}
+          onParticipantsUpdated={() => {
+            void qc.invalidateQueries({ queryKey: ["meetings"] });
+            void qc.invalidateQueries({ queryKey: ["meetings-hist"] });
+            void qc.invalidateQueries({ queryKey: ["meetings-hist-count"] });
+          }}
         />
       ) : null}
 
@@ -983,7 +996,7 @@ export function MeetingsPageClient() {
                   <MeetingCardRow
                     key={m.id}
                     m={m}
-                    canManageMeetings={canManageMeetings}
+                    canEditDelete={canEditDeleteActiveMeeting(m, userId, role)}
                     openEdit={openEdit}
                     openParticipants={openParticipants}
                     setDeleteTarget={setDeleteTarget}
@@ -1202,7 +1215,7 @@ export function MeetingsPageClient() {
                   <MeetingCardRow
                     key={m.id}
                     m={m}
-                    canManageMeetings={canManageMeetings}
+                    canEditDelete={canEditDeleteHistoryMeeting(role)}
                     openEdit={openEdit}
                     openParticipants={openParticipants}
                     setDeleteTarget={setDeleteTarget}

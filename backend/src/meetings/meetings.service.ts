@@ -10,6 +10,7 @@ import { ActivityLogService } from '../common/services/activity-log.service';
 import {
   assertProjectAccess,
   isAdminRole,
+  isPmRole,
   resolveEffectiveRole,
 } from '../lib/project-access';
 
@@ -30,6 +31,19 @@ function normalizeStoredMeetingStatus(status: string): string {
   if (status === 'completed') return 'done';
   if (status === 'canceled') return 'cancelled';
   return status;
+}
+
+function isHistoryMeetingStatus(status: string): boolean {
+  const s = normalizeStoredMeetingStatus(status);
+  return s === 'done' || s === 'cancelled';
+}
+
+function canEditMeetingContentRole(role: string, status: string): boolean {
+  const r = String(role ?? '').trim().toLowerCase();
+  if (r === 'viewer' || r === 'client') return false;
+  const isDone = normalizeStoredMeetingStatus(status) === 'done';
+  if (isDone) return isAdminRole(r) || isPmRole(r);
+  return true;
 }
 
 /** Combine UTC calendar `date` with `HH:mm` startTime (same convention as list date filters). */
@@ -187,6 +201,65 @@ export class MeetingsService {
   private filterInviteeUserIds(inviteeIds: string[], creatorId: string): string[] {
     const uniq = [...new Set(inviteeIds)].filter(Boolean);
     return uniq.filter((id) => id !== creatorId);
+  }
+
+  private async getMeetingPermissionContext(meetingId: string) {
+    const row = await this.prisma.meeting.findFirst({
+      where: { id: meetingId, deletedAt: null },
+      select: { createdById: true, status: true },
+    });
+    if (!row) throw new NotFoundException();
+    return row;
+  }
+
+  private assertCanManageMeetingRecord(
+    session: { id: string; role: string },
+    meeting: { createdById: string; status: string },
+  ) {
+    const role = String(session.role ?? '').trim().toLowerCase();
+    if (session.role === 'viewer' || session.role === 'client') {
+      throw new ForbiddenException();
+    }
+    if (isHistoryMeetingStatus(meeting.status)) {
+      if (!isAdminRole(role)) throw new ForbiddenException();
+      return;
+    }
+    if (isAdminRole(role)) return;
+    if (meeting.createdById === session.id) return;
+    throw new ForbiddenException();
+  }
+
+  private assertCanRemoveParticipants(
+    session: { id: string; role: string },
+    creatorId: string,
+  ) {
+    const role = String(session.role ?? '').trim().toLowerCase();
+    if (isAdminRole(role)) return;
+    if (creatorId === session.id) return;
+    throw new ForbiddenException();
+  }
+
+  private assertCanEditMeetingContent(
+    session: { role: string },
+    status: string,
+  ) {
+    if (!canEditMeetingContentRole(session.role, status)) {
+      throw new ForbiddenException();
+    }
+  }
+
+  private assertCanDeleteMeeting(
+    session: { id: string; role: string },
+    meeting: { createdById: string; status: string },
+  ) {
+    const role = String(session.role ?? '').trim().toLowerCase();
+    if (isHistoryMeetingStatus(meeting.status)) {
+      if (!isAdminRole(role)) throw new ForbiddenException();
+      return;
+    }
+    if (isAdminRole(role)) return;
+    if (meeting.createdById === session.id) return;
+    throw new ForbiddenException();
   }
 
   /** Shared filter for {@link MeetingsService.list} and {@link MeetingsService.countList}. */
@@ -393,20 +466,14 @@ export class MeetingsService {
     body: Record<string, unknown>,
   ) {
     await this.getById(session.id, session.role, id);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const permissionCtx = await this.getMeetingPermissionContext(id);
+    this.assertCanManageMeetingRecord(session, permissionCtx);
     const projectIds = body.projectIds as string[] | undefined;
     const attendeeIds = body.attendeeIds as string[] | undefined;
-    const effectiveRole = await this.resolveRole(session.id, session.role);
-    const creatorRow = await this.prisma.meeting.findFirst({
-      where: {
-        AND: [{ id }, this.meetingAccessWhere(session.id, effectiveRole)],
-      },
-      select: { createdById: true },
-    });
-    if (!creatorRow) throw new NotFoundException();
-    const { createdById: meetingCreatorId } = creatorRow;
+    const meetingCreatorId = permissionCtx.createdById;
+    if (attendeeIds !== undefined) {
+      this.assertCanRemoveParticipants(session, meetingCreatorId);
+    }
     return this.prisma.$transaction(async (tx) => {
       if (projectIds !== undefined) {
         await tx.meetingProject.deleteMany({ where: { meetingId: id } });
@@ -444,9 +511,10 @@ export class MeetingsService {
 
   async remove(session: { id: string; name: string; role: string }, id: string) {
     const prev = await this.getById(session.id, session.role, id);
-    if (session.role !== 'admin' && session.role !== 'pm') {
-      throw new ForbiddenException();
-    }
+    this.assertCanDeleteMeeting(session, {
+      createdById: prev.createdById,
+      status: prev.status,
+    });
     await this.prisma.$transaction(async (tx) => {
       await tx.meeting.update({
         where: { id },
@@ -469,10 +537,8 @@ export class MeetingsService {
     id: string,
     body: { content: string },
   ) {
-    await this.getById(session.id, session.role, id);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, id);
+    this.assertCanEditMeetingContent(session, meeting.status);
     if (typeof body?.content !== 'string') {
       throw new BadRequestException('content must be a string');
     }
@@ -491,10 +557,8 @@ export class MeetingsService {
     meetingId: string,
     body: { url: string; name: string; mimeType?: string; size?: number },
   ) {
-    await this.getById(session.id, session.role, meetingId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     return this.prisma.meetingNotulensiAttachment.create({
       data: {
         meetingId,
@@ -516,10 +580,8 @@ export class MeetingsService {
       where: { id: attachmentId, meetingId, deletedAt: null },
     });
     if (!row) throw new NotFoundException();
-    await this.getById(session.id, session.role, meetingId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     await this.prisma.$transaction(async (tx) => {
       await tx.meetingNotulensiAttachment.update({
         where: { id: attachmentId },
@@ -538,10 +600,8 @@ export class MeetingsService {
   }
 
   async addAgenda(session: { id: string; role: string }, id: string, text: string) {
-    await this.getById(session.id, session.role, id);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, id);
+    this.assertCanEditMeetingContent(session, meeting.status);
     const max = await this.prisma.meetingAgendaItem.aggregate({
       where: { meetingId: id, deletedAt: null },
       _max: { order: true },
@@ -557,10 +617,8 @@ export class MeetingsService {
     itemId: string,
     body: { text?: string; done?: boolean; order?: number },
   ) {
-    await this.getById(session.id, session.role, meetingId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     const item = await this.prisma.meetingAgendaItem.findFirst({
       where: { id: itemId, meetingId, deletedAt: null },
     });
@@ -576,10 +634,8 @@ export class MeetingsService {
     meetingId: string,
     itemId: string,
   ) {
-    await this.getById(session.id, session.role, meetingId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     const item = await this.prisma.meetingAgendaItem.findFirst({
       where: { id: itemId, meetingId, deletedAt: null },
     });
@@ -606,10 +662,8 @@ export class MeetingsService {
     meetingId: string,
     body: { title: string; assigneeId?: string; dueDate?: string },
   ) {
-    await this.getById(session.id, session.role, meetingId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     return this.prisma.meetingActionItem.create({
       data: {
         meetingId,
@@ -626,10 +680,8 @@ export class MeetingsService {
     itemId: string,
     body: Record<string, unknown>,
   ) {
-    await this.getById(session.id, session.role, meetingId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     const row = await this.prisma.meetingActionItem.findFirst({
       where: { id: itemId, meetingId },
     });
@@ -663,7 +715,8 @@ export class MeetingsService {
     itemId: string,
     projectId: string,
   ) {
-    await this.getById(session.id, session.role, meetingId);
+    const meeting = await this.getById(session.id, session.role, meetingId);
+    this.assertCanEditMeetingContent(session, meeting.status);
     const item = await this.prisma.meetingActionItem.findFirst({
       where: { id: itemId, meetingId },
     });
@@ -673,9 +726,6 @@ export class MeetingsService {
     });
     if (!link) throw new BadRequestException('Project not linked to meeting');
     await assertProjectAccess(this.prisma, session.id, session.role, projectId);
-    if (session.role === 'viewer' || session.role === 'client') {
-      throw new ForbiddenException();
-    }
     return this.prisma.$transaction(async (tx) => {
       const task = await tx.task.create({
         data: {

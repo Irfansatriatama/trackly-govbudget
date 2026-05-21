@@ -9,7 +9,12 @@ export function normalizeAppRole(role: string | undefined | null): string {
 }
 
 export function isAdminRole(role: string | undefined | null): boolean {
-  return normalizeAppRole(role) === 'admin';
+  const n = normalizeAppRole(role);
+  return n === 'admin' || n === 'administrator';
+}
+
+export function isPmRole(role: string | undefined | null): boolean {
+  return normalizeAppRole(role) === 'pm';
 }
 
 /**

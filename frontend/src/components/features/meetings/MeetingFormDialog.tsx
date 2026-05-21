@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   useMutation,
   useQueries,
@@ -16,12 +16,14 @@ import {
   Loader2,
   MapPin,
   Plus,
+  Search,
   Trash2,
   Users,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
+  isMeetingsAdminRole,
   MEETING_STATUS_OPTIONS,
   MEETING_TYPE_OPTIONS,
   normalizeMeetingTypeForForm,
@@ -119,6 +121,45 @@ const MEETING_STATUS_SELECT_ITEMS = MEETING_STATUS_OPTIONS.map((o) => ({
 
 const INTERNAL_ROLES = ["admin", "pm", "view", "viewer"];
 
+function internalMembersFromRows(rows: MemberRow[]) {
+  const map = new Map<string, { id: string; name: string; role: string }>();
+  for (const row of rows) {
+    if (INTERNAL_ROLES.includes(row.user.role)) {
+      map.set(row.user.id, {
+        id: row.user.id,
+        name: row.user.name,
+        role: row.user.role,
+      });
+    }
+  }
+  return [...map.values()];
+}
+
+function allMembersFromRows(rows: MemberRow[]) {
+  const map = new Map<string, { id: string; name: string; role: string }>();
+  for (const row of rows) {
+    map.set(row.user.id, {
+      id: row.user.id,
+      name: row.user.name,
+      role: row.user.role,
+    });
+  }
+  return [...map.values()];
+}
+
+function membersFromQueries(
+  queries: { data?: MemberRow[] | undefined }[],
+  includeAllRoles: boolean,
+) {
+  const rows: MemberRow[] = [];
+  for (const q of queries) {
+    if (q.data?.length) rows.push(...q.data);
+  }
+  return includeAllRoles
+    ? allMembersFromRows(rows)
+    : internalMembersFromRows(rows);
+}
+
 function ChecklistBox({
   label,
   headerRight,
@@ -161,7 +202,7 @@ export function MeetingFormDialog({
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
   const sessionUserId =
     (session?.user as { id?: string } | undefined)?.id ?? "";
-  const isAdmin = role === "admin";
+  const isAdmin = isMeetingsAdminRole(role);
   const isInternalUser = INTERNAL_ROLES.includes(role);
 
   const [title, setTitle] = useState("");
@@ -185,6 +226,7 @@ export function MeetingFormDialog({
   const [agendaRows, setAgendaRows] = useState<{ id: string; text: string }[]>(
     [],
   );
+  const [attendeeSearchQuery, setAttendeeSearchQuery] = useState("");
   const initialAgendaServerIds = useRef<Set<string>>(new Set());
 
   const isClientMeeting = type === "client_meeting";
@@ -201,7 +243,10 @@ export function MeetingFormDialog({
   });
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setAttendeeSearchQuery("");
+      return;
+    }
     if (mode === "create") {
       const env = loadFormDraftEnvelope(FormDraftKeys.meetingCreate())?.payload;
       if (env && typeof env === "object") {
@@ -430,7 +475,7 @@ export function MeetingFormDialog({
       const res = await api.get<UserRow[]>("/api/users");
       return res.data;
     },
-    enabled: open && isAdmin,
+    enabled: open && isInternalUser && selectedProjectIds.size === 0,
   });
 
   const clientUsersQ = useQuery({
@@ -451,34 +496,71 @@ export function MeetingFormDialog({
         const res = await api.get<MemberRow[]>(`/api/projects/${pid}/members`);
         return res.data;
       },
-      enabled: open && !isAdmin && selectedProjectIds.size > 0,
+      enabled: open && selectedProjectIds.size > 0,
     })),
   });
 
+  const allProjectMemberQueries = useQueries({
+    queries: (projectsQ.data ?? []).map((p) => ({
+      queryKey: ["project-members", p.id, "meeting-all"],
+      queryFn: async () => {
+        const res = await api.get<MemberRow[]>(`/api/projects/${p.id}/members`);
+        return res.data;
+      },
+      enabled: open && selectedProjectIds.size === 0 && !isInternalUser,
+    })),
+  });
+
+  const meetingCreatorId =
+    mode === "edit" ? (detailQ.data?.createdBy.id ?? "") : sessionUserId;
+
   const internalAttendeeOptions = useMemo(() => {
-    if (isAdmin && usersQ.data?.length) {
-      return usersQ.data
-        .filter(
-          (u) =>
-            u.status === "active" && INTERNAL_ROLES.includes(u.role),
-        )
-        .map((u) => ({ id: u.id, name: u.name, role: u.role }))
-        .sort((a, b) => a.name.localeCompare(b.name));
+    let options: { id: string; name: string; role: string }[];
+    const noLinkedProject = selectedProjectIds.size === 0;
+
+    if (!noLinkedProject) {
+      options = membersFromQueries(memberQueries, false);
+    } else if (isInternalUser && usersQ.data) {
+      options = usersQ.data.map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role,
+      }));
+    } else {
+      options = membersFromQueries(allProjectMemberQueries, true);
     }
-    const map = new Map<string, { id: string; name: string; role: string }>();
-    for (const q of memberQueries) {
-      for (const row of q.data ?? []) {
-        if (INTERNAL_ROLES.includes(row.user.role)) {
-          map.set(row.user.id, {
-            id: row.user.id,
-            name: row.user.name,
-            role: row.user.role,
-          });
-        }
-      }
+
+    if (meetingCreatorId) {
+      options = options.filter((u) => u.id !== meetingCreatorId);
     }
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [isAdmin, usersQ.data, memberQueries]);
+
+    return options.sort((a, b) => a.name.localeCompare(b.name));
+  }, [
+    allProjectMemberQueries,
+    isInternalUser,
+    meetingCreatorId,
+    memberQueries,
+    selectedProjectIds.size,
+    usersQ.data,
+  ]);
+
+  const attendeesLoading =
+    selectedProjectIds.size > 0
+      ? memberQueries.some((q) => q.isLoading)
+      : isInternalUser
+        ? usersQ.isLoading
+        : allProjectMemberQueries.some((q) => q.isLoading);
+
+  const deferredAttendeeSearch = useDeferredValue(
+    attendeeSearchQuery.trim().toLowerCase(),
+  );
+
+  const filteredInternalAttendeeOptions = useMemo(() => {
+    if (!deferredAttendeeSearch) return internalAttendeeOptions;
+    return internalAttendeeOptions.filter((u) =>
+      u.name.toLowerCase().includes(deferredAttendeeSearch),
+    );
+  }, [deferredAttendeeSearch, internalAttendeeOptions]);
 
   const clientUserOptions = useMemo(() => {
     return (clientUsersQ.data ?? [])
@@ -622,16 +704,36 @@ export function MeetingFormDialog({
     });
   }
 
-  function selectAllAttendees() {
-    setSelectedAttendeeIds(
-      new Set(internalAttendeeOptions.map((u) => u.id)),
-    );
+  function toggleSelectAllAttendees() {
+    const visibleIds = filteredInternalAttendeeOptions.map((u) => u.id);
+    if (visibleIds.length === 0) return;
+    const allSelected = visibleIds.every((id) => selectedAttendeeIds.has(id));
+    setSelectedAttendeeIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const id of visibleIds) next.add(id);
+      }
+      return next;
+    });
   }
 
-  function selectAllClientUsers() {
-    setSelectedClientUserIds(
-      new Set(clientUserOptions.map((u) => u.id)),
+  function toggleSelectAllClientUsers() {
+    const visibleIds = clientUserOptions.map((u) => u.id);
+    if (visibleIds.length === 0) return;
+    const allSelected = visibleIds.every((id) =>
+      selectedClientUserIds.has(id),
     );
+    setSelectedClientUserIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const id of visibleIds) next.add(id);
+      }
+      return next;
+    });
   }
 
   function submit() {
@@ -930,48 +1032,67 @@ export function MeetingFormDialog({
                 </ChecklistBox>
 
                 {isInternalUser && (
-                  <ChecklistBox
-                    label="Peserta undangan (internal)"
-                    headerRight={
-                      internalAttendeeOptions.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-sm font-medium">
+                        Peserta undangan (internal)
+                      </Label>
+                      {filteredInternalAttendeeOptions.length > 0 ? (
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
                           className="h-6 px-2 text-xs text-blue-600 hover:text-blue-700"
-                          onClick={selectAllAttendees}
+                          onClick={toggleSelectAllAttendees}
                         >
                           Pilih semua
                         </Button>
-                      ) : undefined
-                    }
-                  >
-                    {!isAdmin && selectedProjectIds.size === 0 ? (
-                      <p className="text-xs text-zinc-500">
-                        Pilih proyek untuk memuat anggota tim, atau gunakan
-                        akun admin untuk daftar pengguna penuh.
-                      </p>
-                    ) : internalAttendeeOptions.length === 0 ? (
-                      <p className="text-xs text-zinc-500">
-                        {isAdmin
-                          ? "Tidak ada pengguna aktif."
-                          : "Pilih proyek untuk memuat peserta."}
-                      </p>
-                    ) : (
-                      internalAttendeeOptions.map((u) => (
-                        <label
-                          key={u.id}
-                          className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-white"
-                        >
-                          <Checkbox
-                            checked={selectedAttendeeIds.has(u.id)}
-                            onCheckedChange={() => toggleAttendee(u.id)}
-                          />
-                          <span>{u.name}</span>
-                        </label>
-                      ))
-                    )}
-                  </ChecklistBox>
+                      ) : null}
+                    </div>
+                    <div className="relative">
+                      <Search
+                        className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400"
+                        aria-hidden
+                      />
+                      <Input
+                        aria-label="Cari peserta undangan"
+                        placeholder="Cari nama peserta…"
+                        value={attendeeSearchQuery}
+                        onChange={(e) => setAttendeeSearchQuery(e.target.value)}
+                        autoComplete="off"
+                        className="h-9 pl-9 text-sm"
+                      />
+                    </div>
+                    <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-lg border border-zinc-200 bg-zinc-50/50 p-2.5">
+                      {attendeesLoading ? (
+                        <p className="flex items-center gap-2 text-xs text-zinc-500">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Memuat peserta…
+                        </p>
+                      ) : internalAttendeeOptions.length === 0 ? (
+                        <p className="text-xs text-zinc-500">
+                          Tidak ada pengguna.
+                        </p>
+                      ) : filteredInternalAttendeeOptions.length === 0 ? (
+                        <p className="text-xs text-zinc-500">
+                          Tidak ada peserta yang cocok dengan pencarian.
+                        </p>
+                      ) : (
+                        filteredInternalAttendeeOptions.map((u) => (
+                          <label
+                            key={u.id}
+                            className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-white"
+                          >
+                            <Checkbox
+                              checked={selectedAttendeeIds.has(u.id)}
+                              onCheckedChange={() => toggleAttendee(u.id)}
+                            />
+                            <span>{u.name}</span>
+                          </label>
+                        ))
+                      )}
+                    </div>
+                  </div>
                 )}
 
                 {isClientMeeting && clientId && (
@@ -989,7 +1110,7 @@ export function MeetingFormDialog({
                           variant="ghost"
                           size="sm"
                           className="h-6 px-2 text-xs text-violet-600 hover:text-violet-700"
-                          onClick={selectAllClientUsers}
+                          onClick={toggleSelectAllClientUsers}
                         >
                           Pilih semua
                         </Button>

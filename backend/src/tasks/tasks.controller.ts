@@ -17,6 +17,7 @@ import { TasksService } from './tasks.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { BulkUpdateDto } from './dto/bulk-update.dto';
+import { TransferTasksDto } from './dto/transfer-tasks.dto';
 import {
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
@@ -63,6 +64,34 @@ export class TasksController {
     @Body() body: BulkUpdateDto,
   ) {
     return this.tasks.bulkUpdate(
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
+      body,
+    );
+  }
+
+  /** Proyek aktif yang user terlibat — opsi tujuan transfer task. */
+  @Get('transfer-targets')
+  transferTargets(
+    @Session() session: UserSession<typeof auth>,
+    @Query('excludeProjectId') excludeProjectId?: string,
+  ) {
+    return this.tasks.listTransferTargets(
+      session.user.id,
+      session.user.role as string,
+      excludeProjectId,
+    );
+  }
+
+  @Post('transfer')
+  transfer(
+    @Session() session: UserSession<typeof auth>,
+    @Body() body: TransferTasksDto,
+  ) {
+    return this.tasks.transferTasks(
       {
         id: session.user.id,
         name: session.user.name,

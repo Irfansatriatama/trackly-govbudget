@@ -24,6 +24,7 @@ import { recalcProjectProgress } from '../lib/project-progress';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { BulkUpdateDto } from './dto/bulk-update.dto';
+import { TransferTasksDto } from './dto/transfer-tasks.dto';
 import {
   CreateTaskCommentDto,
   UpdateTaskCommentDto,
@@ -132,6 +133,13 @@ type TaskListRowWithEpic = TaskListRow & {
 
 /** Written to `ActivityLog.changes` for task `updated`; clients should read `before` / `after` per field key. */
 type TaskUpdateActivityChanges = Record<string, { before: unknown; after: unknown }>;
+
+/** Proyek yang boleh jadi tujuan transfer (bukan completed/cancelled/archived). */
+const NON_TERMINAL_PROJECT_STATUSES = [
+  'completed',
+  'cancelled',
+  'archived',
+] as const;
 
 @Injectable()
 export class TasksService {
@@ -1044,6 +1052,13 @@ export class TasksService {
         pmReporterId: true,
         createdAt: true,
         updatedAt: true,
+        transferredAt: true,
+        transferredFromProject: {
+          select: { id: true, name: true, code: true },
+        },
+        transferredBy: {
+          select: { id: true, name: true, image: true },
+        },
         project: { select: { id: true, code: true, name: true } },
         assignees: {
           select: { user: { select: { id: true, name: true, image: true } } },
@@ -2178,6 +2193,244 @@ export class TasksService {
       data: { deletedAt: new Date() },
     });
     return { ok: true };
+  }
+
+  /** Proyek aktif yang user terlibat — untuk dropdown transfer (exclude satu proyek opsional). */
+  async listTransferTargets(
+    userId: string,
+    role: string,
+    excludeProjectId?: string,
+  ) {
+    const accessible: Prisma.ProjectWhereInput =
+      role === 'admin'
+        ? { deletedAt: null }
+        : { deletedAt: null, members: { some: { userId } } };
+
+    const where: Prisma.ProjectWhereInput = {
+      AND: [
+        accessible,
+        { status: { notIn: [...NON_TERMINAL_PROJECT_STATUSES] } },
+        ...(excludeProjectId?.trim()
+          ? [{ id: { not: excludeProjectId.trim() } }]
+          : []),
+      ],
+    };
+
+    return this.prisma.project.findMany({
+      where,
+      select: { id: true, name: true, code: true, status: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async transferTasks(
+    session: { id: string; name: string; role: string },
+    dto: TransferTasksDto,
+  ) {
+    this.assertPlanningMutableRole(session.role);
+
+    const taskIds = [...new Set(dto.taskIds.map((id) => id.trim()).filter(Boolean))];
+    if (taskIds.length === 0) {
+      throw new BadRequestException('No tasks selected');
+    }
+
+    const targetProjectId = dto.targetProjectId.trim();
+    if (!targetProjectId) {
+      throw new BadRequestException('Target project required');
+    }
+
+    const tasks = await this.prisma.task.findMany({
+      where: { id: { in: taskIds }, deletedAt: null },
+      select: {
+        id: true,
+        projectId: true,
+        taskNumber: true,
+        title: true,
+        parentTaskId: true,
+      },
+      orderBy: [{ taskNumber: 'asc' }, { createdAt: 'asc' }],
+    });
+    if (tasks.length !== taskIds.length) {
+      throw new BadRequestException('One or more tasks not found');
+    }
+
+    const sourceProjectId = tasks[0]!.projectId;
+    if (tasks.some((t) => t.projectId !== sourceProjectId)) {
+      throw new BadRequestException('Tasks must share the same source project');
+    }
+    if (sourceProjectId === targetProjectId) {
+      throw new BadRequestException('Target project must differ from source');
+    }
+
+    await assertProjectAccess(
+      this.prisma,
+      session.id,
+      session.role,
+      sourceProjectId,
+    );
+    await assertProjectAccess(
+      this.prisma,
+      session.id,
+      session.role,
+      targetProjectId,
+    );
+
+    const targetProject = await this.prisma.project.findFirst({
+      where: {
+        id: targetProjectId,
+        deletedAt: null,
+        status: { notIn: [...NON_TERMINAL_PROJECT_STATUSES] },
+      },
+      select: { id: true, name: true, code: true },
+    });
+    if (!targetProject) {
+      throw new BadRequestException(
+        'Target project is not active or does not exist',
+      );
+    }
+
+    const [sourceProject] = await Promise.all([
+      this.prisma.project.findUnique({
+        where: { id: sourceProjectId },
+        select: { id: true, name: true, code: true },
+      }),
+    ]);
+    if (!sourceProject) throw new NotFoundException();
+
+    const taskIdSet = new Set(taskIds);
+    const transferredAt = new Date();
+    const pad = (n: number) => String(n).padStart(4, '0');
+
+    await this.prisma.$transaction(async (tx) => {
+      const agg = await tx.task.aggregate({
+        where: { projectId: targetProjectId, deletedAt: null },
+        _max: { taskNumber: true },
+      });
+      let nextNum = agg._max.taskNumber ?? 0;
+
+      const displayIdsBefore = tasks.map((t) =>
+        sourceProject.code
+          ? `${sourceProject.code}-${pad(t.taskNumber)}`
+          : `#${t.taskNumber}`,
+      );
+
+      for (const task of tasks) {
+        nextNum += 1;
+        await tx.task.update({
+          where: { id: task.id },
+          data: {
+            projectId: targetProjectId,
+            taskNumber: nextNum,
+            sprintId: null,
+            epicId: null,
+            parentTaskId:
+              task.parentTaskId && taskIdSet.has(task.parentTaskId)
+                ? task.parentTaskId
+                : null,
+            transferredFromProjectId: sourceProjectId,
+            transferredAt,
+            transferredById: session.id,
+          },
+        });
+      }
+
+      await tx.task.updateMany({
+        where: {
+          parentTaskId: { in: taskIds },
+          id: { notIn: taskIds },
+          deletedAt: null,
+          projectId: sourceProjectId,
+        },
+        data: { parentTaskId: null },
+      });
+
+      await tx.task.updateMany({
+        where: {
+          epicId: { in: taskIds },
+          id: { notIn: taskIds },
+          deletedAt: null,
+          projectId: sourceProjectId,
+        },
+        data: { epicId: null },
+      });
+
+      const deps = await tx.taskDependency.findMany({
+        where: {
+          deletedAt: null,
+          OR: [{ taskId: { in: taskIds } }, { dependsOnId: { in: taskIds } }],
+        },
+        select: { id: true, taskId: true, dependsOnId: true },
+      });
+      const depIdsToRemove = deps
+        .filter(
+          (d) =>
+            !(taskIdSet.has(d.taskId) && taskIdSet.has(d.dependsOnId)),
+        )
+        .map((d) => d.id);
+      if (depIdsToRemove.length > 0) {
+        await tx.taskDependency.updateMany({
+          where: { id: { in: depIdsToRemove } },
+          data: { deletedAt: transferredAt },
+        });
+      }
+
+      await this.compactTaskNumbersForProject(tx, sourceProjectId);
+
+      const displayIdsAfter = tasks.map((_, i) => {
+        const n = (agg._max.taskNumber ?? 0) + i + 1;
+        return targetProject.code
+          ? `${targetProject.code}-${pad(n)}`
+          : `#${n}`;
+      });
+
+      await this.activityLog.log(tx, {
+        projectId: sourceProjectId,
+        entityType: 'task',
+        entityId: taskIds.length === 1 ? taskIds[0]! : 'bulk',
+        entityName:
+          taskIds.length === 1
+            ? (tasks[0]?.title ?? 'Task')
+            : `${taskIds.length} task dipindahkan`,
+        action: 'transferred_out',
+        actor: this.actor(session),
+        metadata: {
+          targetProjectId,
+          targetProjectName: targetProject.name,
+          taskIds,
+          displayIdsBefore,
+          displayIdsAfter,
+        },
+      });
+
+      await this.activityLog.log(tx, {
+        projectId: targetProjectId,
+        entityType: 'task',
+        entityId: taskIds.length === 1 ? taskIds[0]! : 'bulk',
+        entityName:
+          taskIds.length === 1
+            ? (tasks[0]?.title ?? 'Task')
+            : `${taskIds.length} task diterima`,
+        action: 'transferred_in',
+        actor: this.actor(session),
+        metadata: {
+          sourceProjectId,
+          sourceProjectName: sourceProject.name,
+          taskIds,
+          displayIdsBefore,
+          displayIdsAfter,
+        },
+      });
+    });
+
+    await recalcProjectProgress(this.prisma, sourceProjectId);
+    await recalcProjectProgress(this.prisma, targetProjectId);
+
+    return {
+      ok: true,
+      transferred: taskIds.length,
+      sourceProjectId,
+      targetProjectId,
+    };
   }
 
   async addDependency(

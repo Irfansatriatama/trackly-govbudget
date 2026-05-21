@@ -50,6 +50,7 @@ model User {
   createdProjects       Project[]          @relation("ProjectCreator")
   taskAssignments       TaskAssignee[]
   reportedTasks         Task[]             @relation("TaskReporter")
+  tasksTransferred      Task[]             @relation("TaskTransferredBy")
   maintenancePics       MaintenancePicDev[]
   maintenanceAssigned   Maintenance[]      @relation("MaintenanceAssignee")
   meetingAttendances    MeetingAttendee[]
@@ -177,6 +178,7 @@ model Project {
   createdBy    User             @relation("ProjectCreator", fields: [createdById], references: [id])
   members      ProjectMember[]
   tasks        Task[]
+  tasksTransferredFrom Task[] @relation("TaskTransferredFrom")
   sprints      Sprint[]
   maintenance  Maintenance[]
   discussions  Discussion[]
@@ -251,11 +253,17 @@ model Task {
   timeLogged    Float?    @default(0)
   clientUserId  String?
   pmReporterId  String?
+  /// Riwayat pemindahan terakhir ke proyek saat ini.
+  transferredFromProjectId String?
+  transferredAt            DateTime?
+  transferredById          String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
 
   project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  transferredFromProject Project? @relation("TaskTransferredFrom", fields: [transferredFromProjectId], references: [id], onDelete: SetNull)
+  transferredBy          User?    @relation("TaskTransferredBy", fields: [transferredById], references: [id], onDelete: SetNull)
   reporter     User             @relation("TaskReporter", fields: [reporterId], references: [id])
   sprint       Sprint?          @relation(fields: [sprintId], references: [id])
   parentTask   Task?            @relation("TaskHierarchy", fields: [parentTaskId], references: [id])
@@ -279,6 +287,8 @@ model Task {
   @@index([dueDate])
   @@index([projectId, status])
   @@index([projectId, sprintId])
+  @@index([transferredFromProjectId])
+  @@index([transferredById])
 }
 
 model TaskAssignee {

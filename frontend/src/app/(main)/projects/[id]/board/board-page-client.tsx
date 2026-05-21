@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, List, Plus, Rows } from "lucide-react";
+import { ArrowRightLeft, LayoutGrid, List, Plus, Rows } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import { useProjectDetail } from "../project-detail-context";
@@ -56,8 +56,17 @@ import { toast } from "sonner";
 import {
   canCreateInProjectContext,
   canOpenTaskFormEditor,
+  canRunFullTaskListOpsInProject,
   isMyTasksBoardReadOnlyRole,
 } from "@/lib/project-detail-permissions";
+import {
+  TaskTransferConfirmDialog,
+  TaskTransferPickProjectDialog,
+} from "@/components/features/tasks/TaskTransferModals";
+import type {
+  TransferTargetProject,
+  TransferTasksResponse,
+} from "@/components/features/tasks/task-transfer-types";
 
 type MemberRow = {
   user: { id: string; name: string; role: string };
@@ -120,8 +129,13 @@ export function BoardPageClient() {
   const readOnly = isMyTasksBoardReadOnlyRole(role);
   const canCreateTask = canCreateInProjectContext(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
+  const canTransferTasks = canRunFullTaskListOpsInProject(role);
 
   const [search, setSearch] = useState("");
+  const [listSelected, setListSelected] = useState<Set<string>>(new Set());
+  const [transferPickOpen, setTransferPickOpen] = useState(false);
+  const [transferConfirmOpen, setTransferConfirmOpen] = useState(false);
+  const [transferTargetId, setTransferTargetId] = useState("");
   const [boardView, setBoardView] = useState<"board" | "list">("board");
   const [swimlaneMode, setSwimlaneMode] = useState(false);
   const [listSortKey, setListSortKey] = useState<ListSortKey>("updatedAt");
@@ -407,6 +421,91 @@ export function BoardPageClient() {
       updatedAt: t.updatedAt ?? t.createdAt,
     }));
   }, [listQ.data?.data]);
+
+  const listSelectedIds = [...listSelected];
+  const hasListSelection = listSelectedIds.length > 0;
+  const allListPageSelected =
+    listDisplayTasks.length > 0 &&
+    listDisplayTasks.every((t) => listSelected.has(t.id));
+
+  const transferTargetsQ = useQuery({
+    queryKey: ["tasks", "transfer-targets", projectId],
+    queryFn: async () => {
+      const { data } = await api.get<TransferTargetProject[]>(
+        "/api/tasks/transfer-targets",
+        { params: { excludeProjectId: projectId } },
+      );
+      return data;
+    },
+    enabled: canTransferTasks,
+  });
+
+  const transferTargetLabel = useMemo(() => {
+    const p = transferTargetsQ.data?.find((x) => x.id === transferTargetId);
+    if (!p) return "";
+    return p.name.trim() ? `${p.name.trim()} (${p.code})` : p.code;
+  }, [transferTargetsQ.data, transferTargetId]);
+
+  const transferMut = useMutation({
+    mutationFn: async (body: { taskIds: string[]; targetProjectId: string }) => {
+      const { data } = await api.post<TransferTasksResponse>(
+        "/api/tasks/transfer",
+        body,
+      );
+      return data;
+    },
+    onSuccess: (data) => {
+      setListSelected(new Set());
+      setTransferPickOpen(false);
+      setTransferConfirmOpen(false);
+      setTransferTargetId("");
+      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      void qc.invalidateQueries({
+        queryKey: ["tasks", data.targetProjectId],
+      });
+      toast.success(
+        data.transferred === 1
+          ? "Task berhasil dipindahkan"
+          : `${data.transferred} task berhasil dipindahkan`,
+      );
+    },
+    onError: () => toast.error("Gagal memindahkan task"),
+  });
+
+  function toggleListSelect(id: string, on: boolean) {
+    setListSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleListSelectAll(on: boolean) {
+    if (!on) {
+      setListSelected(new Set());
+      return;
+    }
+    setListSelected(new Set(listDisplayTasks.map((t) => t.id)));
+  }
+
+  function openTransferPick() {
+    setTransferTargetId("");
+    setTransferPickOpen(true);
+  }
+
+  function proceedTransferConfirm() {
+    setTransferPickOpen(false);
+    setTransferConfirmOpen(true);
+  }
+
+  function runTransfer() {
+    if (!transferTargetId || listSelectedIds.length === 0) return;
+    transferMut.mutate({
+      taskIds: listSelectedIds,
+      targetProjectId: transferTargetId,
+    });
+  }
 
   const loadingBoard =
     boardView === "board" ? kanbanBoard.isInitialLoading : listQ.isPending;
@@ -763,6 +862,11 @@ export function BoardPageClient() {
             <BoardTaskListView
               tasks={listDisplayTasks}
               readOnly={readOnly}
+              selectable={canTransferTasks}
+              selected={listSelected}
+              onToggleSelect={toggleListSelect}
+              onToggleSelectAll={toggleListSelectAll}
+              allPageSelected={allListPageSelected}
               onOpenTask={openTaskDetail}
             />
             <ListPaginationBar
@@ -808,6 +912,43 @@ export function BoardPageClient() {
           />
         </div>
       )}
+
+      {hasListSelection && canTransferTasks && boardView === "list" ? (
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-white p-3 shadow-md">
+          <span className="text-sm font-medium">
+            {listSelectedIds.length} dipilih
+          </span>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            className="gap-1.5"
+            onClick={openTransferPick}
+          >
+            <ArrowRightLeft className="size-3.5" />
+            Transfer Task
+          </Button>
+        </div>
+      ) : null}
+
+      <TaskTransferPickProjectDialog
+        open={transferPickOpen}
+        onOpenChange={setTransferPickOpen}
+        sourceProjectId={projectId}
+        taskCount={listSelectedIds.length || 1}
+        targetProjectId={transferTargetId}
+        onTargetProjectIdChange={setTransferTargetId}
+        onSubmit={proceedTransferConfirm}
+      />
+
+      <TaskTransferConfirmDialog
+        open={transferConfirmOpen}
+        onOpenChange={setTransferConfirmOpen}
+        taskCount={listSelectedIds.length || 1}
+        targetLabel={transferTargetLabel}
+        pending={transferMut.isPending}
+        onConfirm={runTransfer}
+      />
     </div>
   );
 }

@@ -128,9 +128,61 @@ export function initialsFromName(name: string) {
   return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
 }
 
-/** Admin melihat semua meeting; selaras dengan `meetingAccessWhere` di backend. */
+function normalizeMeetingRole(role: string | undefined | null) {
+  return String(role ?? "").trim().toLowerCase();
+}
+
+/** Admin / administrator melihat semua meeting; selaras dengan `meetingAccessWhere` di backend. */
 export function isMeetingsAdminRole(role: string | undefined | null) {
-  return String(role ?? "").trim().toLowerCase() === "admin";
+  const n = normalizeMeetingRole(role);
+  return n === "admin" || n === "administrator";
+}
+
+/** PM — boleh mengubah konten meeting selesai (agenda, notulensi). */
+export function isMeetingsPmRole(role: string | undefined | null) {
+  return normalizeMeetingRole(role) === "pm";
+}
+
+export function isMeetingCreator(
+  meeting: { createdBy: { id: string } },
+  userId: string,
+) {
+  return !!userId && meeting.createdBy.id === userId;
+}
+
+/** Edit & hapus card meeting aktif: pembuat rapat atau admin/administrator. */
+export function canEditDeleteActiveMeeting(
+  meeting: { createdBy: { id: string } },
+  userId: string,
+  role: string | undefined | null,
+) {
+  return isMeetingsAdminRole(role) || isMeetingCreator(meeting, userId);
+}
+
+/** Edit & hapus card riwayat meeting: admin/administrator saja. */
+export function canEditDeleteHistoryMeeting(role: string | undefined | null) {
+  return isMeetingsAdminRole(role);
+}
+
+/** Hapus peserta dari modal: pembuat rapat atau admin/administrator. */
+export function canRemoveMeetingParticipants(
+  meeting: { createdBy: { id: string } },
+  userId: string,
+  role: string | undefined | null,
+) {
+  return isMeetingsAdminRole(role) || isMeetingCreator(meeting, userId);
+}
+
+/** Ubah konten meeting (agenda, notulensi): admin/administrator/pm; meeting selesai hanya admin/pm. */
+export function canEditMeetingContent(
+  role: string | undefined | null,
+  status: string,
+) {
+  const isDone = canonicalMeetingStatus(status) === "done";
+  if (isDone) {
+    return isMeetingsAdminRole(role) || isMeetingsPmRole(role);
+  }
+  return isMeetingsAdminRole(role) || isMeetingsPmRole(role);
 }
 
 /** Pembuat atau peserta undangan (bukan admin global). */

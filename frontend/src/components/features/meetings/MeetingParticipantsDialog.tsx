@@ -1,10 +1,12 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
-import { ListFilter, Search } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { ListFilter, Search, Trash2 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -22,12 +24,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { api } from "@/lib/api/client";
 import { initialsFromName } from "@/lib/meetings-constants";
 import {
   memberRoleBadgeVariant,
   memberRoleLabel,
 } from "@/lib/user-status-badge";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 export type MeetingParticipantsMeeting = {
   id: string;
@@ -90,6 +94,8 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   meeting: MeetingParticipantsMeeting | null;
+  canRemoveParticipants?: boolean;
+  onParticipantsUpdated?: () => void;
 };
 
 /**
@@ -100,6 +106,8 @@ export function MeetingParticipantsDialog({
   open,
   onOpenChange,
   meeting,
+  canRemoveParticipants = false,
+  onParticipantsUpdated,
 }: Props) {
   if (!meeting) return null;
   return (
@@ -107,6 +115,8 @@ export function MeetingParticipantsDialog({
       meeting={meeting}
       open={open}
       onOpenChange={onOpenChange}
+      canRemoveParticipants={canRemoveParticipants}
+      onParticipantsUpdated={onParticipantsUpdated}
     />
   );
 }
@@ -115,10 +125,14 @@ function MeetingParticipantsSession({
   meeting,
   open,
   onOpenChange,
+  canRemoveParticipants,
+  onParticipantsUpdated,
 }: {
   meeting: MeetingParticipantsMeeting;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  canRemoveParticipants: boolean;
+  onParticipantsUpdated?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
@@ -129,8 +143,10 @@ function MeetingParticipantsSession({
   const [filterAccount, setFilterAccount] = useState<
     "__all" | "internal" | "client"
   >("__all");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [localMeeting, setLocalMeeting] = useState(meeting);
 
-  const allRows = useMemo(() => buildParticipants(meeting), [meeting]);
+  const allRows = useMemo(() => buildParticipants(localMeeting), [localMeeting]);
 
   const totalCount = allRows.length;
 
@@ -170,6 +186,74 @@ function MeetingParticipantsSession({
 
   const shownCount = filteredRows.length;
 
+  const removeParticipants = useMutation({
+    mutationFn: async (userIds: string[]) => {
+      const remainingIds = (localMeeting.attendees ?? [])
+        .map((a) => a.user.id)
+        .filter((id) => !userIds.includes(id));
+      await api.patch(`/api/meetings/${localMeeting.id}`, {
+        attendeeIds: remainingIds,
+      });
+      return userIds;
+    },
+    onSuccess: (removedIds) => {
+      setLocalMeeting((prev) => ({
+        ...prev,
+        attendees: prev.attendees.filter(
+          (a) => !removedIds.includes(a.user.id),
+        ),
+      }));
+      setSelectedIds(new Set());
+      onParticipantsUpdated?.();
+      toast.success(
+        removedIds.length === 1
+          ? "Peserta dihapus dari rapat"
+          : `${removedIds.length} peserta dihapus dari rapat`,
+      );
+    },
+    onError: () => {
+      toast.error("Gagal menghapus peserta");
+    },
+  });
+
+  function toggleSelected(id: string, checked: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  const removableFilteredIds = useMemo(
+    () =>
+      filteredRows
+        .filter((r) => r.partKind === "invitee")
+        .map((r) => r.id),
+    [filteredRows],
+  );
+
+  const allRemovableFilteredSelected =
+    removableFilteredIds.length > 0 &&
+    removableFilteredIds.every((id) => selectedIds.has(id));
+
+  function toggleSelectAllRemovable() {
+    if (removableFilteredIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allRemovableFilteredSelected) {
+        for (const id of removableFilteredIds) next.delete(id);
+      } else {
+        for (const id of removableFilteredIds) next.add(id);
+      }
+      return next;
+    });
+  }
+
+  const removableSelectedCount = [...selectedIds].filter((id) =>
+    allRows.some((r) => r.id === id && r.partKind === "invitee"),
+  ).length;
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -185,7 +269,7 @@ function MeetingParticipantsSession({
             <DialogDescription asChild>
               <div className="space-y-1 text-sm text-zinc-600">
                 <p className="line-clamp-2 font-medium text-zinc-800">
-                  {meeting.title}
+                  {localMeeting.title}
                 </p>
                 <p className="tabular-nums text-zinc-500">
                   Total peserta rapat:{" "}
@@ -219,6 +303,17 @@ function MeetingParticipantsSession({
                   className="h-10 pl-9"
                 />
               </div>
+              {canRemoveParticipants && removableFilteredIds.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 sm:h-10"
+                  onClick={toggleSelectAllRemovable}
+                >
+                  Pilih semua
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"
@@ -258,6 +353,17 @@ function MeetingParticipantsSession({
                       role="listitem"
                       className="flex items-center gap-3 bg-white px-3 py-3 first:rounded-t-[inherit] last:rounded-b-[inherit]"
                     >
+                      {canRemoveParticipants && r.partKind === "invitee" ? (
+                        <Checkbox
+                          aria-label={`Pilih ${r.name} untuk dihapus`}
+                          checked={selectedIds.has(r.id)}
+                          onCheckedChange={(checked) =>
+                            toggleSelected(r.id, checked === true)
+                          }
+                          disabled={removeParticipants.isPending}
+                          className="shrink-0"
+                        />
+                      ) : null}
                       <Avatar className="size-9 shrink-0 border border-zinc-200">
                         <AvatarImage src={r.image ?? undefined} alt="" />
                         <AvatarFallback className="text-[10px]">
@@ -297,6 +403,32 @@ function MeetingParticipantsSession({
               )}
             </div>
           </div>
+
+          {canRemoveParticipants && removableSelectedCount > 0 ? (
+            <DialogFooter className="shrink-0 border-t border-zinc-100 px-6 py-3">
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                className="gap-1.5"
+                disabled={removeParticipants.isPending}
+                onClick={() => {
+                  const ids = [...selectedIds].filter((id) =>
+                    allRows.some(
+                      (r) => r.id === id && r.partKind === "invitee",
+                    ),
+                  );
+                  if (ids.length > 0) removeParticipants.mutate(ids);
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus Peserta
+                {removableSelectedCount > 1
+                  ? ` (${removableSelectedCount})`
+                  : null}
+              </Button>
+            </DialogFooter>
+          ) : null}
         </DialogContent>
       </Dialog>
 

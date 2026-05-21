@@ -14,6 +14,7 @@ import {
   parseListPageSize,
 } from '../common/list-pagination';
 import { auth } from '../auth/auth';
+import { isAdminRole } from '../lib/project-access';
 import { hashPassword } from 'better-auth/crypto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -64,7 +65,17 @@ export class UsersService {
   }
 
   private assertAdminOrPm(role: string) {
-    if (role !== 'admin' && role !== 'pm') throw new ForbiddenException();
+    if (!isAdminRole(role) && role !== 'pm') {
+      throw new ForbiddenException();
+    }
+  }
+
+  /** Undangan rapat: semua role internal kecuali client/viewer. */
+  private assertCanListUsersForInvites(role: string) {
+    const r = String(role ?? '').trim().toLowerCase();
+    if (r === 'client' || r === 'viewer') {
+      throw new ForbiddenException();
+    }
   }
 
   /** Add user to every project tied to the same Client org (projectRole CLIENT). */
@@ -106,7 +117,7 @@ export class UsersService {
   }
 
   async list(actorRole: string) {
-    this.assertAdminOrPm(actorRole);
+    this.assertCanListUsersForInvites(actorRole);
     return this.prisma.user.findMany({
       where: { deletedAt: null },
       select: userSelect,

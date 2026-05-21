@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -72,7 +72,13 @@ import { taskTypeLabel } from "@/lib/task-types";
 import {
   canOpenTaskFormEditor,
   canParticipateInDiscussion,
+  canRunFullTaskListOpsInProject,
 } from "@/lib/project-detail-permissions";
+import { TaskTransferConfirmDialog } from "@/components/features/tasks/TaskTransferModals";
+import type {
+  TransferTargetProject,
+  TransferTasksResponse,
+} from "@/components/features/tasks/task-transfer-types";
 import {
   BOARD_MAIN_PIPELINE,
   BOARD_PARKING_LOT,
@@ -119,6 +125,9 @@ export type TaskDetailPayload = {
   epicId?: string | null;
   parentTaskId?: string | null;
   project: { id: string; code: string; name?: string };
+  transferredAt?: string | null;
+  transferredFromProject?: { id: string; name: string; code: string } | null;
+  transferredBy?: { id: string; name: string; image: string | null } | null;
   assignees: { user: { id: string; name: string; image: string | null } }[];
   attachments: {
     id: string;
@@ -374,6 +383,7 @@ export function TaskDetailSheet({
     roleNorm === "admin" || roleNorm === "administrator";
   const canViewTaskActivity = role === "admin" || role === "pm";
   const canDeleteTask = role === "admin" || role === "pm";
+  const canTransferTask = canRunFullTaskListOpsInProject(roleNorm);
   const canDuplicateTask = canOpenTaskFormEditor(
     String(
       (session?.user as { role?: string } | undefined)?.role ?? "",
@@ -397,6 +407,8 @@ export function TaskDetailSheet({
   const [editingAttachmentUrl, setEditingAttachmentUrl] = useState("");
   const [editingAttachmentName, setEditingAttachmentName] = useState("");
   const [deleteTaskOpen, setDeleteTaskOpen] = useState(false);
+  const [transferConfirmOpen, setTransferConfirmOpen] = useState(false);
+  const [transferTargetId, setTransferTargetId] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentText, setEditingCommentText] = useState("");
 
@@ -889,6 +901,53 @@ export function TaskDetailSheet({
     },
   });
 
+  const transferTargetsQ = useQuery({
+    queryKey: ["tasks", "transfer-targets", projectId],
+    queryFn: async () => {
+      const { data } = await api.get<TransferTargetProject[]>(
+        "/api/tasks/transfer-targets",
+        { params: { excludeProjectId: projectId } },
+      );
+      return data;
+    },
+    enabled: open && canTransferTask,
+  });
+
+  const transferTargetLabel = useMemo(() => {
+    const p = transferTargetsQ.data?.find((x) => x.id === transferTargetId);
+    if (!p) return "";
+    return p.name.trim() ? `${p.name.trim()} (${p.code})` : p.code;
+  }, [transferTargetsQ.data, transferTargetId]);
+
+  const transferTask = useMutation({
+    mutationFn: async (targetProjectId: string) => {
+      if (!rowId) throw new Error("Task tidak ditemukan");
+      const { data } = await api.post<TransferTasksResponse>("/api/tasks/transfer", {
+        taskIds: [rowId],
+        targetProjectId,
+      });
+      return data;
+    },
+    onSuccess: (data) => {
+      setTransferConfirmOpen(false);
+      setTransferTargetId("");
+      toast.success("Task berhasil dipindahkan");
+      handleOpenChange(false);
+      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
+      void qc.invalidateQueries({ queryKey: ["tasks", data.targetProjectId] });
+      onUpdated?.();
+      if (data.targetProjectId !== projectId) {
+        router.push(`/projects/${data.targetProjectId}/board`);
+      }
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Gagal memindahkan task";
+      toast.error(msg);
+    },
+  });
+
   const duplicateTask = useMutation({
     mutationFn: async (src: TaskDetailPayload) => {
       const assigneeIds = src.assignees?.map((a) => a.user.id) ?? [];
@@ -1335,6 +1394,62 @@ export function TaskDetailSheet({
                   </div>
                 </div>
               )}
+              {canTransferTask && rowId ? (
+                <div className="mt-3 flex flex-col items-stretch gap-3 border-t border-zinc-100 pt-3">
+                  <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:justify-center sm:gap-3">
+                    <Label
+                      htmlFor="task-detail-transfer-project"
+                      className="text-center text-[11px] font-semibold uppercase tracking-wider text-zinc-500 sm:shrink-0 sm:pt-0.5 sm:text-left"
+                    >
+                      Pindah ke Project
+                    </Label>
+                    <Select
+                      onValueChange={(v) => {
+                        const id = typeof v === "string" ? v : "";
+                        if (!id) return;
+                        setTransferTargetId(id);
+                        setTransferConfirmOpen(true);
+                      }}
+                      items={(transferTargetsQ.data ?? []).map((p) => ({
+                        value: p.id,
+                        label: p.name.trim()
+                          ? `${p.name.trim()} (${p.code})`
+                          : p.code,
+                      }))}
+                      disabled={
+                        transferTask.isPending ||
+                        transferTargetsQ.isPending ||
+                        (transferTargetsQ.data?.length ?? 0) === 0
+                      }
+                    >
+                      <SelectTrigger
+                        id="task-detail-transfer-project"
+                        size="sm"
+                        className="h-8 w-full max-w-xs border-zinc-200 bg-white"
+                      >
+                        <SelectValue
+                          placeholder={
+                            transferTargetsQ.isPending
+                              ? "Memuat proyek…"
+                              : (transferTargetsQ.data?.length ?? 0) === 0
+                                ? "Tidak ada proyek tujuan"
+                                : "Pilih proyek…"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent align="center">
+                        {(transferTargetsQ.data ?? []).map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.name.trim()
+                              ? `${p.name.trim()} (${p.code})`
+                              : p.code}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -2181,6 +2296,37 @@ export function TaskDetailSheet({
                   </div>
                 </div>
 
+                {/* Transfer history */}
+                {t.transferredAt && t.transferredFromProject ? (
+                  <div className="py-4">
+                    <p className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                      Riwayat transfer
+                    </p>
+                    <div className="space-y-2 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-zinc-500">Project asal</span>
+                      <span className="text-right font-medium text-zinc-800">
+                        {t.transferredFromProject.name.trim()
+                          ? `${t.transferredFromProject.name.trim()} (${t.transferredFromProject.code})`
+                          : t.transferredFromProject.code}
+                      </span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-zinc-500">Tanggal pemindahan</span>
+                      <span className="text-right font-medium text-zinc-800">
+                        {format(new Date(t.transferredAt), "d MMM yyyy · HH:mm")}
+                      </span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-zinc-500">Oleh</span>
+                      <span className="text-right font-medium text-zinc-800">
+                        {t.transferredBy?.name ?? "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
                 {/* Dependencies */}
                 {t.dependsOn.length > 0 && (
                   <div className="py-4">
@@ -2280,6 +2426,19 @@ export function TaskDetailSheet({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    <TaskTransferConfirmDialog
+      open={transferConfirmOpen}
+      onOpenChange={(o) => {
+        setTransferConfirmOpen(o);
+        if (!o) setTransferTargetId("");
+      }}
+      taskCount={1}
+      targetLabel={transferTargetLabel}
+      pending={transferTask.isPending}
+      onConfirm={() => {
+        if (transferTargetId) transferTask.mutate(transferTargetId);
+      }}
+    />
     </>
   );
 }

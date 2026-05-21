@@ -24,6 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import type { KanbanTask } from "./KanbanBoard";
 import {
@@ -73,10 +74,24 @@ function statusLabel(status: string) {
 type Props = {
   tasks: KanbanTask[];
   readOnly?: boolean;
+  selectable?: boolean;
+  selected?: Set<string>;
+  onToggleSelect?: (id: string, on: boolean) => void;
+  onToggleSelectAll?: (on: boolean) => void;
+  allPageSelected?: boolean;
   onOpenTask: (id: string) => void;
 };
 
-export function BoardTaskListView({ tasks, readOnly: _readOnly, onOpenTask }: Props) {
+export function BoardTaskListView({
+  tasks,
+  readOnly: _readOnly,
+  selectable = false,
+  selected,
+  onToggleSelect,
+  onToggleSelectAll,
+  allPageSelected = false,
+  onOpenTask,
+}: Props) {
   const [sortCol, setSortCol] = useState<string>("taskNo");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
 
@@ -126,6 +141,15 @@ export function BoardTaskListView({ tasks, readOnly: _readOnly, onOpenTask }: Pr
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
+            {selectable ? (
+              <TableHead className="w-10">
+                <Checkbox
+                  checked={allPageSelected}
+                  onCheckedChange={(v) => onToggleSelectAll?.(Boolean(v))}
+                  aria-label="Pilih semua task di halaman"
+                />
+              </TableHead>
+            ) : null}
             <SortableTableHead
               label="No. task"
               columnKey="taskNo"
@@ -215,10 +239,25 @@ export function BoardTaskListView({ tasks, readOnly: _readOnly, onOpenTask }: Pr
                 key={t.id}
                 className={cn(
                   "cursor-pointer",
+                  selected?.has(t.id) && "bg-primary/5",
                   "hover:bg-zinc-50/90",
                 )}
                 onClick={() => onOpenTask(taskBoardLinkKey(t))}
               >
+                {selectable ? (
+                  <TableCell
+                    className="align-top"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Checkbox
+                      checked={selected?.has(t.id) ?? false}
+                      onCheckedChange={(v) =>
+                        onToggleSelect?.(t.id, Boolean(v))
+                      }
+                      aria-label={`Pilih ${t.title}`}
+                    />
+                  </TableCell>
+                ) : null}
                 <TableCell className="align-top font-mono text-xs font-medium text-zinc-600">
                   {formatKanbanTaskPublicId(t)}
                 </TableCell>
