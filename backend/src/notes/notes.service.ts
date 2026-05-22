@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { clipAuditText, stripHtmlForAudit } from '../lib/strip-html-for-audit';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -130,8 +131,8 @@ export class NotesService {
       actor?.email?.trim() ||
       userId;
 
-    const clip = (s: string, max = 1500) =>
-      s.length <= max ? s : `${s.slice(0, max)}… [${s.length} karakter total]`;
+    const clip = (s: string, max = 1500) => clipAuditText(s, max);
+    const auditText = (s: string, max = 1500) => clip(stripHtmlForAudit(s), max);
 
     type ChangeRow = {
       field: string;
@@ -153,8 +154,8 @@ export class NotesService {
       changes.push({
         field: 'content',
         label: 'Isi catatan',
-        before: clip(n.content),
-        after: clip(updated.content),
+        before: auditText(n.content),
+        after: auditText(updated.content),
       });
     }
     if (data.folderId !== undefined && (n.folderId ?? null) !== (updated.folderId ?? null)) {

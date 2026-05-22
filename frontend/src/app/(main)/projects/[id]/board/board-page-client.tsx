@@ -16,7 +16,14 @@ import {
 import { useProjectBoardKanbanInfinite } from "@/components/features/board/use-kanban-board-infinite";
 import { BoardTaskListView } from "@/components/features/board/BoardTaskListView";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
-import { type ListSortKey, type StalePreset } from "@/components/features/board/board-task-utils";
+import { BoardListSortFilterFields } from "@/components/features/board/board-list-sort-filter-fields";
+import {
+  DEFAULT_LIST_SORT_DIR,
+  DEFAULT_LIST_SORT_KEY,
+  DEFAULT_LIST_STALE_PRESET,
+  type ListSortKey,
+  type StalePreset,
+} from "@/components/features/board/board-task-utils";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { useTaskStatusUpdate } from "@/hooks/use-task-status-update";
 import {
@@ -91,26 +98,6 @@ const PRIORITY_OPTIONS = [
   { value: "critical", label: "Critical" },
 ];
 
-const BOARD_LIST_SORT_KEY_ITEMS = [
-  { value: "updatedAt", label: "Last updated" },
-  { value: "createdAt", label: "Created" },
-  { value: "dueDate", label: "Due date" },
-  { value: "title", label: "Title" },
-  { value: "status", label: "Status" },
-];
-
-const BOARD_LIST_SORT_DIR_ITEMS = [
-  { value: "desc", label: "Newest / Z→A" },
-  { value: "asc", label: "Oldest / A→Z" },
-];
-
-const BOARD_STALE_PRESET_ITEMS = [
-  { value: "none", label: "All tasks" },
-  { value: "no_update_7d", label: "No update 7+ days (active)" },
-  { value: "no_update_14d", label: "No update 14+ days (active)" },
-  { value: "open_30d", label: "Open 30+ days (active)" },
-];
-
 const BOARD_PRIORITY_FILTER_ITEMS = [
   { value: "__all__", label: "All priorities" },
   ...PRIORITY_OPTIONS.map((p) => ({ value: p.value, label: p.label })),
@@ -143,14 +130,25 @@ export function BoardPageClient() {
   const [transferTargetId, setTransferTargetId] = useState("");
   const [boardView, setBoardView] = useState<"board" | "list">("board");
   const [swimlaneMode, setSwimlaneMode] = useState(false);
-  const [listSortKey, setListSortKey] = useState<ListSortKey>("updatedAt");
-  const [listSortDir, setListSortDir] = useState<"asc" | "desc">("desc");
-  const [listStale, setListStale] = useState<StalePreset>("none");
+  const [listSortKey, setListSortKey] =
+    useState<ListSortKey>(DEFAULT_LIST_SORT_KEY);
+  const [listSortDir, setListSortDir] =
+    useState<"asc" | "desc">(DEFAULT_LIST_SORT_DIR);
+  const [listStale, setListStale] = useState<StalePreset>(
+    DEFAULT_LIST_STALE_PRESET,
+  );
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftAssignee, setDraftAssignee] = useState("");
   const [draftPriority, setDraftPriority] = useState("");
   const [draftTag, setDraftTag] = useState("");
   const [draftSprint, setDraftSprint] = useState("");
+  const [draftListSortKey, setDraftListSortKey] =
+    useState<ListSortKey>(DEFAULT_LIST_SORT_KEY);
+  const [draftListSortDir, setDraftListSortDir] =
+    useState<"asc" | "desc">(DEFAULT_LIST_SORT_DIR);
+  const [draftListStale, setDraftListStale] = useState<StalePreset>(
+    DEFAULT_LIST_STALE_PRESET,
+  );
   const [appliedAssignee, setAppliedAssignee] = useState("");
   const [appliedPriority, setAppliedPriority] = useState("");
   const [appliedTag, setAppliedTag] = useState("");
@@ -344,26 +342,54 @@ export function BoardPageClient() {
     setDraftPriority(appliedPriority);
     setDraftTag(appliedTag);
     setDraftSprint(appliedSprint);
+    setDraftListSortKey(listSortKey);
+    setDraftListSortDir(listSortDir);
+    setDraftListStale(listStale);
     setFilterOpen(true);
-  }, [appliedAssignee, appliedPriority, appliedTag, appliedSprint]);
+  }, [
+    appliedAssignee,
+    appliedPriority,
+    appliedTag,
+    appliedSprint,
+    listSortKey,
+    listSortDir,
+    listStale,
+  ]);
 
   const applyFilters = useCallback(() => {
     setAppliedAssignee(draftAssignee);
     setAppliedPriority(draftPriority);
     setAppliedTag(draftTag);
     setAppliedSprint(draftSprint);
+    setListSortKey(draftListSortKey);
+    setListSortDir(draftListSortDir);
+    setListStale(draftListStale);
     setFilterOpen(false);
-  }, [draftAssignee, draftPriority, draftTag, draftSprint]);
+  }, [
+    draftAssignee,
+    draftPriority,
+    draftTag,
+    draftSprint,
+    draftListSortKey,
+    draftListSortDir,
+    draftListStale,
+  ]);
 
   const clearFilters = useCallback(() => {
     setDraftAssignee("");
     setDraftPriority("");
     setDraftTag("");
     setDraftSprint("");
+    setDraftListSortKey(DEFAULT_LIST_SORT_KEY);
+    setDraftListSortDir(DEFAULT_LIST_SORT_DIR);
+    setDraftListStale(DEFAULT_LIST_STALE_PRESET);
     setAppliedAssignee("");
     setAppliedPriority("");
     setAppliedTag("");
     setAppliedSprint("");
+    setListSortKey(DEFAULT_LIST_SORT_KEY);
+    setListSortDir(DEFAULT_LIST_SORT_DIR);
+    setListStale(DEFAULT_LIST_STALE_PRESET);
     setSearch("");
   }, []);
 
@@ -613,68 +639,6 @@ export function BoardPageClient() {
 
       <ActiveFilterChips items={chipItems} onRemove={removeChip} />
 
-      {boardView === "list" ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-zinc-200 bg-zinc-50/50 px-3 py-3 sm:flex-row sm:flex-wrap sm:items-end">
-          <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-600">Sort by</Label>
-            <Select
-              value={listSortKey}
-              onValueChange={(v) => setListSortKey(v as ListSortKey)}
-              items={BOARD_LIST_SORT_KEY_ITEMS}
-            >
-              <SelectTrigger className="h-9 w-full min-w-[140px] sm:w-[160px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BOARD_LIST_SORT_KEY_ITEMS.map((it) => (
-                  <SelectItem key={it.value} value={it.value}>
-                    {it.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-600">Direction</Label>
-            <Select
-              value={listSortDir}
-              onValueChange={(v) => setListSortDir(v as "asc" | "desc")}
-              items={BOARD_LIST_SORT_DIR_ITEMS}
-            >
-              <SelectTrigger className="h-9 w-full min-w-[120px] sm:w-[130px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BOARD_LIST_SORT_DIR_ITEMS.map((it) => (
-                  <SelectItem key={it.value} value={it.value}>
-                    {it.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs text-zinc-600">Stale &amp; aging</Label>
-            <Select
-              value={listStale}
-              onValueChange={(v) => setListStale(v as StalePreset)}
-              items={BOARD_STALE_PRESET_ITEMS}
-            >
-              <SelectTrigger className="h-9 w-full min-w-[200px] sm:w-[220px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BOARD_STALE_PRESET_ITEMS.map((it) => (
-                  <SelectItem key={it.value} value={it.value}>
-                    {it.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-      ) : null}
-
       <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
         <SheetContent side="right" className={filterSheetContentClassName}>
           <SheetHeader className={filterSheetHeaderClassName}>
@@ -774,6 +738,14 @@ export function BoardPageClient() {
                 </Select>
               </div>
             ) : null}
+            <BoardListSortFilterFields
+              sortKey={draftListSortKey}
+              sortDir={draftListSortDir}
+              stale={draftListStale}
+              onSortKeyChange={setDraftListSortKey}
+              onSortDirChange={setDraftListSortDir}
+              onStaleChange={setDraftListStale}
+            />
           </FilterSheetBody>
           <SheetFooter
             className={cn(

@@ -95,6 +95,39 @@ export type ListSortKey =
   | "title"
   | "status";
 
+export const BOARD_LIST_SORT_KEY_ITEMS: {
+  value: ListSortKey;
+  label: string;
+}[] = [
+  { value: "updatedAt", label: "Last updated" },
+  { value: "createdAt", label: "Created" },
+  { value: "dueDate", label: "Due date" },
+  { value: "title", label: "Title" },
+  { value: "status", label: "Status" },
+];
+
+export const BOARD_LIST_SORT_DIR_ITEMS: {
+  value: "asc" | "desc";
+  label: string;
+}[] = [
+  { value: "desc", label: "Newest / Z→A" },
+  { value: "asc", label: "Oldest / A→Z" },
+];
+
+export const BOARD_STALE_PRESET_ITEMS: {
+  value: StalePreset;
+  label: string;
+}[] = [
+  { value: "none", label: "All tasks" },
+  { value: "no_update_7d", label: "No update 7+ days (active)" },
+  { value: "no_update_14d", label: "No update 14+ days (active)" },
+  { value: "open_30d", label: "Open 30+ days (active)" },
+];
+
+export const DEFAULT_LIST_SORT_KEY: ListSortKey = "updatedAt";
+export const DEFAULT_LIST_SORT_DIR = "desc" as const;
+export const DEFAULT_LIST_STALE_PRESET: StalePreset = "none";
+
 export function compareTasksForList(
   a: {
     title: string;

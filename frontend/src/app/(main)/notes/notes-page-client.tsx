@@ -11,6 +11,10 @@ import {
 } from "@/lib/local-draft";
 import { useSession } from "@/lib/auth-client";
 import { formatRelativeTimeId } from "@/lib/format-relative-time";
+import {
+  clipAuditPreview,
+  stripHtmlForAudit,
+} from "@/lib/strip-html-for-audit";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -182,40 +186,84 @@ const NOTE_IMPORT_STEPS = [
 
 type AuditChange = { field?: string; label?: string; before?: string; after?: string };
 
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  note_updated: "Pembaruan catatan",
+  note_deleted: "Catatan dihapus",
+  update: "Pembaruan (format lama)",
+};
+
+function auditActionLabel(action: string): string {
+  return AUDIT_ACTION_LABELS[action] ?? action;
+}
+
+function formatAuditValue(value: string | undefined, field?: string): string {
+  const raw = value ?? "—";
+  if (raw === "—") return raw;
+  if (field === "content") return stripHtmlForAudit(raw);
+  return raw;
+}
+
+function getAuditContentPreview(diff: unknown): string | null {
+  if (diff && typeof diff === "object" && "changes" in diff) {
+    const changes = (diff as { changes?: unknown }).changes;
+    if (Array.isArray(changes)) {
+      const contentChange = (changes as AuditChange[]).find(
+        (c) => c.field === "content",
+      );
+      const snippet = contentChange?.after ?? contentChange?.before;
+      if (snippet) return clipAuditPreview(snippet);
+    }
+  }
+  if (
+    diff &&
+    typeof diff === "object" &&
+    "next" in diff &&
+    !("changes" in diff)
+  ) {
+    const nx = (diff as { next: { content?: string } }).next;
+    if (nx.content) return clipAuditPreview(nx.content);
+  }
+  return null;
+}
+
 function AuditDiffPanel({ diff }: { diff: unknown }) {
   if (diff && typeof diff === "object" && "changes" in diff) {
     const changes = (diff as { changes?: unknown }).changes;
     if (Array.isArray(changes) && changes.length > 0) {
       return (
-        <div className="mt-2 space-y-3">
-          {(changes as AuditChange[]).map((c, i) => (
-            <div
-              key={i}
-              className="border-border bg-background/80 rounded-md border p-2 text-[11px]"
-            >
-              <p className="text-primary font-semibold">
-                {c.label ?? c.field ?? "Perubahan"}
-              </p>
-              <div className="mt-2 grid gap-2 md:grid-cols-2">
-                <div>
-                  <span className="text-muted-foreground font-medium">
-                    Sebelum
-                  </span>
-                  <pre className="border-border mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-mono text-[10px] leading-snug">
-                    {c.before ?? "—"}
-                  </pre>
-                </div>
-                <div>
-                  <span className="text-muted-foreground font-medium">
-                    Sesudah
-                  </span>
-                  <pre className="border-border mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-mono text-[10px] leading-snug">
-                    {c.after ?? "—"}
-                  </pre>
+        <div className="mt-3 space-y-3">
+          {(changes as AuditChange[]).map((c, i) => {
+            const before = formatAuditValue(c.before, c.field);
+            const after = formatAuditValue(c.after, c.field);
+            return (
+              <div
+                key={i}
+                className="border-border bg-background/80 rounded-md border p-3 text-[11px]"
+              >
+                <p className="text-primary text-xs font-semibold">
+                  {c.label ?? c.field ?? "Perubahan"}
+                </p>
+                <div className="mt-2 grid gap-3 md:grid-cols-2">
+                  <div>
+                    <span className="text-muted-foreground text-[10px] font-medium uppercase tracking-wide">
+                      Sebelum
+                    </span>
+                    <pre className="border-border mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-sans text-[11px] leading-relaxed">
+                      {before}
+                    </pre>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground text-[10px] font-medium uppercase tracking-wide">
+                      Sesudah
+                    </span>
+                    <pre className="border-border mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-sans text-[11px] leading-relaxed">
+                      {after}
+                    </pre>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       );
     }
@@ -229,22 +277,28 @@ function AuditDiffPanel({ diff }: { diff: unknown }) {
   ) {
     const p = (diff as { prev: { title?: string; content?: string } }).prev;
     const nx = (diff as { next: { title?: string; content?: string } }).next;
+    const nextContent = stripHtmlForAudit(nx.content);
     return (
-      <div className="mt-2 space-y-2 text-[11px]">
+      <div className="mt-3 space-y-2 text-[11px]">
         {p.title !== nx.title ? (
-          <div>
-            <span className="text-muted-foreground">Judul: </span>
-            <span className="line-through opacity-70">{p.title}</span>
-            <span className="mx-1">→</span>
-            <span>{nx.title}</span>
+          <div className="border-border bg-background/80 rounded-md border p-2">
+            <span className="text-muted-foreground text-[10px] font-medium uppercase tracking-wide">
+              Judul
+            </span>
+            <p className="mt-1 leading-relaxed">
+              <span className="line-through opacity-70">{p.title}</span>
+              <span className="text-muted-foreground mx-1">→</span>
+              <span>{nx.title}</span>
+            </p>
           </div>
         ) : null}
         {p.content !== nx.content ? (
-          <div>
-            <span className="text-muted-foreground block">Isi diubah</span>
-            <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2 font-mono text-[10px]">
-              {String(nx.content ?? "").slice(0, 2000)}
-              {(nx.content?.length ?? 0) > 2000 ? "…" : ""}
+          <div className="border-border bg-background/80 rounded-md border p-2">
+            <span className="text-muted-foreground text-[10px] font-medium uppercase tracking-wide">
+              Isi catatan
+            </span>
+            <pre className="border-border mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border bg-muted/30 p-2 font-sans text-[11px] leading-relaxed">
+              {nextContent}
             </pre>
           </div>
         ) : null}
@@ -1172,30 +1226,49 @@ export function NotesPageClient() {
                         </p>
                       ) : (
                         auditQ.data?.map((a) => {
-                          const actionLabel =
-                            a.action === "note_updated"
-                              ? "Pembaruan catatan"
-                              : a.action === "update"
-                                ? "Pembaruan (format lama)"
-                                : a.action;
+                          const actionLabel = auditActionLabel(a.action);
+                          const contentPreview = getAuditContentPreview(a.diff);
+                          const when = new Date(a.createdAt);
+                          const whenFull = when.toLocaleString("id-ID", {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                          });
                           return (
                             <div
                               key={a.id}
                               className="border-border rounded-lg border bg-muted/20 p-3 text-xs"
                             >
-                              <p className="font-medium">{actionLabel}</p>
-                              {a.detail ? (
-                                <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
-                                  {a.detail}
-                                </p>
-                              ) : null}
-                              <p className="text-muted-foreground mt-1.5 text-[11px]">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-sm font-semibold leading-snug">
+                                    {actionLabel}
+                                  </p>
+                                  {a.detail ? (
+                                    <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
+                                      {a.detail}
+                                    </p>
+                                  ) : null}
+                                </div>
+                                <time
+                                  className="text-muted-foreground shrink-0 text-[10px] leading-snug"
+                                  dateTime={a.createdAt}
+                                  title={whenFull}
+                                >
+                                  {formatRelativeTimeId(a.createdAt)}
+                                </time>
+                              </div>
+                              <p className="text-muted-foreground mt-2 text-[10px]">
                                 <span className="font-medium text-foreground/90">
                                   {a.userName}
                                 </span>
-                                {" · "}
-                                {new Date(a.createdAt).toLocaleString("id-ID")}
+                                <span className="mx-1">·</span>
+                                <span title={whenFull}>{whenFull}</span>
                               </p>
+                              {contentPreview ? (
+                                <p className="border-border bg-background/70 text-muted-foreground mt-2 line-clamp-3 rounded-md border px-2.5 py-2 text-[11px] leading-relaxed">
+                                  {contentPreview}
+                                </p>
+                              ) : null}
                               <AuditDiffPanel diff={a.diff} />
                             </div>
                           );
