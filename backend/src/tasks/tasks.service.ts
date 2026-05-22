@@ -15,7 +15,10 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
 import { TaskStatusLogStatus } from '../common/prisma-enums';
-import { NotificationService } from '../common/services/notification.service';
+import {
+  NotificationRow,
+  NotificationService,
+} from '../common/services/notification.service';
 import {
   assertProjectAccess,
   resolveEffectiveRole,
@@ -153,6 +156,86 @@ export class TasksService {
 
   private actor(s: { id: string; name: string }) {
     return { id: s.id, name: s.name };
+  }
+
+  private taskStatusLabel(status: string): string {
+    const labels: Record<string, string> = {
+      backlog: 'Backlog',
+      todo: 'To Do',
+      in_progress: 'In Progress',
+      awaiting_approval: 'Awaiting Approval',
+      on_check: 'On Check',
+      need_revision: 'Need Revision',
+      completed: 'Completed',
+      on_hold: 'On Hold',
+      cancelled: 'Cancelled',
+      in_review: 'Awaiting Approval',
+      review: 'Awaiting Approval',
+      done: 'Completed',
+    };
+    return labels[status] ?? status;
+  }
+
+  private formatNotificationDueDate(date: Date | null): string {
+    if (!date) return '—';
+    return date.toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  }
+
+  private async resolveNotificationContext(
+    tx: Prisma.TransactionClient,
+    session: { id: string; name: string },
+    projectId: string,
+  ): Promise<{ actorAvatar: string | null; projectName: string | null }> {
+    const [actorUser, project] = await Promise.all([
+      tx.user.findUnique({ where: { id: session.id }, select: { image: true } }),
+      tx.project.findUnique({ where: { id: projectId }, select: { name: true } }),
+    ]);
+    return {
+      actorAvatar: actorUser?.image ?? null,
+      projectName: project?.name ?? null,
+    };
+  }
+
+  private async filterRecipientsByProjectMember(
+    tx: Prisma.TransactionClient,
+    projectId: string,
+    candidateUserIds: string[],
+    excludeUserId: string,
+  ): Promise<string[]> {
+    const unique = [
+      ...new Set(candidateUserIds.filter((id) => id && id !== excludeUserId)),
+    ];
+    if (!unique.length) return [];
+    const members = await tx.projectMember.findMany({
+      where: {
+        projectId,
+        userId: { in: unique, not: excludeUserId },
+      },
+      select: { userId: true },
+    });
+    return members.map((m) => m.userId);
+  }
+
+  private taskNotificationBase(
+    session: { id: string; name: string },
+    actorAvatar: string | null,
+    task: { id: string; title: string; projectId: string },
+    projectName: string | null,
+  ) {
+    return {
+      actorId: session.id,
+      actorName: session.name,
+      actorAvatar,
+      entityType: 'task' as const,
+      entityId: task.id,
+      entityName: task.title,
+      projectId: task.projectId,
+      projectName,
+    };
   }
 
   /** Ringkas teks untuk `ActivityLog.entityName` dan snapshot audit (satu baris). */
@@ -1162,6 +1245,7 @@ export class TasksService {
         storyPoints: true,
         clientUserId: true,
         pmReporterId: true,
+        reporterId: true,
         assignees: { select: { userId: true } },
         dependsOn: {
           where: { deletedAt: null, dependsOn: { deletedAt: null } },
@@ -1427,6 +1511,94 @@ export class TasksService {
           ? (changedFields as unknown as Prisma.InputJsonValue)
           : undefined,
       });
+
+      const { actorAvatar, projectName } = await this.resolveNotificationContext(
+        tx,
+        session,
+        t.projectId,
+      );
+      const notifBase = this.taskNotificationBase(
+        session,
+        actorAvatar,
+        t,
+        projectName,
+      );
+      const notificationRows: NotificationRow[] = [];
+
+      if (dto.assigneeIds !== undefined) {
+        const beforeIds = existing.assignees.map((x) => x.userId);
+        if (sortedIds(beforeIds) !== sortedIds(dto.assigneeIds)) {
+          const beforeSet = new Set(beforeIds);
+          const newlyAssigned = dto.assigneeIds.filter(
+            (uid) => !beforeSet.has(uid),
+          );
+          const recipients = await this.filterRecipientsByProjectMember(
+            tx,
+            t.projectId,
+            newlyAssigned,
+            session.id,
+          );
+          for (const userId of recipients) {
+            notificationRows.push({
+              ...notifBase,
+              userId,
+              action: 'assigned',
+              message: `${session.name} menugaskan task "${t.title}" kepada Anda`,
+            });
+          }
+        }
+      }
+
+      if (dto.status !== undefined && dto.status !== existing.status) {
+        const assigneeIds =
+          dto.assigneeIds !== undefined
+            ? dto.assigneeIds
+            : existing.assignees.map((x) => x.userId);
+        const recipients = await this.filterRecipientsByProjectMember(
+          tx,
+          t.projectId,
+          [...assigneeIds, existing.reporterId],
+          session.id,
+        );
+        const statusLabel = this.taskStatusLabel(dto.status);
+        for (const userId of recipients) {
+          notificationRows.push({
+            ...notifBase,
+            userId,
+            action: 'status_changed',
+            message: `${session.name} mengubah status "${t.title}" menjadi ${statusLabel}`,
+          });
+        }
+      }
+
+      if (dto.dueDate !== undefined) {
+        const after = dto.dueDate ? new Date(dto.dueDate) : null;
+        const bMs = existing.dueDate ? existing.dueDate.getTime() : null;
+        const aMs = after ? after.getTime() : null;
+        if (bMs !== aMs) {
+          const assigneeIds =
+            dto.assigneeIds !== undefined
+              ? dto.assigneeIds
+              : existing.assignees.map((x) => x.userId);
+          const recipients = await this.filterRecipientsByProjectMember(
+            tx,
+            t.projectId,
+            assigneeIds,
+            session.id,
+          );
+          const dateLabel = this.formatNotificationDueDate(after);
+          for (const userId of recipients) {
+            notificationRows.push({
+              ...notifBase,
+              userId,
+              action: 'due_date_changed',
+              message: `${session.name} mengubah due date "${t.title}" menjadi ${dateLabel}`,
+            });
+          }
+        }
+      }
+
+      await this.notifications.createMany(tx, notificationRows);
       await recalcProjectProgress(tx, t.projectId);
       return t;
     });
@@ -1685,6 +1857,19 @@ export class TasksService {
           ? '(hanya lampiran)'
           : '(tanpa teks)';
 
+    const taskMeta = await this.prisma.task.findUnique({
+      where: { id: t.id },
+      select: {
+        id: true,
+        title: true,
+        projectId: true,
+        reporterId: true,
+        assignees: { select: { userId: true } },
+        project: { select: { name: true } },
+      },
+    });
+    if (!taskMeta) throw new NotFoundException();
+
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.taskComment.create({
         data: {
@@ -1733,6 +1918,43 @@ export class TasksService {
         actor: this.actor(session),
         metadata: { commentId: created.id, attachmentCount: attIn.length },
       });
+
+      const commentAuthors = await tx.taskComment.findMany({
+        where: { taskId: t.id, deletedAt: null },
+        select: { authorId: true },
+        distinct: ['authorId'],
+      });
+      const recipients = await this.filterRecipientsByProjectMember(
+        tx,
+        taskMeta.projectId,
+        [
+          taskMeta.reporterId,
+          ...taskMeta.assignees.map((a) => a.userId),
+          ...commentAuthors.map((c) => c.authorId),
+        ],
+        session.id,
+      );
+      const { actorAvatar } = await this.resolveNotificationContext(
+        tx,
+        session,
+        taskMeta.projectId,
+      );
+      await this.notifications.createMany(
+        tx,
+        recipients.map((userId) => ({
+          userId,
+          actorId: session.id,
+          actorName: session.name,
+          actorAvatar,
+          entityType: 'task',
+          entityId: taskMeta.id,
+          entityName: taskMeta.title,
+          action: 'comment_created',
+          message: `${session.name} menambahkan komentar di task "${taskMeta.title}"`,
+          projectId: taskMeta.projectId,
+          projectName: taskMeta.project.name,
+        })),
+      );
 
       return created;
     });
