@@ -18,6 +18,11 @@ import { BoardTaskListView } from "@/components/features/board/BoardTaskListView
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
 import { type ListSortKey, type StalePreset } from "@/components/features/board/board-task-utils";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
+import { useTaskStatusUpdate } from "@/hooks/use-task-status-update";
+import {
+  isParkingLotBoardStatus,
+  ParkingLotReasonModal,
+} from "@/components/features/tasks/ParkingLotReasonModal";
 import { Button } from "@/components/ui/button";
 import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import {
@@ -510,19 +515,14 @@ export function BoardPageClient() {
   const loadingBoard =
     boardView === "board" ? kanbanBoard.isInitialLoading : listQ.isPending;
 
-  const mutate = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      await api.patch(`/api/tasks/${id}`, { status });
-    },
-    onError: () => {
-      toast.error("Could not update status");
-    },
-    onSuccess: () => {
-      toast.success("Status updated");
-    },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
-    },
+  const {
+    requestStatusChange,
+    confirmParkingLotMove,
+    cancelParkingLotMove,
+    pendingMove,
+    isPending: statusUpdatePending,
+  } = useTaskStatusUpdate({
+    invalidateQueryKeys: [["tasks", projectId]],
   });
 
   function openNewTask() {
@@ -907,7 +907,7 @@ export function BoardPageClient() {
             columnTotals={kanbanBoard.columnTotals}
             columnInfinite={kanbanBoard.columnInfinite}
             onMove={(taskId, newStatus) =>
-              mutate.mutate({ id: taskId, status: newStatus })
+              requestStatusChange(taskId, newStatus)
             }
           />
         </div>
@@ -948,6 +948,18 @@ export function BoardPageClient() {
         targetLabel={transferTargetLabel}
         pending={transferMut.isPending}
         onConfirm={runTransfer}
+      />
+
+      <ParkingLotReasonModal
+        open={pendingMove != null}
+        targetStatus={
+          pendingMove && isParkingLotBoardStatus(pendingMove.status)
+            ? pendingMove.status
+            : null
+        }
+        onConfirm={confirmParkingLotMove}
+        onCancel={cancelParkingLotMove}
+        isPending={statusUpdatePending}
       />
     </div>
   );

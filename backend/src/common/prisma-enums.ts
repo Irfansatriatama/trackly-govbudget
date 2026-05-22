@@ -68,3 +68,11 @@ export const BudgetApprovalDecision = {
 
 export type BudgetApprovalDecision =
   (typeof BudgetApprovalDecision)[keyof typeof BudgetApprovalDecision];
+
+export const TaskStatusLogStatus = {
+  ON_HOLD: 'ON_HOLD',
+  CANCELLED: 'CANCELLED',
+} as const;
+
+export type TaskStatusLogStatus =
+  (typeof TaskStatusLogStatus)[keyof typeof TaskStatusLogStatus];

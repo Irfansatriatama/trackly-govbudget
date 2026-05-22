@@ -14,6 +14,7 @@ import {
 } from '../common/list-pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { TaskStatusLogStatus } from '../common/prisma-enums';
 import { NotificationService } from '../common/services/notification.service';
 import {
   assertProjectAccess,
@@ -39,6 +40,7 @@ import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
 import { PatchTaskAttachmentDto } from './dto/attachment.dto';
 import {
+  isParkingLotKanbanColumn,
   parseKanbanColumnKey,
   prismaWhereStatusMatchesKanbanColumn,
   taskStatusToKanbanColumn,
@@ -1088,6 +1090,18 @@ export class TasksService {
             },
           },
         },
+        statusLogs: {
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            status: true,
+            reason: true,
+            createdAt: true,
+            createdBy: {
+              select: { id: true, name: true, image: true },
+            },
+          },
+        },
       },
     });
     if (!t) throw new NotFoundException();
@@ -1196,6 +1210,18 @@ export class TasksService {
         }
       }
     }
+    if (dto.status !== undefined) {
+      const newCol = taskStatusToKanbanColumn(dto.status);
+      const oldCol = taskStatusToKanbanColumn(existing.status);
+      if (isParkingLotKanbanColumn(newCol) && oldCol !== newCol) {
+        const reason = dto.reason?.trim();
+        if (!reason) {
+          throw new BadRequestException(
+            'Alasan wajib diisi saat memindahkan task ke On Hold atau Cancelled.',
+          );
+        }
+      }
+    }
     return this.prisma.$transaction(async (tx) => {
       if (dto.assigneeIds !== undefined) {
         await this.assertAssigneesInProject(
@@ -1246,6 +1272,23 @@ export class TasksService {
         },
         select: { id: true, title: true, projectId: true, status: true },
       });
+      if (dto.status !== undefined && dto.status !== existing.status) {
+        const newCol = taskStatusToKanbanColumn(dto.status);
+        const oldCol = taskStatusToKanbanColumn(existing.status);
+        if (isParkingLotKanbanColumn(newCol) && oldCol !== newCol) {
+          await tx.taskStatusLog.create({
+            data: {
+              taskId: internalTaskId,
+              status:
+                newCol === 'on_hold'
+                  ? TaskStatusLogStatus.ON_HOLD
+                  : TaskStatusLogStatus.CANCELLED,
+              reason: dto.reason!.trim(),
+              createdById: session.id,
+            },
+          });
+        }
+      }
       const normTagKey = (tags: string[] | null | undefined) =>
         [...(tags ?? [])]
           .map((x) => x.trim())

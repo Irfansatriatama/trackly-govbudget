@@ -317,6 +317,7 @@ export function ProjectReportsPageClient() {
       const res = await api.get<{
         byStatus: { status: string; _count: { id: number } }[];
         byPriority: { priority: string | null; _count: { id: number } }[];
+        allTotal?: number;
       }>("/api/reports/progress", { params: { projectId } });
       return res.data;
     },
@@ -383,7 +384,9 @@ export function ProjectReportsPageClient() {
     return map;
   }, [progressQ.data]);
 
-  const totalTasks = Object.values(statusCounts).reduce((a, b) => a + b, 0);
+  const totalTasks =
+    progressQ.data?.allTotal ??
+    Object.values(statusCounts).reduce((a, b) => a + b, 0);
 
   const backlogCount = (statusCounts["backlog"] ?? 0) + (statusCounts["todo"] ?? 0);
   const inProgressCount = statusCounts["in_progress"] ?? 0;

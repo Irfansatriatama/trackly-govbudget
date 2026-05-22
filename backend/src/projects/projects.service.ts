@@ -164,8 +164,23 @@ export class ProjectsService {
     const ids = rows.map((r) => r.id);
     const stats = await taskCountsByProjectId(this.prisma, ids);
     return rows.map((r) => {
-      const t = stats.get(r.id) ?? { taskDone: 0, taskTotal: 0 };
-      return { ...r, taskDone: t.taskDone, taskTotal: t.taskTotal };
+      const t = stats.get(r.id) ?? {
+        pipelineTotal: 0,
+        pipelineCompleted: 0,
+        allTotal: 0,
+        taskDone: 0,
+        taskTotal: 0,
+        statusBreakdown: {},
+      };
+      return {
+        ...r,
+        pipelineTotal: t.pipelineTotal,
+        pipelineCompleted: t.pipelineCompleted,
+        allTotal: t.allTotal,
+        statusBreakdown: t.statusBreakdown,
+        taskDone: t.taskDone,
+        taskTotal: t.taskTotal,
+      };
     });
   }
 
@@ -239,8 +254,23 @@ export class ProjectsService {
     const ids = rows.map((r) => r.id);
     const stats = await taskCountsByProjectId(this.prisma, ids);
     const data = rows.map((r) => {
-      const t = stats.get(r.id) ?? { taskDone: 0, taskTotal: 0 };
-      return { ...r, taskDone: t.taskDone, taskTotal: t.taskTotal };
+      const t = stats.get(r.id) ?? {
+        pipelineTotal: 0,
+        pipelineCompleted: 0,
+        allTotal: 0,
+        taskDone: 0,
+        taskTotal: 0,
+        statusBreakdown: {},
+      };
+      return {
+        ...r,
+        pipelineTotal: t.pipelineTotal,
+        pipelineCompleted: t.pipelineCompleted,
+        allTotal: t.allTotal,
+        statusBreakdown: t.statusBreakdown,
+        taskDone: t.taskDone,
+        taskTotal: t.taskTotal,
+      };
     });
     return { data, meta: buildListMeta(total, page, take) };
   }
@@ -341,23 +371,31 @@ export class ProjectsService {
       },
     });
     if (!p) throw new NotFoundException();
-    const [taskDone, taskTotal, maintenanceOpen] = await this.prisma.$transaction([
-      this.prisma.task.count({
-        where: {
-          projectId: id,
-          deletedAt: null,
-          OR: [{ status: 'done' }, { status: 'completed' }],
-        },
-      }),
-      this.prisma.task.count({ where: { projectId: id, deletedAt: null } }),
-      this.prisma.maintenance.count({
-        where: {
-          projectId: id,
-          status: { notIn: ['completed', 'canceled'] },
-        },
-      }),
-    ]);
-    return { ...p, taskDone, taskTotal, maintenanceOpen };
+    const counts =
+      (await taskCountsByProjectId(this.prisma, [id])).get(id) ?? {
+        pipelineTotal: 0,
+        pipelineCompleted: 0,
+        allTotal: 0,
+        taskDone: 0,
+        taskTotal: 0,
+        statusBreakdown: {},
+      };
+    const maintenanceOpen = await this.prisma.maintenance.count({
+      where: {
+        projectId: id,
+        status: { notIn: ['completed', 'canceled'] },
+      },
+    });
+    return {
+      ...p,
+      pipelineTotal: counts.pipelineTotal,
+      pipelineCompleted: counts.pipelineCompleted,
+      allTotal: counts.allTotal,
+      statusBreakdown: counts.statusBreakdown,
+      taskDone: counts.taskDone,
+      taskTotal: counts.taskTotal,
+      maintenanceOpen,
+    };
   }
 
   async update(

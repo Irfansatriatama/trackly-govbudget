@@ -51,6 +51,7 @@ model User {
   taskAssignments       TaskAssignee[]
   reportedTasks         Task[]             @relation("TaskReporter")
   tasksTransferred      Task[]             @relation("TaskTransferredBy")
+  taskStatusLogs        TaskStatusLog[]
   maintenancePics       MaintenancePicDev[]
   maintenanceAssigned   Maintenance[]      @relation("MaintenanceAssignee")
   meetingAttendances    MeetingAttendee[]
@@ -293,6 +294,7 @@ model Task {
   checklistItems    TaskChecklistItem[]
   dependsOn    TaskDependency[] @relation("TaskDependant")
   dependedOnBy TaskDependency[] @relation("TaskDependency")
+  statusLogs   TaskStatusLog[]
 
   @@index([projectId])
   @@index([projectId, deletedAt])
@@ -317,6 +319,24 @@ model TaskAssignee {
 
   @@id([taskId, userId])
   @@index([userId])
+}
+
+/// Riwayat pemindahan task ke Parking Lot (On Hold / Cancelled) beserta alasan.
+model TaskStatusLog {
+  id          String   @id @default(cuid())
+  taskId      String
+  /// ON_HOLD | CANCELLED — lihat TaskStatusLogStatus di prisma-enums.ts
+  status      String
+  reason      String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  task      Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([taskId, createdAt])
+  @@index([createdById])
 }
 
 model TaskAttachment {

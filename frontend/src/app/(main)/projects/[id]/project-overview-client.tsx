@@ -5,7 +5,10 @@ import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
-import { projectDisplayProgressPercent } from "@/lib/project-progress-display";
+import {
+  projectDisplayProgressPercent,
+  projectPipelineCounts,
+} from "@/lib/project-progress-display";
 import { useProjectDetail } from "./project-detail-context";
 
 function fmtDate(v: string | null) {
@@ -38,9 +41,11 @@ function websiteHref(url: string | null | undefined): string | null {
 export function ProjectOverviewClient() {
   const { project, userRole } = useProjectDetail();
 
+  const pipeline = projectPipelineCounts(project);
+
   const openTasks = useMemo(
-    () => Math.max(0, project.taskTotal - project.taskDone),
-    [project.taskTotal, project.taskDone],
+    () => Math.max(0, pipeline.total - pipeline.completed),
+    [pipeline.total, pipeline.completed],
   );
 
   const progressPct = projectDisplayProgressPercent(project);
@@ -83,7 +88,7 @@ export function ProjectOverviewClient() {
         <StatCard label="Progress" value={`${progressPct}%`} accent="bg-sky-50" />
         <StatCard
           label="Tasks done"
-          value={`${project.taskDone} / ${project.taskTotal}`}
+          value={`${pipeline.completed} / ${pipeline.total}`}
           accent="bg-emerald-50"
         />
         <StatCard
@@ -110,8 +115,8 @@ export function ProjectOverviewClient() {
               />
             </div>
             <p className="mt-2 text-xs text-zinc-600">
-              Persentase dari task selesai (done/completed) dibagi total task;
-              bila belum ada task, memakai nilai progress tersimpan di proyek.
+              Persentase task pipeline selesai (completed) dari total task
+              Run-in Pipeline; task On Hold / Cancelled tidak dihitung.
             </p>
           </section>
 

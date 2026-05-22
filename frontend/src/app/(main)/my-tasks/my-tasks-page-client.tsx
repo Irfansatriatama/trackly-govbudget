@@ -15,6 +15,10 @@ import {
 import { useMyTasksBoardKanbanInfinite } from "@/components/features/board/use-kanban-board-infinite";
 import { BoardTaskListView } from "@/components/features/board/BoardTaskListView";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
+import {
+  isParkingLotBoardStatus,
+  ParkingLotReasonModal,
+} from "@/components/features/tasks/ParkingLotReasonModal";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
 import { type ListSortKey, type StalePreset } from "@/components/features/board/board-task-utils";
 import { Button } from "@/components/ui/button";
@@ -143,6 +147,10 @@ export function MyTasksPageClient() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
+  const [pendingParkingMove, setPendingParkingMove] = useState<{
+    taskId: string;
+    status: string;
+  } | null>(null);
 
   const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
   const [assigneePickerQuery, setAssigneePickerQuery] = useState("");
@@ -399,8 +407,19 @@ export function MyTasksPageClient() {
   }
 
   const mutate = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      await api.patch(`/api/tasks/${id}`, { status });
+    mutationFn: async ({
+      id,
+      status,
+      reason,
+    }: {
+      id: string;
+      status: string;
+      reason?: string;
+    }) => {
+      await api.patch(`/api/tasks/${id}`, {
+        status,
+        ...(reason ? { reason } : {}),
+      });
     },
     onMutate: async ({ id, status }) => {
       await qc.cancelQueries({ queryKey: ["tasks", "my"] });
@@ -418,9 +437,12 @@ export function MyTasksPageClient() {
             : old,
       );
     },
-    onError: () => {
+    onError: (err: unknown) => {
       void qc.invalidateQueries({ queryKey: ["tasks", "my"] });
-      toast.error("Could not update status");
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message ?? "Could not update status";
+      toast.error(msg);
     },
     onSuccess: () => {
       toast.success("Status updated");
@@ -430,6 +452,26 @@ export function MyTasksPageClient() {
       void qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
+
+  function requestBoardStatusChange(taskId: string, newStatus: string) {
+    if (isParkingLotBoardStatus(newStatus)) {
+      setPendingParkingMove({ taskId, status: newStatus });
+      return;
+    }
+    mutate.mutate({ id: taskId, status: newStatus });
+  }
+
+  function confirmParkingLotMove(reason: string) {
+    if (!pendingParkingMove) return;
+    mutate.mutate(
+      {
+        id: pendingParkingMove.taskId,
+        status: pendingParkingMove.status,
+        reason,
+      },
+      { onSettled: () => setPendingParkingMove(null) },
+    );
+  }
 
   function taskRowByBoardKey(
     key: string,
@@ -856,6 +898,21 @@ export function MyTasksPageClient() {
         />
       ) : null}
 
+      <ParkingLotReasonModal
+        open={pendingParkingMove != null}
+        targetStatus={
+          pendingParkingMove &&
+          isParkingLotBoardStatus(pendingParkingMove.status)
+            ? pendingParkingMove.status
+            : null
+        }
+        onConfirm={confirmParkingLotMove}
+        onCancel={() => {
+          if (!mutate.isPending) setPendingParkingMove(null);
+        }}
+        isPending={mutate.isPending}
+      />
+
       {tasksPending ? (
         <Skeleton className="h-[420px] w-full rounded-lg" />
       ) : boardView === "list" ? (
@@ -907,7 +964,7 @@ export function MyTasksPageClient() {
             columnTotals={myKanbanBoard.columnTotals}
             columnInfinite={myKanbanBoard.columnInfinite}
             onMove={(taskId, newStatus) =>
-              mutate.mutate({ id: taskId, status: newStatus })
+              requestBoardStatusChange(taskId, newStatus)
             }
           />
         </div>

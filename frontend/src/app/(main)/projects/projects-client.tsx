@@ -58,7 +58,10 @@ import {
   bannerImageCssUrl,
   projectBannerSurfaceStyle,
 } from "@/lib/project-banner";
-import { projectDisplayProgressPercent } from "@/lib/project-progress-display";
+import {
+  projectDisplayProgressPercent,
+  projectPipelineCounts,
+} from "@/lib/project-progress-display";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -76,6 +79,9 @@ export type ProjectCard = {
   progress: number | null;
   taskDone?: number;
   taskTotal?: number;
+  pipelineCompleted?: number;
+  pipelineTotal?: number;
+  allTotal?: number;
   coverColor: string | null;
   coverImageUrl?: string | null;
   tags: string[];

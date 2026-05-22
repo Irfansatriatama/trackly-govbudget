@@ -19,7 +19,7 @@ import {
   History,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { projectDisplayProgressPercent } from "@/lib/project-progress-display";
+import { projectDisplayProgressPercent, projectPipelineCounts } from "@/lib/project-progress-display";
 import {
   bannerImageCssUrl,
   projectBannerSurfaceStyle,
@@ -204,6 +204,7 @@ export function ProjectDetailShell({ children }: { children: React.ReactNode }) 
   const bannerColor = project.coverColor?.trim() || DEFAULT_BANNER;
   const overdue = projectIsOverdue(project);
   const progress = projectDisplayProgressPercent(project);
+  const pipeline = projectPipelineCounts(project);
   const priClass = priorityBannerBadgeClass(project.priority);
   const imgCss = bannerImageCssUrl(project.coverImageUrl);
   const bannerSurfaceStyle = projectBannerSurfaceStyle(
@@ -364,11 +365,11 @@ export function ProjectDetailShell({ children }: { children: React.ReactNode }) 
                     </div>
                     <p className="text-xs text-white/65">
                       <span className="tabular-nums text-white/90">
-                        {project.taskDone}
+                        {pipeline.completed}
                       </span>
                       {" / "}
-                      <span className="tabular-nums">{project.taskTotal}</span>
-                      <span className="text-white/55"> selesai</span>
+                      <span className="tabular-nums">{pipeline.total}</span>
+                      <span className="text-white/55"> selesai (pipeline)</span>
                     </p>
                   </div>
 

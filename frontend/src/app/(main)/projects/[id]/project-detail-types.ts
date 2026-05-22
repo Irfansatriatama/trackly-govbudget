@@ -37,5 +37,9 @@ export type ProjectDetailPayload = {
   }[];
   taskDone: number;
   taskTotal: number;
+  pipelineCompleted?: number;
+  pipelineTotal?: number;
+  allTotal?: number;
+  statusBreakdown?: Record<string, number>;
   maintenanceOpen: number;
 };

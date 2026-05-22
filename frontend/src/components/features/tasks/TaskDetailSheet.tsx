@@ -75,6 +75,10 @@ import {
   canRunFullTaskListOpsInProject,
 } from "@/lib/project-detail-permissions";
 import { TaskTransferConfirmDialog } from "@/components/features/tasks/TaskTransferModals";
+import {
+  isParkingLotBoardStatus,
+  ParkingLotReasonModal,
+} from "@/components/features/tasks/ParkingLotReasonModal";
 import type {
   TransferTargetProject,
   TransferTasksResponse,
@@ -146,6 +150,13 @@ export type TaskDetailPayload = {
     id: string;
     type: string;
     dependsOn: { id: string; title: string; status: string };
+  }[];
+  statusLogs?: {
+    id: string;
+    status: string;
+    reason: string;
+    createdAt: string;
+    createdBy: { id: string; name: string; image: string | null };
   }[];
 };
 
@@ -220,6 +231,13 @@ const STATUS_LABEL_MAP: Record<string, string> = {
   need_revision: "Need Revision",
   completed: "Completed",
   done: "Done",
+  on_hold: "On Hold",
+  cancelled: "Cancelled",
+};
+
+const STATUS_LOG_LABELS: Record<string, string> = {
+  ON_HOLD: "On Hold",
+  CANCELLED: "Cancelled",
   on_hold: "On Hold",
   cancelled: "Cancelled",
 };
@@ -411,6 +429,9 @@ export function TaskDetailSheet({
   const [transferTargetId, setTransferTargetId] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentText, setEditingCommentText] = useState("");
+  const [pendingParkingStatus, setPendingParkingStatus] = useState<
+    "on_hold" | "cancelled" | null
+  >(null);
 
   const MAX_COMMENT_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -518,9 +539,18 @@ export function TaskDetailSheet({
   }
 
   const updateStatus = useMutation({
-    mutationFn: async (newStatus: string) => {
+    mutationFn: async ({
+      newStatus,
+      reason,
+    }: {
+      newStatus: string;
+      reason?: string;
+    }) => {
       if (!rowId) return;
-      await api.patch(`/api/tasks/${rowId}`, { status: newStatus });
+      await api.patch(`/api/tasks/${rowId}`, {
+        status: newStatus,
+        ...(reason ? { reason } : {}),
+      });
     },
     onSuccess: () => {
       invalidateTask();
@@ -531,6 +561,22 @@ export function TaskDetailSheet({
       toast.error(msg);
     },
   });
+
+  function requestStatusChange(newStatus: string) {
+    if (isParkingLotBoardStatus(newStatus)) {
+      setPendingParkingStatus(newStatus);
+      return;
+    }
+    updateStatus.mutate({ newStatus });
+  }
+
+  function confirmParkingLotMove(reason: string) {
+    if (!pendingParkingStatus) return;
+    updateStatus.mutate(
+      { newStatus: pendingParkingStatus, reason },
+      { onSettled: () => setPendingParkingStatus(null) },
+    );
+  }
 
   const addComment = useMutation({
     mutationFn: async () => {
@@ -1309,7 +1355,7 @@ export function TaskDetailSheet({
                         value={boardColumn}
                         onValueChange={(v) => {
                           if (v == null || v === boardColumn) return;
-                          updateStatus.mutate(v);
+                          requestStatusChange(v);
                         }}
                         items={TASK_BOARD_COLUMN_SELECT_ITEMS}
                       >
@@ -1367,26 +1413,26 @@ export function TaskDetailSheet({
                       size="sm"
                       className="h-7 gap-1 px-3 text-xs"
                       disabled={updateStatus.isPending || blockedDeps.length > 0}
-                      onClick={() => updateStatus.mutate(nextStatus.value)}
+                      onClick={() => requestStatusChange(nextStatus.value)}
                     >
                       <CheckCircle2 className="size-3" />
                       Mark as {nextStatus.label}
                     </Button>
                   )}
                   {!["on_hold", "cancelled", "completed"].includes(boardColumn ?? "") && (
-                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-orange-600 hover:border-orange-200 hover:bg-orange-50" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("on_hold")}>
+                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-orange-600 hover:border-orange-200 hover:bg-orange-50" disabled={updateStatus.isPending} onClick={() => requestStatusChange("on_hold")}>
                       <PauseCircle className="size-3" />
                       On Hold
                     </Button>
                   )}
                   {!["cancelled", "completed"].includes(boardColumn ?? "") && (
-                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-red-600 hover:border-red-200 hover:bg-red-50" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("cancelled")}>
+                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs text-red-600 hover:border-red-200 hover:bg-red-50" disabled={updateStatus.isPending} onClick={() => requestStatusChange("cancelled")}>
                       <XCircle className="size-3" />
                       Cancel
                     </Button>
                   )}
                   {isParked && (
-                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("backlog")}>
+                    <Button variant="outline" size="sm" className="h-7 gap-1 px-2.5 text-xs" disabled={updateStatus.isPending} onClick={() => requestStatusChange("backlog")}>
                       <RotateCcw className="size-3" />
                       Reopen
                     </Button>
@@ -1908,6 +1954,56 @@ export function TaskDetailSheet({
                     </>
                   )}
                 </div>
+
+                {/* Parking Lot status history */}
+                {(t.statusLogs?.length ?? 0) > 0 ? (
+                  <div>
+                    <div className="mb-3 flex items-center gap-1.5">
+                      <History className="size-3.5 text-zinc-400" />
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                        Riwayat Parking Lot
+                      </p>
+                    </div>
+                    <div className="max-h-52 overflow-y-auto rounded-lg border border-zinc-100 bg-zinc-50/50 px-4 py-3">
+                      <div className="relative space-y-3 pl-4 before:absolute before:left-1.5 before:top-0 before:h-full before:w-px before:bg-zinc-200">
+                        {(t.statusLogs ?? []).map((log) => {
+                          const isHold =
+                            log.status === "ON_HOLD" || log.status === "on_hold";
+                          return (
+                            <div key={log.id} className="relative">
+                              <div
+                                className={cn(
+                                  "absolute -left-[11px] top-1.5 size-2 rounded-full ring-2 ring-zinc-50",
+                                  isHold ? "bg-orange-400" : "bg-red-400",
+                                )}
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge
+                                  variant="secondary"
+                                  className={cn(
+                                    "text-[10px] font-semibold",
+                                    isHold
+                                      ? "bg-orange-100 text-orange-700"
+                                      : "bg-red-100 text-red-700",
+                                  )}
+                                >
+                                  {STATUS_LOG_LABELS[log.status] ?? log.status}
+                                </Badge>
+                                <span className="text-[11px] text-zinc-500">
+                                  {log.createdBy.name}
+                                </span>
+                                <span className="text-[11px] text-zinc-400">
+                                  {format(new Date(log.createdAt), "PPp")}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-sm text-zinc-700">{log.reason}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
 
                 {/* Activity Log */}
                 {canViewTaskActivity ? (
@@ -2438,6 +2534,15 @@ export function TaskDetailSheet({
       onConfirm={() => {
         if (transferTargetId) transferTask.mutate(transferTargetId);
       }}
+    />
+    <ParkingLotReasonModal
+      open={pendingParkingStatus != null}
+      targetStatus={pendingParkingStatus}
+      onConfirm={confirmParkingLotMove}
+      onCancel={() => {
+        if (!updateStatus.isPending) setPendingParkingStatus(null);
+      }}
+      isPending={updateStatus.isPending}
     />
     </>
   );

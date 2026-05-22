@@ -366,7 +366,11 @@ export class ReportsService {
         orderBy: { priority: 'asc' },
       }),
     ]);
-    return { byStatus, byPriority };
+    const allTotal = byStatus.reduce((sum, row) => {
+      const c = row._count as { id?: number };
+      return sum + (c?.id ?? 0);
+    }, 0);
+    return { byStatus, byPriority, allTotal };
   }
 
   async workload(userId: string, role: string, projectId: string) {

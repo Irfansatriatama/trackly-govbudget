@@ -83,3 +83,10 @@ export function parseKanbanColumnKey(raw: string | undefined): string | null {
   if (!c || !ALLOWED.has(c)) return null;
   return c;
 }
+
+const PARKING_LOT_COLUMNS = new Set(['on_hold', 'cancelled']);
+
+/** Parking lot = On Hold atau Cancelled (tidak masuk progress bar pipeline). */
+export function isParkingLotKanbanColumn(column: string): boolean {
+  return PARKING_LOT_COLUMNS.has(column);
+}
