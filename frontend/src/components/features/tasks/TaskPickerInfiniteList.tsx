@@ -3,15 +3,13 @@
 import { useEffect, useRef } from "react";
 import type { UseInfiniteQueryResult, InfiniteData } from "@tanstack/react-query";
 import { Checkbox } from "@/components/ui/checkbox";
-import type { TaskPickRow } from "@/lib/hooks/use-task-picker-infinite";
-
-type TaskPickPage = {
-  data: TaskPickRow[];
-  meta: { total: number; page: number; take: number; pages: number };
-};
+import type {
+  TaskPickPageResponse,
+  TaskPickRow,
+} from "@/lib/hooks/use-task-picker-infinite";
 
 type Props = {
-  query: UseInfiniteQueryResult<InfiniteData<TaskPickPage, number>, Error>;
+  query: UseInfiniteQueryResult<InfiniteData<TaskPickPageResponse, number>, Error>;
   tasks: TaskPickRow[];
   getLabel: (t: TaskPickRow) => string;
   isSelected: (id: string) => boolean;

@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  type InfiniteData,
+  type UseInfiniteQueryResult,
+} from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 
 export const TASK_PICKER_PAGE_SIZE = 10;
@@ -13,7 +17,7 @@ export type TaskPickRow = {
   project?: { code: string };
 };
 
-type TaskPickPageResponse = {
+export type TaskPickPageResponse = {
   data: TaskPickRow[];
   meta: { total: number; page: number; take: number; pages: number };
 };
@@ -31,11 +35,18 @@ export function useTaskPickerInfinite(opts: {
   projectId: string;
   search: string;
   enabled: boolean;
-}) {
+}): UseInfiniteQueryResult<
+  InfiniteData<TaskPickPageResponse, number>,
+  Error
+> {
   const { projectId, search, enabled } = opts;
   const debouncedSearch = useDebouncedValue(search, 300);
 
-  return useInfiniteQuery({
+  return useInfiniteQuery<
+    TaskPickPageResponse,
+    Error,
+    InfiniteData<TaskPickPageResponse, number>
+  >({
     queryKey: ["tasks", projectId, "pick", "paged", debouncedSearch],
     queryFn: async ({ pageParam }) => {
       const q = debouncedSearch.trim();
