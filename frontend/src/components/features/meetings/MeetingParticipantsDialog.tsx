@@ -266,24 +266,22 @@ function MeetingParticipantsSession({
             <DialogTitle className="text-lg leading-snug">
               Peserta rapat
             </DialogTitle>
-            <DialogDescription asChild>
-              <div className="space-y-1 text-sm text-zinc-600">
-                <p className="line-clamp-2 font-medium text-zinc-800">
-                  {localMeeting.title}
-                </p>
-                <p className="tabular-nums text-zinc-500">
-                  Total peserta rapat:{" "}
-                  <span className="font-semibold text-zinc-800">
-                    {totalCount}
+            <DialogDescription className="space-y-1 text-sm text-zinc-600">
+              <span className="block line-clamp-2 font-medium text-zinc-800">
+                {localMeeting.title}
+              </span>
+              <span className="block tabular-nums text-zinc-500">
+                Total peserta rapat:{" "}
+                <span className="font-semibold text-zinc-800">
+                  {totalCount}
+                </span>
+                {shownCount !== totalCount ? (
+                  <span className="text-zinc-400">
+                    {" "}
+                    · menampilkan {shownCount} sesuai pencarian/filter
                   </span>
-                  {shownCount !== totalCount ? (
-                    <span className="text-zinc-400">
-                      {" "}
-                      · menampilkan {shownCount} sesuai pencarian/filter
-                    </span>
-                  ) : null}
-                </p>
-              </div>
+                ) : null}
+              </span>
             </DialogDescription>
           </DialogHeader>
 
