@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Query,
+} from '@nestjs/common';
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
 import { auth } from '../auth/auth';
@@ -32,6 +39,19 @@ export class NotificationsController {
   @Patch('read-all')
   readAll(@Session() session: UserSession<typeof auth>) {
     return this.notifications.markAllRead(session.user.id);
+  }
+
+  @Delete('read')
+  deleteAllRead(@Session() session: UserSession<typeof auth>) {
+    return this.notifications.deleteAllRead(session.user.id);
+  }
+
+  @Delete(':id')
+  deleteOne(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+  ) {
+    return this.notifications.deleteOne(session.user.id, id);
   }
 
   @Patch(':id/read')

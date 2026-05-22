@@ -6,14 +6,18 @@ import {
   CalendarDays,
   FolderKanban,
   LayoutList,
+  Loader2,
   MessageSquare,
   Timer,
+  Trash2,
   UserPlus,
   Wallet,
   Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import Link from "next/link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { initialsFromName } from "@/lib/meetings-constants";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +50,10 @@ type Props = {
   projectName?: string | null;
   variant: Variant;
   className?: string;
+  href?: string | null;
+  onActivate?: () => void;
+  onDelete?: () => void;
+  isDeleting?: boolean;
 };
 
 export function NotificationEntry({
@@ -58,29 +66,18 @@ export function NotificationEntry({
   projectName,
   variant,
   className,
+  href,
+  onActivate,
+  onDelete,
+  isDeleting,
 }: Props) {
   const Icon = notificationEntityIcon(entityType);
   const compact = variant === "dropdown";
   const showActorAvatar = Boolean(actorName?.trim());
   const showProjectName = Boolean(projectName?.trim());
 
-  return (
-    <div
-      className={cn(
-        "relative flex gap-3 rounded-xl border transition-all duration-200 ease-out",
-        "motion-safe:transition-[box-shadow,transform,background-color,border-color]",
-        read
-          ? "border-border/70 bg-muted/25 text-muted-foreground hover:bg-muted/40"
-          : cn(
-              "border-primary/30 bg-primary/[0.07] text-foreground shadow-sm",
-              "ring-1 ring-primary/15 hover:border-primary/40 hover:bg-primary/[0.09]",
-              "hover:shadow-md dark:bg-primary/[0.12] dark:ring-primary/25",
-            ),
-        compact ? "p-2.5 pl-3" : "p-4 pl-4",
-        !read && "pl-3.5 sm:pl-4",
-        className,
-      )}
-    >
+  const content = (
+    <>
       {!read ? (
         <>
           <span
@@ -174,6 +171,70 @@ export function NotificationEntry({
           {timeLabel}
         </p>
       </div>
+    </>
+  );
+
+  const contentWrapClass = cn(
+    "flex min-w-0 flex-1 gap-3",
+    !compact &&
+      "rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
+  );
+
+  return (
+    <div
+      className={cn(
+        "relative flex gap-3 rounded-xl border transition-all duration-200 ease-out",
+        "motion-safe:transition-[box-shadow,transform,background-color,border-color]",
+        read
+          ? "border-border/70 bg-muted/25 text-muted-foreground hover:bg-muted/40"
+          : cn(
+              "border-primary/30 bg-primary/[0.07] text-foreground shadow-sm",
+              "ring-1 ring-primary/15 hover:border-primary/40 hover:bg-primary/[0.09]",
+              "hover:shadow-md dark:bg-primary/[0.12] dark:ring-primary/25",
+            ),
+        compact ? "p-2.5 pl-3" : "p-4 pl-4",
+        !read && "pl-3.5 sm:pl-4",
+        className,
+      )}
+    >
+      {href ? (
+        <Link href={href} className={contentWrapClass} onClick={onActivate}>
+          {content}
+        </Link>
+      ) : onActivate ? (
+        <button
+          type="button"
+          className={cn(contentWrapClass, "text-left")}
+          onClick={onActivate}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className={contentWrapClass}>{content}</div>
+      )}
+
+      {variant === "page" && onDelete ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-auto min-h-[2.75rem] w-11 shrink-0 self-stretch border-dashed text-muted-foreground hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive"
+          title="Hapus notifikasi"
+          aria-label="Hapus notifikasi"
+          disabled={isDeleting}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onDelete();
+          }}
+        >
+          {isDeleting ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Trash2 className="h-4 w-4" />
+          )}
+        </Button>
+      ) : null}
     </div>
   );
 }

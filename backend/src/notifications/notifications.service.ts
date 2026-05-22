@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -49,5 +53,27 @@ export class NotificationsService {
       data: { read: true },
     });
     return { ok: true };
+  }
+
+  async deleteOne(userId: string, id: string) {
+    const row = await this.prisma.notification.findFirst({
+      where: { id, userId },
+    });
+    if (!row) {
+      const other = await this.prisma.notification.findUnique({
+        where: { id },
+      });
+      if (other) throw new ForbiddenException();
+      throw new NotFoundException();
+    }
+    await this.prisma.notification.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  async deleteAllRead(userId: string) {
+    const result = await this.prisma.notification.deleteMany({
+      where: { userId, read: true },
+    });
+    return { deleted: result.count };
   }
 }

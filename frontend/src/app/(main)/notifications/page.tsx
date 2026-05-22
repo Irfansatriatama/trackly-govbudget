@@ -7,14 +7,23 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { api } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatRelativeTimeId } from "@/lib/format-relative-time";
 import { notificationHref } from "@/lib/notification-href";
 import { NotificationEntry } from "@/components/notifications/notification-entry";
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type N = {
@@ -41,6 +50,7 @@ export default function NotificationsPage() {
   const qc = useQueryClient();
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<"all" | "unread">("all");
+  const [confirmDeleteReadOpen, setConfirmDeleteReadOpen] = useState(false);
 
   const unreadCountQ = useQuery({
     queryKey: ["notifications-unread"],
@@ -89,12 +99,16 @@ export default function NotificationsPage() {
     return () => obs.disconnect();
   }, [inf, tab]);
 
+  const invalidateNotifications = () => {
+    qc.invalidateQueries({ queryKey: ["notifications"] });
+    qc.invalidateQueries({ queryKey: ["notifications-unread"] });
+    qc.invalidateQueries({ queryKey: ["notifications-recent"] });
+  };
+
   const markAll = useMutation({
     mutationFn: () => api.patch("/api/notifications/read-all"),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["notifications"] });
-      qc.invalidateQueries({ queryKey: ["notifications-unread"] });
-      qc.invalidateQueries({ queryKey: ["notifications-recent"] });
+      invalidateNotifications();
       inf.refetch();
     },
   });
@@ -102,9 +116,23 @@ export default function NotificationsPage() {
   const markOne = useMutation({
     mutationFn: (id: string) => api.patch(`/api/notifications/${id}/read`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["notifications"] });
-      qc.invalidateQueries({ queryKey: ["notifications-unread"] });
-      qc.invalidateQueries({ queryKey: ["notifications-recent"] });
+      invalidateNotifications();
+      inf.refetch();
+    },
+  });
+
+  const deleteOne = useMutation({
+    mutationFn: (id: string) => api.delete(`/api/notifications/${id}`),
+    onSuccess: () => {
+      invalidateNotifications();
+      inf.refetch();
+    },
+  });
+
+  const deleteAllRead = useMutation({
+    mutationFn: () => api.delete("/api/notifications/read"),
+    onSuccess: () => {
+      invalidateNotifications();
       inf.refetch();
     },
   });
@@ -126,20 +154,36 @@ export default function NotificationsPage() {
             </p>
           )}
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="gap-2"
-          onClick={() => markAll.mutate()}
-          disabled={markAll.isPending || unreadTotal === 0}
-        >
-          {markAll.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          ) : (
-            <Check className="h-4 w-4" aria-hidden />
-          )}
-          Tandai semua dibaca
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-2"
+            onClick={() => markAll.mutate()}
+            disabled={markAll.isPending || unreadTotal === 0}
+          >
+            {markAll.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Check className="h-4 w-4" aria-hidden />
+            )}
+            Tandai semua dibaca
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-2 text-destructive hover:bg-destructive/5 hover:text-destructive"
+            onClick={() => setConfirmDeleteReadOpen(true)}
+            disabled={deleteAllRead.isPending || tab === "unread"}
+          >
+            {deleteAllRead.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Trash2 className="h-4 w-4" aria-hidden />
+            )}
+            Hapus yang sudah dibaca
+          </Button>
+        </div>
       </div>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as "all" | "unread")}>
@@ -183,6 +227,8 @@ export default function NotificationsPage() {
             };
 
             const markingThis = markOne.isPending && markOne.variables === n.id;
+            const deletingThis =
+              deleteOne.isPending && deleteOne.variables === n.id;
 
             const markButton = !n.read ? (
               <Button
@@ -203,49 +249,31 @@ export default function NotificationsPage() {
               </Button>
             ) : null;
 
-            const entry = (
-              <NotificationEntry
-                message={n.message}
-                timeLabel={formatRelativeTimeId(n.createdAt)}
-                read={n.read}
-                entityType={n.entityType}
-                actorName={n.actorName}
-                actorAvatar={n.actorAvatar}
-                projectName={n.projectName}
-                variant="page"
-                className={cn(
-                  "min-h-[4.25rem] flex-1",
-                  tab === "all" && n.read && "opacity-80",
-                  "motion-safe:transition-[transform,box-shadow]",
-                  "hover:shadow-md",
-                )}
-              />
-            );
-
-            const rowWrap = href ? (
-              <Link
-                href={href}
-                className="flex min-w-0 flex-1 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-                onClick={markIfNeeded}
-              >
-                {entry}
-              </Link>
-            ) : (
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-                onClick={markIfNeeded}
-              >
-                {entry}
-              </button>
-            );
-
             return (
               <div
                 key={n.id}
                 className="flex gap-2 motion-safe:transition-transform motion-safe:duration-150 active:scale-[0.995]"
               >
-                {rowWrap}
+                <NotificationEntry
+                  message={n.message}
+                  timeLabel={formatRelativeTimeId(n.createdAt)}
+                  read={n.read}
+                  entityType={n.entityType}
+                  actorName={n.actorName}
+                  actorAvatar={n.actorAvatar}
+                  projectName={n.projectName}
+                  variant="page"
+                  href={href}
+                  onActivate={markIfNeeded}
+                  onDelete={() => deleteOne.mutate(n.id)}
+                  isDeleting={deletingThis}
+                  className={cn(
+                    "min-h-[4.25rem] flex-1",
+                    tab === "all" && n.read && "opacity-80",
+                    "motion-safe:transition-[transform,box-shadow]",
+                    "hover:shadow-md",
+                  )}
+                />
                 {markButton}
               </div>
             );
@@ -265,6 +293,34 @@ export default function NotificationsPage() {
           Gagal memuat notifikasi.
         </p>
       ) : null}
+
+      <AlertDialog
+        open={confirmDeleteReadOpen}
+        onOpenChange={setConfirmDeleteReadOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus notifikasi yang sudah dibaca?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Semua notifikasi yang sudah ditandai dibaca akan dihapus permanen.
+              Tindakan ini tidak bisa dibatalkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-600/90"
+              onClick={() => {
+                deleteAllRead.mutate(undefined, {
+                  onSettled: () => setConfirmDeleteReadOpen(false),
+                });
+              }}
+            >
+              Hapus
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
