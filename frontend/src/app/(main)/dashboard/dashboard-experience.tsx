@@ -2,7 +2,9 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
   AlertTriangle,
@@ -27,7 +29,12 @@ import {
   ProgressOverviewCard,
   TaskDistributionCard,
   UpcomingDeadlinesCard,
+  type UpcomingDeadlineItem,
 } from "@/components/features/dashboard/dashboard-widgets";
+import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
+import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
+import { useSession } from "@/lib/auth-client";
+import { canOpenTaskFormEditor } from "@/lib/project-detail-permissions";
 
 const DashboardGanttChart = dynamic(
   () =>
@@ -161,6 +168,10 @@ type LocalHeroClock = {
   date: string;
 };
 
+/** Tinggi satu baris Team workload (px-4 py-3 + avatar size-9). */
+const TEAM_WORKLOAD_ROW_PX = 60;
+const TEAM_WORKLOAD_VISIBLE_ROWS = 5;
+
 export function DashboardExperience({
   userName,
   data,
@@ -168,6 +179,41 @@ export function DashboardExperience({
   userName: string;
   data: DashboardExperienceData;
 }) {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const { data: session } = useSession();
+  const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const canOpenTaskEditor = canOpenTaskFormEditor(role);
+
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+  const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [editTaskId, setEditTaskId] = useState<string | null>(null);
+  const [editProjectId, setEditProjectId] = useState<string | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+
+  const refreshDashboard = useCallback(() => {
+    router.refresh();
+    void qc.invalidateQueries({ queryKey: ["dashboard"] });
+  }, [router, qc]);
+
+  function openTaskDetail(taskId: string, projectId: string) {
+    setDetailTaskId(taskId);
+    setDetailProjectId(projectId);
+    setDetailOpen(true);
+  }
+
+  function openEditFromDetail() {
+    const id = detailTaskId;
+    const pid = detailProjectId;
+    setDetailOpen(false);
+    if (id && pid) {
+      setEditTaskId(id);
+      setEditProjectId(pid);
+      setEditModalOpen(true);
+    }
+  }
+
   const displayName = userName?.trim() || "there";
   const [localHero, setLocalHero] = useState<LocalHeroClock | null>(null);
 
@@ -385,12 +431,15 @@ export function DashboardExperience({
                     />
                     <div className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 sm:px-4">
                       <div className="min-w-0 flex-1">
-                        <Link
-                          href={`/projects/${t.project.id}/board`}
-                          className="font-semibold text-zinc-900 hover:text-indigo-600"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openTaskDetail(t.id, t.project.id)
+                          }
+                          className="text-left font-semibold text-zinc-900 hover:text-indigo-600"
                         >
                           {t.title}
-                        </Link>
+                        </button>
                         <p className="mt-1 text-xs">
                           <Link
                             href={`/projects/${t.project.id}`}
@@ -520,52 +569,101 @@ export function DashboardExperience({
                 Belum ada penugasan task aktif.
               </p>
             ) : (
-              <ul className="divide-y divide-zinc-100">
-                {data.teamWorkload.map((w) => (
-                  <li
-                    key={w.userId}
-                    className="flex items-center gap-3 px-4 py-3"
-                  >
-                    <UserProfileTrigger userId={w.userId} className="shrink-0">
-                      <Avatar className="size-9">
-                        {w.image ? (
-                          <AvatarImage src={w.image} alt="" />
-                        ) : null}
-                        <AvatarFallback className="text-[10px]">
-                          {w.name.slice(0, 2).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
-                    </UserProfileTrigger>
-                    <div className="min-w-0 flex-1">
-                      <UserProfileTrigger userId={w.userId} className="block max-w-full rounded-sm">
-                        <p className="truncate text-sm font-medium text-zinc-900">
-                          {w.name}
-                        </p>
+              <div
+                className="overflow-y-auto [scrollbar-gutter:stable]"
+                style={{
+                  maxHeight:
+                    data.teamWorkload.length > TEAM_WORKLOAD_VISIBLE_ROWS
+                      ? TEAM_WORKLOAD_ROW_PX * TEAM_WORKLOAD_VISIBLE_ROWS
+                      : undefined,
+                }}
+              >
+                <ul className="divide-y divide-zinc-100">
+                  {data.teamWorkload.map((w) => (
+                    <li
+                      key={w.userId}
+                      className="flex items-center gap-3 px-4 py-3"
+                    >
+                      <UserProfileTrigger userId={w.userId} className="shrink-0">
+                        <Avatar className="size-9">
+                          {w.image ? (
+                            <AvatarImage src={w.image} alt="" />
+                          ) : null}
+                          <AvatarFallback className="text-[10px]">
+                            {w.name.slice(0, 2).toUpperCase()}
+                          </AvatarFallback>
+                        </Avatar>
                       </UserProfileTrigger>
-                      <div className="mt-1.5 flex items-center gap-2">
-                        <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100">
-                          <div
-                            className="h-full rounded-full bg-sky-500"
-                            style={{
-                              width: `${(w.taskCount / maxLoad) * 100}%`,
-                            }}
-                          />
+                      <div className="min-w-0 flex-1">
+                        <UserProfileTrigger userId={w.userId} className="block max-w-full rounded-sm">
+                          <p className="truncate text-sm font-medium text-zinc-900">
+                            {w.name}
+                          </p>
+                        </UserProfileTrigger>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                            <div
+                              className="h-full rounded-full bg-sky-500"
+                              style={{
+                                width: `${(w.taskCount / maxLoad) * 100}%`,
+                              }}
+                            />
+                          </div>
+                          <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-700">
+                            {w.taskCount}
+                          </span>
                         </div>
-                        <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-700">
-                          {w.taskCount}
-                        </span>
                       </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </CardContent>
         </Card>
 
-        <UpcomingDeadlinesCard projects={data.accessibleProjects} />
+        <UpcomingDeadlinesCard
+          projects={data.accessibleProjects}
+          onOpenTask={(t: UpcomingDeadlineItem) =>
+            openTaskDetail(t.id, t.projectId)
+          }
+        />
       </section>
 
+      {editTaskId && editProjectId && canOpenTaskEditor ? (
+        <TaskFormSheet
+          mode="edit"
+          open={editModalOpen}
+          onOpenChange={(o) => {
+            setEditModalOpen(o);
+            if (!o) {
+              setEditTaskId(null);
+              setEditProjectId(null);
+            }
+          }}
+          projectId={editProjectId}
+          taskId={editTaskId}
+          onSuccess={refreshDashboard}
+        />
+      ) : null}
+
+      {detailTaskId ? (
+        <TaskDetailSheet
+          taskId={detailTaskId}
+          projectId={detailProjectId ?? ""}
+          open={detailOpen}
+          onOpenChange={(o) => {
+            setDetailOpen(o);
+            if (!o) {
+              setDetailTaskId(null);
+              setDetailProjectId(null);
+            }
+          }}
+          onUpdated={refreshDashboard}
+          presentation="trackly"
+          onRequestEdit={canOpenTaskEditor ? openEditFromDetail : undefined}
+        />
+      ) : null}
     </div>
   );
 }

@@ -19,9 +19,16 @@ import {
   taskWhereDeveloperAssignedOnly,
   taskWhereDeveloperGanttInvolved,
 } from '../lib/task-developer-scope';
+import { KANBAN_COLUMN_DB_STATUSES } from '../tasks/kanban-column';
 
 const DONE_STATUSES = ['done', 'completed'] as const;
 const CANCEL_STATUSES = ['cancelled', 'canceled'] as const;
+
+/** Parking lot — excluded from team workload (Run-in Pipeline only). */
+const PARKING_LOT_DB_STATUSES = [
+  ...KANBAN_COLUMN_DB_STATUSES.on_hold,
+  ...KANBAN_COLUMN_DB_STATUSES.cancelled,
+];
 
 function taskDistributionBucket(
   status: string,
@@ -811,6 +818,14 @@ export class ReportsService {
       ...(r === 'developer' ? { assignees: { some: { userId } } } : {}),
     } satisfies Prisma.TaskWhereInput;
 
+    /** Run-in pipeline only: excludes On Hold / Cancelled; includes Completed. */
+    const workloadTaskWhere = {
+      status: { notIn: PARKING_LOT_DB_STATUSES },
+      project: projectFilter,
+      deletedAt: null,
+      ...(r === 'developer' ? { assignees: { some: { userId } } } : {}),
+    } satisfies Prisma.TaskWhereInput;
+
     const [
       projectCount,
       clientCount,
@@ -865,7 +880,7 @@ export class ReportsService {
       this.prisma.taskAssignee.findMany({
         where: {
           task: {
-            ...openTaskWhere,
+            ...workloadTaskWhere,
           },
         },
         select: { userId: true },

@@ -428,8 +428,11 @@ export type UpcomingDeadlineItem = {
 
 export function UpcomingDeadlinesCard({
   projects,
+  onOpenTask,
 }: {
   projects: AccessibleProject[];
+  /** Jika diset, klik task membuka detail inline (mis. dari Dashboard). */
+  onOpenTask?: (item: UpcomingDeadlineItem) => void;
 }) {
   const [projectId, setProjectId] = useState("all");
   const q = useQuery({
@@ -473,44 +476,63 @@ export function UpcomingDeadlinesCard({
           </p>
         ) : (
           <ul className="divide-y divide-zinc-100">
-            {q.data.items.map((t) => (
-              <li key={t.id} className="flex gap-3 px-4 py-3">
-                <AlertTriangle
-                  className={cn(
-                    "mt-0.5 size-4 shrink-0",
-                    t.overdueDays != null ? "text-red-500" : "text-zinc-300",
-                  )}
-                  aria-hidden
-                />
-                <div className="min-w-0 flex-1">
+            {q.data.items.map((t) => {
+              const inner = (
+                <>
+                  <AlertTriangle
+                    className={cn(
+                      "mt-0.5 size-4 shrink-0",
+                      t.overdueDays != null ? "text-red-500" : "text-zinc-300",
+                    )}
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-zinc-900 group-hover:text-indigo-600">
+                      {t.title}
+                    </p>
+                    <p className="mt-0.5 text-xs text-zinc-500">
+                      {t.projectName}
+                      {t.overdueDays != null ? (
+                        <span className="text-red-600">
+                          {" "}
+                          · {t.overdueDays}d overdue
+                        </span>
+                      ) : null}
+                    </p>
+                  </div>
+                  <time
+                    className="shrink-0 text-xs tabular-nums text-zinc-500"
+                    dateTime={t.dueDate}
+                  >
+                    {new Date(t.dueDate).toLocaleDateString("id-ID", {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                  </time>
+                </>
+              );
+              return onOpenTask ? (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTask(t)}
+                    className="group flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-zinc-50/80"
+                  >
+                    {inner}
+                  </button>
+                </li>
+              ) : (
+                <li key={t.id}>
                   <Link
                     href={`/projects/${t.projectId}/board`}
-                    className="font-semibold text-zinc-900 hover:text-indigo-600"
+                    className="group flex gap-3 px-4 py-3 transition-colors hover:bg-zinc-50/80"
                   >
-                    {t.title}
+                    {inner}
                   </Link>
-                  <p className="mt-0.5 text-xs text-zinc-500">
-                    {t.projectName}
-                    {t.overdueDays != null ? (
-                      <span className="text-red-600">
-                        {" "}
-                        · {t.overdueDays}d overdue
-                      </span>
-                    ) : null}
-                  </p>
-                </div>
-                <time
-                  className="shrink-0 text-xs tabular-nums text-zinc-500"
-                  dateTime={t.dueDate}
-                >
-                  {new Date(t.dueDate).toLocaleDateString("id-ID", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  })}
-                </time>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         )}
       </CardContent>
