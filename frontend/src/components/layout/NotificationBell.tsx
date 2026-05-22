@@ -23,6 +23,7 @@ type NotifRow = {
   createdAt: string;
   entityType: string;
   entityId: string;
+  action?: string;
   projectId: string | null;
   actorName?: string | null;
   actorAvatar?: string | null;
@@ -132,6 +133,7 @@ export function NotificationBell() {
                   timeLabel={formatRelativeTimeId(n.createdAt)}
                   read={n.read}
                   entityType={n.entityType}
+                  action={n.action}
                   actorName={n.actorName}
                   actorAvatar={n.actorAvatar}
                   projectName={n.projectName}

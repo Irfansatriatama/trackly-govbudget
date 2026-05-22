@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { AuthModule } from '@thallesp/nestjs-better-auth';
 import { join } from 'path';
@@ -29,10 +30,12 @@ import { SettingsModule } from './settings/settings.module';
 import { ReportsModule } from './reports/reports.module';
 import { UploadModule } from './upload/upload.module';
 import { BudgetModule } from './budget/budget.module';
+import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ScheduleModule.forRoot(),
     AuthModule.forRoot({
       auth,
       disableTrustedOriginsCors: true,
@@ -66,6 +69,7 @@ import { BudgetModule } from './budget/budget.module';
     ReportsModule,
     UploadModule,
     BudgetModule,
+    DeadlineReminderModule,
   ],
 })
 export class AppModule {}

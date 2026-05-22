@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  AlertTriangle,
   Bell,
   Building2,
+  CalendarClock,
   CalendarDays,
   FolderKanban,
   LayoutList,
@@ -21,6 +23,12 @@ import { Button } from "@/components/ui/button";
 import { initialsFromName } from "@/lib/meetings-constants";
 import { cn } from "@/lib/utils";
 
+const ACTION_ICONS: Record<string, LucideIcon> = {
+  due_tomorrow: CalendarClock,
+  due_today: CalendarDays,
+  overdue: AlertTriangle,
+};
+
 const ENTITY_ICONS: Record<string, LucideIcon> = {
   task: LayoutList,
   sprint: Timer,
@@ -34,7 +42,11 @@ const ENTITY_ICONS: Record<string, LucideIcon> = {
   budget: Wallet,
 };
 
-export function notificationEntityIcon(entityType: string): LucideIcon {
+export function notificationEntityIcon(
+  entityType: string,
+  action?: string | null,
+): LucideIcon {
+  if (action && ACTION_ICONS[action]) return ACTION_ICONS[action];
   return ENTITY_ICONS[entityType] ?? Bell;
 }
 
@@ -45,6 +57,7 @@ type Props = {
   timeLabel: string;
   read: boolean;
   entityType: string;
+  action?: string | null;
   actorName?: string | null;
   actorAvatar?: string | null;
   projectName?: string | null;
@@ -61,6 +74,7 @@ export function NotificationEntry({
   timeLabel,
   read,
   entityType,
+  action,
   actorName,
   actorAvatar,
   projectName,
@@ -71,7 +85,7 @@ export function NotificationEntry({
   onDelete,
   isDeleting,
 }: Props) {
-  const Icon = notificationEntityIcon(entityType);
+  const Icon = notificationEntityIcon(entityType, action);
   const compact = variant === "dropdown";
   const showActorAvatar = Boolean(actorName?.trim());
   const showProjectName = Boolean(projectName?.trim());
