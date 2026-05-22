@@ -52,6 +52,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   AlertDialog,
@@ -781,19 +782,23 @@ export function DiscussionPageClient() {
                     key={r.id}
                     className="flex gap-3 rounded-lg border border-zinc-200/70 bg-white p-3 shadow-sm shadow-zinc-950/[0.04]"
                   >
-                    <Avatar className="size-7 shrink-0 ring-1 ring-zinc-100">
-                      {r.author.image ? (
-                        <AvatarImage src={r.author.image} alt="" />
-                      ) : null}
-                      <AvatarFallback className="text-[10px]">
-                        {initials(r.author.name)}
-                      </AvatarFallback>
-                    </Avatar>
+                    <UserProfileTrigger userId={r.author.id} className="shrink-0">
+                      <Avatar className="size-7 ring-1 ring-zinc-100">
+                        {r.author.image ? (
+                          <AvatarImage src={r.author.image} alt="" />
+                        ) : null}
+                        <AvatarFallback className="text-[10px]">
+                          {initials(r.author.name)}
+                        </AvatarFallback>
+                      </Avatar>
+                    </UserProfileTrigger>
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-zinc-800">
-                          {r.author.name}
-                        </span>
+                        <UserProfileTrigger userId={r.author.id} className="rounded-sm">
+                          <span className="text-sm font-semibold text-zinc-800">
+                            {r.author.name}
+                          </span>
+                        </UserProfileTrigger>
                         <span
                           className="text-xs text-zinc-500"
                           title={new Date(r.createdAt).toLocaleString()}

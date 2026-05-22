@@ -16,6 +16,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { format } from "date-fns";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 
@@ -137,11 +138,13 @@ function BoardCard({
       <div className="mt-2 flex items-center justify-between gap-2">
         <div className="flex -space-x-1">
           {task.assignees.slice(0, 3).map((a) => (
-            <Avatar key={a.user.id} className="h-6 w-6 border-2 border-white text-[10px]">
-              <AvatarFallback className="bg-zinc-200">
-                {initials(a.user.name)}
-              </AvatarFallback>
-            </Avatar>
+            <UserProfileTrigger key={a.user.id} userId={a.user.id}>
+              <Avatar className="h-6 w-6 border-2 border-white text-[10px]">
+                <AvatarFallback className="bg-zinc-200">
+                  {initials(a.user.name)}
+                </AvatarFallback>
+              </Avatar>
+            </UserProfileTrigger>
           ))}
         </div>
         {task.storyPoints != null ? (

@@ -34,6 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -729,17 +730,16 @@ export function ProjectsPageClient({
               ) : (
                 <>
                   {p.members.slice(0, 4).map((m) => (
-                    <Avatar
-                      key={m.user.id}
-                      className="size-8 border-2 border-white ring-1 ring-zinc-200"
-                    >
-                      {m.user.image ? (
-                        <AvatarImage src={m.user.image} alt="" />
-                      ) : null}
-                      <AvatarFallback className="text-[10px]">
-                        {m.user.name.slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
+                    <UserProfileTrigger key={m.user.id} userId={m.user.id}>
+                      <Avatar className="size-8 border-2 border-white ring-1 ring-zinc-200">
+                        {m.user.image ? (
+                          <AvatarImage src={m.user.image} alt="" />
+                        ) : null}
+                        <AvatarFallback className="text-[10px]">
+                          {m.user.name.slice(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                    </UserProfileTrigger>
                   ))}
                   {extraMembers > 0 ? (
                     <span className="flex size-8 items-center justify-center rounded-full border border-dashed border-zinc-200 bg-zinc-50 text-[10px] font-medium text-zinc-500">

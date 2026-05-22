@@ -41,6 +41,7 @@ import {
   meetingNotulensiDraftKey,
   safeClearDraft,
 } from "@/lib/local-draft";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { api } from "@/lib/api/client";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
@@ -758,19 +759,23 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
             </CardHeader>
             <CardContent>
               <div className="flex items-center gap-3">
-                <Avatar className="size-10 shrink-0 ring-2 ring-blue-200">
-                  <AvatarImage
-                    src={m.createdBy.image ?? undefined}
-                    alt=""
-                  />
-                  <AvatarFallback className="bg-blue-100 text-[11px] font-medium text-blue-900">
-                    {initialsFromName(m.createdBy.name)}
-                  </AvatarFallback>
-                </Avatar>
+                <UserProfileTrigger userId={m.createdBy.id} className="shrink-0">
+                  <Avatar className="size-10 ring-2 ring-blue-200">
+                    <AvatarImage
+                      src={m.createdBy.image ?? undefined}
+                      alt=""
+                    />
+                    <AvatarFallback className="bg-blue-100 text-[11px] font-medium text-blue-900">
+                      {initialsFromName(m.createdBy.name)}
+                    </AvatarFallback>
+                  </Avatar>
+                </UserProfileTrigger>
                 <div className="min-w-0">
-                  <p className="font-semibold text-zinc-900">
-                    {m.createdBy.name}
-                  </p>
+                  <UserProfileTrigger userId={m.createdBy.id} className="rounded-sm">
+                    <p className="font-semibold text-zinc-900">
+                      {m.createdBy.name}
+                    </p>
+                  </UserProfileTrigger>
                   <p className="text-xs text-zinc-600">
                     Mengatur rapat ini sebagai pembuat; terpisah dari peserta
                     yang diundang.
@@ -804,18 +809,22 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
                       key={u.id}
                       className="flex items-center gap-2 text-sm"
                     >
-                      <Avatar className="size-8 shrink-0">
-                        <AvatarImage
-                          src={u.image ?? undefined}
-                          alt=""
-                        />
-                        <AvatarFallback className="text-[10px]">
-                          {initialsFromName(u.name)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <span className="font-medium text-zinc-800">
-                        {u.name}
-                      </span>
+                      <UserProfileTrigger userId={u.id} className="shrink-0">
+                        <Avatar className="size-8">
+                          <AvatarImage
+                            src={u.image ?? undefined}
+                            alt=""
+                          />
+                          <AvatarFallback className="text-[10px]">
+                            {initialsFromName(u.name)}
+                          </AvatarFallback>
+                        </Avatar>
+                      </UserProfileTrigger>
+                      <UserProfileTrigger userId={u.id} className="rounded-sm">
+                        <span className="font-medium text-zinc-800">
+                          {u.name}
+                        </span>
+                      </UserProfileTrigger>
                     </li>
                   ))}
                   {clientInvitees.length > 0 &&
@@ -831,18 +840,22 @@ export function MeetingDetailClient({ meetingId }: { meetingId: string }) {
                       key={u.id}
                       className="flex items-center gap-2 text-sm"
                     >
-                      <Avatar className="size-8 shrink-0">
-                        <AvatarImage
-                          src={u.image ?? undefined}
-                          alt=""
-                        />
-                        <AvatarFallback className="text-[10px] bg-violet-100 text-violet-700">
-                          {initialsFromName(u.name)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <span className="font-medium text-zinc-800">
-                        {u.name}
-                      </span>
+                      <UserProfileTrigger userId={u.id} className="shrink-0">
+                        <Avatar className="size-8">
+                          <AvatarImage
+                            src={u.image ?? undefined}
+                            alt=""
+                          />
+                          <AvatarFallback className="bg-violet-100 text-[10px] text-violet-700">
+                            {initialsFromName(u.name)}
+                          </AvatarFallback>
+                        </Avatar>
+                      </UserProfileTrigger>
+                      <UserProfileTrigger userId={u.id} className="rounded-sm">
+                        <span className="font-medium text-zinc-800">
+                          {u.name}
+                        </span>
+                      </UserProfileTrigger>
                     </li>
                   ))}
                 </ul>

@@ -33,6 +33,7 @@ import {
   LifeBuoy,
   Loader2,
 } from "lucide-react";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -623,22 +624,30 @@ function BoardTaskCard({
         ) : null}
       </div>
       <div className="flex items-center justify-between gap-2">
-        <span className="max-w-[120px] truncate text-[11px] text-zinc-500">
-          {firstName}
-        </span>
+        {assignees[0]?.user?.id ? (
+          <UserProfileTrigger
+            userId={assignees[0].user.id}
+            className="max-w-[120px] rounded-none"
+          >
+            <span className="truncate text-[11px] text-zinc-500">{firstName}</span>
+          </UserProfileTrigger>
+        ) : (
+          <span className="max-w-[120px] truncate text-[11px] text-zinc-500">
+            {firstName}
+          </span>
+        )}
         <div className="flex shrink-0 -space-x-1.5">
           {showAssignees.map((a) => (
-            <Avatar
-              key={a.user.id}
-              className="size-6 border-2 border-white ring-1 ring-zinc-200"
-            >
-              {a.user.image ? (
-                <AvatarImage src={a.user.image} alt="" />
-              ) : null}
-              <AvatarFallback className="text-[8px]">
-                {a.user.name.slice(0, 2).toUpperCase()}
-              </AvatarFallback>
-            </Avatar>
+            <UserProfileTrigger key={a.user.id} userId={a.user.id}>
+              <Avatar className="size-6 border-2 border-white ring-1 ring-zinc-200">
+                {a.user.image ? (
+                  <AvatarImage src={a.user.image} alt="" />
+                ) : null}
+                <AvatarFallback className="text-[8px]">
+                  {a.user.name.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            </UserProfileTrigger>
           ))}
           {extraA > 0 ? (
             <span className="flex size-6 items-center justify-center rounded-full border border-zinc-200 bg-zinc-100 text-[8px] font-medium text-zinc-600">
@@ -898,16 +907,38 @@ export function KanbanBoard({
                       className="flex gap-3 rounded-lg border border-zinc-200 bg-white p-3"
                     >
                       <div className="flex w-[200px] shrink-0 items-start gap-2 pt-1">
-                        <Avatar className="h-8 w-8">
-                          {img ? <AvatarImage src={img} alt="" /> : null}
-                          <AvatarFallback className="text-[10px]">
-                            {name.slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
+                        {rowKey !== "__unassigned__" && sample?.id ? (
+                          <UserProfileTrigger userId={sample.id}>
+                            <Avatar className="h-8 w-8">
+                              {img ? <AvatarImage src={img} alt="" /> : null}
+                              <AvatarFallback className="text-[10px]">
+                                {name.slice(0, 2).toUpperCase()}
+                              </AvatarFallback>
+                            </Avatar>
+                          </UserProfileTrigger>
+                        ) : (
+                          <Avatar className="h-8 w-8">
+                            {img ? <AvatarImage src={img} alt="" /> : null}
+                            <AvatarFallback className="text-[10px]">
+                              {name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                        )}
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-zinc-900">
-                            {name}
-                          </p>
+                          {rowKey !== "__unassigned__" && sample?.id ? (
+                            <UserProfileTrigger
+                              userId={sample.id}
+                              className="block max-w-full rounded-sm"
+                            >
+                              <p className="truncate text-sm font-semibold text-zinc-900">
+                                {name}
+                              </p>
+                            </UserProfileTrigger>
+                          ) : (
+                            <p className="truncate text-sm font-semibold text-zinc-900">
+                              {name}
+                            </p>
+                          )}
                           <Badge variant="secondary" className="mt-1 text-[10px]">
                             {rowTasks.length}
                           </Badge>

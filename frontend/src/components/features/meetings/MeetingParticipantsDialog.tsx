@@ -3,6 +3,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ListFilter, Search, Trash2 } from "lucide-react";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -362,16 +363,20 @@ function MeetingParticipantsSession({
                           className="shrink-0"
                         />
                       ) : null}
-                      <Avatar className="size-9 shrink-0 border border-zinc-200">
-                        <AvatarImage src={r.image ?? undefined} alt="" />
-                        <AvatarFallback className="text-[10px]">
-                          {initialsFromName(r.name)}
-                        </AvatarFallback>
-                      </Avatar>
+                      <UserProfileTrigger userId={r.id} className="shrink-0">
+                        <Avatar className="size-9 border border-zinc-200">
+                          <AvatarImage src={r.image ?? undefined} alt="" />
+                          <AvatarFallback className="text-[10px]">
+                            {initialsFromName(r.name)}
+                          </AvatarFallback>
+                        </Avatar>
+                      </UserProfileTrigger>
                       <div className="min-w-0 flex-1 space-y-1">
-                        <p className="truncate text-sm font-medium text-zinc-900">
-                          {r.name}
-                        </p>
+                        <UserProfileTrigger userId={r.id} className="block max-w-full rounded-sm">
+                          <p className="truncate text-sm font-medium text-zinc-900">
+                            {r.name}
+                          </p>
+                        </UserProfileTrigger>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Badge
                             variant={memberRoleBadgeVariant(r.role)}

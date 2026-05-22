@@ -32,6 +32,20 @@ import {
   type ImportUserRow,
 } from './user-import.util';
 
+/** Read-only profile fields visible to any authenticated user. */
+const userPublicProfileSelect = {
+  id: true,
+  name: true,
+  username: true,
+  email: true,
+  phoneNumber: true,
+  company: true,
+  bio: true,
+  linkedin: true,
+  github: true,
+  image: true,
+} as const;
+
 const userSelect = {
   id: true,
   name: true,
@@ -313,6 +327,15 @@ export class UsersService {
       await this.syncClientUserToProjects(created.id, linkedClientId);
     }
     return created;
+  }
+
+  async getPublicProfile(id: string) {
+    const u = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: userPublicProfileSelect,
+    });
+    if (!u) throw new NotFoundException();
+    return u;
   }
 
   async getById(actorRole: string, actorId: string, id: string) {

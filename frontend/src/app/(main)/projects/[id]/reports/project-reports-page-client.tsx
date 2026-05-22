@@ -61,6 +61,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import type { SortDirection } from "@/lib/column-sort";
@@ -1082,8 +1083,9 @@ export function ProjectReportsPageClient() {
                       <TableCell>
                         <div className="flex -space-x-1.5">
                           {t.assignees.slice(0, 3).map(a => (
-                            <span
+                            <UserProfileTrigger
                               key={a.user.id}
+                              userId={a.user.id}
                               title={a.user.name}
                               className="inline-flex"
                             >
@@ -1091,7 +1093,7 @@ export function ProjectReportsPageClient() {
                                 <AvatarImage src={a.user.image ?? undefined} alt="" />
                                 <AvatarFallback className="text-[9px]">{initials(a.user.name)}</AvatarFallback>
                               </Avatar>
-                            </span>
+                            </UserProfileTrigger>
                           ))}
                           {t.assignees.length === 0 ? (
                             <span className="text-xs text-muted-foreground">—</span>

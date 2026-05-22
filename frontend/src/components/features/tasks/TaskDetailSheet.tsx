@@ -66,6 +66,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { taskTypeLabel } from "@/lib/task-types";
@@ -2054,14 +2055,18 @@ export function TaskDetailSheet({
                     <ul className="mb-4 space-y-3">
                       {(commentsQ.data ?? []).map((c) => (
                         <li key={c.id} className="flex gap-2.5">
-                          <Avatar className="mt-0.5 size-7 shrink-0">
-                            {c.author.image && <AvatarImage src={c.author.image} />}
-                            <AvatarFallback className="text-[10px]">{c.author.name.slice(0, 2).toUpperCase()}</AvatarFallback>
-                          </Avatar>
+                          <UserProfileTrigger userId={c.author.id} className="mt-0.5 shrink-0">
+                            <Avatar className="size-7">
+                              {c.author.image && <AvatarImage src={c.author.image} />}
+                              <AvatarFallback className="text-[10px]">{c.author.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+                            </Avatar>
+                          </UserProfileTrigger>
                           <div className="flex-1 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
                             <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                               <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                <span className="text-xs font-semibold text-zinc-800">{c.author.name}</span>
+                                <UserProfileTrigger userId={c.author.id} className="rounded-sm">
+                                  <span className="text-xs font-semibold text-zinc-800">{c.author.name}</span>
+                                </UserProfileTrigger>
                                 <span className="text-[11px] text-zinc-400">
                                   {format(new Date(c.createdAt), "PP · HH:mm")}
                                 </span>
@@ -2297,15 +2302,19 @@ export function TaskDetailSheet({
                       <p className="mb-1.5 text-xs text-zinc-500">Dibuat oleh</p>
                       {t.reporter ? (
                         <div className="flex items-center gap-2">
-                          <Avatar className="size-6">
-                            {t.reporter.image ? (
-                              <AvatarImage src={t.reporter.image} alt="" />
-                            ) : null}
-                            <AvatarFallback className="text-[9px]">
-                              {t.reporter.name.slice(0, 2).toUpperCase()}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="text-sm text-zinc-700">{t.reporter.name}</span>
+                          <UserProfileTrigger userId={t.reporter.id}>
+                            <Avatar className="size-6">
+                              {t.reporter.image ? (
+                                <AvatarImage src={t.reporter.image} alt="" />
+                              ) : null}
+                              <AvatarFallback className="text-[9px]">
+                                {t.reporter.name.slice(0, 2).toUpperCase()}
+                              </AvatarFallback>
+                            </Avatar>
+                          </UserProfileTrigger>
+                          <UserProfileTrigger userId={t.reporter.id} className="rounded-sm">
+                            <span className="text-sm text-zinc-700">{t.reporter.name}</span>
+                          </UserProfileTrigger>
                         </div>
                       ) : (
                         <p className="text-sm text-zinc-400">—</p>
@@ -2315,15 +2324,19 @@ export function TaskDetailSheet({
                       <p className="mb-1.5 text-xs text-zinc-500">PM reporter</p>
                       {t.pmReporter ? (
                         <div className="flex items-center gap-2">
-                          <Avatar className="size-6">
-                            {t.pmReporter.image ? (
-                              <AvatarImage src={t.pmReporter.image} alt="" />
-                            ) : null}
-                            <AvatarFallback className="text-[9px]">
-                              {t.pmReporter.name.slice(0, 2).toUpperCase()}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="text-sm text-zinc-700">{t.pmReporter.name}</span>
+                          <UserProfileTrigger userId={t.pmReporter.id}>
+                            <Avatar className="size-6">
+                              {t.pmReporter.image ? (
+                                <AvatarImage src={t.pmReporter.image} alt="" />
+                              ) : null}
+                              <AvatarFallback className="text-[9px]">
+                                {t.pmReporter.name.slice(0, 2).toUpperCase()}
+                              </AvatarFallback>
+                            </Avatar>
+                          </UserProfileTrigger>
+                          <UserProfileTrigger userId={t.pmReporter.id} className="rounded-sm">
+                            <span className="text-sm text-zinc-700">{t.pmReporter.name}</span>
+                          </UserProfileTrigger>
                         </div>
                       ) : (
                         <p className="text-sm text-zinc-400">—</p>
@@ -2333,15 +2346,19 @@ export function TaskDetailSheet({
                       <p className="mb-1.5 text-xs text-zinc-500">Client reporter</p>
                       {t.clientUser ? (
                         <div className="flex items-center gap-2">
-                          <Avatar className="size-6">
-                            {t.clientUser.image ? (
-                              <AvatarImage src={t.clientUser.image} alt="" />
-                            ) : null}
-                            <AvatarFallback className="text-[9px]">
-                              {t.clientUser.name.slice(0, 2).toUpperCase()}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="text-sm text-zinc-700">{t.clientUser.name}</span>
+                          <UserProfileTrigger userId={t.clientUser.id}>
+                            <Avatar className="size-6">
+                              {t.clientUser.image ? (
+                                <AvatarImage src={t.clientUser.image} alt="" />
+                              ) : null}
+                              <AvatarFallback className="text-[9px]">
+                                {t.clientUser.name.slice(0, 2).toUpperCase()}
+                              </AvatarFallback>
+                            </Avatar>
+                          </UserProfileTrigger>
+                          <UserProfileTrigger userId={t.clientUser.id} className="rounded-sm">
+                            <span className="text-sm text-zinc-700">{t.clientUser.name}</span>
+                          </UserProfileTrigger>
                         </div>
                       ) : (
                         <p className="text-sm text-zinc-400">—</p>
@@ -2355,11 +2372,15 @@ export function TaskDetailSheet({
                         <div className="space-y-1.5">
                           {t.assignees.map((a) => (
                             <div key={a.user.id} className="flex items-center gap-2">
-                              <Avatar className="size-6">
-                                {a.user.image && <AvatarImage src={a.user.image} />}
-                                <AvatarFallback className="text-[9px]">{a.user.name.slice(0, 2).toUpperCase()}</AvatarFallback>
-                              </Avatar>
-                              <span className="text-sm text-zinc-700">{a.user.name}</span>
+                              <UserProfileTrigger userId={a.user.id}>
+                                <Avatar className="size-6">
+                                  {a.user.image && <AvatarImage src={a.user.image} />}
+                                  <AvatarFallback className="text-[9px]">{a.user.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+                                </Avatar>
+                              </UserProfileTrigger>
+                              <UserProfileTrigger userId={a.user.id} className="rounded-sm">
+                                <span className="text-sm text-zinc-700">{a.user.name}</span>
+                              </UserProfileTrigger>
                             </div>
                           ))}
                         </div>

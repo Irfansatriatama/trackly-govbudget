@@ -107,6 +107,14 @@ export class UsersController {
     return this.users.create(session.user.role as string, dto);
   }
 
+  @Get(':id/profile')
+  getPublicProfile(
+    @Session() _session: UserSession<typeof auth>,
+    @Param('id') id: string,
+  ) {
+    return this.users.getPublicProfile(id);
+  }
+
   @Get(':id')
   get(
     @Session() session: UserSession<typeof auth>,

@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SortableTableHead } from "@/components/ui/sortable-table-head";
 import { cn } from "@/lib/utils";
@@ -111,8 +112,9 @@ function TaskRows({
           <TableCell>
             <div className="flex -space-x-1">
               {t.assignees?.slice(0, 3).map((a) => (
-                <span
+                <UserProfileTrigger
                   key={a.user.id}
+                  userId={a.user.id}
                   title={a.user.name}
                   className="inline-flex"
                 >
@@ -124,7 +126,7 @@ function TaskRows({
                       {a.user.name.slice(0, 2).toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
-                </span>
+                </UserProfileTrigger>
               ))}
               {(t.assignees?.length ?? 0) > 3 ? (
                 <span

@@ -31,6 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Label } from "@/components/ui/label";
 import {
@@ -490,14 +491,31 @@ function AuditEntry({
 
         {/* Actor */}
         <div className="mt-1 flex items-center gap-1.5">
-          <Avatar className="size-4">
-            {log.actor?.image && <AvatarImage src={log.actor.image} />}
-            <AvatarFallback className="text-[8px]">
-              {(log.actor?.name ?? log.actorName).slice(0, 2).toUpperCase()}
-            </AvatarFallback>
-          </Avatar>
+          {log.actor?.id ? (
+            <UserProfileTrigger userId={log.actor.id}>
+              <Avatar className="size-4">
+                {log.actor?.image && <AvatarImage src={log.actor.image} />}
+                <AvatarFallback className="text-[8px]">
+                  {(log.actor?.name ?? log.actorName).slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            </UserProfileTrigger>
+          ) : (
+            <Avatar className="size-4">
+              {log.actor?.image && <AvatarImage src={log.actor.image} />}
+              <AvatarFallback className="text-[8px]">
+                {(log.actor?.name ?? log.actorName).slice(0, 2).toUpperCase()}
+              </AvatarFallback>
+            </Avatar>
+          )}
           <span className="text-[11px] text-zinc-600">
-            <span className="font-medium text-zinc-700">{log.actor?.name ?? log.actorName}</span>
+            {log.actor?.id ? (
+              <UserProfileTrigger userId={log.actor.id} className="rounded-sm">
+                <span className="font-medium text-zinc-700">{log.actor?.name ?? log.actorName}</span>
+              </UserProfileTrigger>
+            ) : (
+              <span className="font-medium text-zinc-700">{log.actor?.name ?? log.actorName}</span>
+            )}
             <span className="text-zinc-400"> · </span>
             <span className="text-zinc-500">
               {log.action === "created" && `membuat ${entityNoun} ini`}

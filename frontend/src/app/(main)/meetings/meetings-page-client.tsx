@@ -46,6 +46,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -248,33 +249,36 @@ function MeetingCardRow({
                 <span className="shrink-0 font-medium text-zinc-500">
                   Pembuat
                 </span>
-                <Avatar className="size-6 border border-zinc-200">
-                  <AvatarImage
-                    src={m.createdBy.image ?? undefined}
-                    alt=""
-                  />
-                  <AvatarFallback className="text-[9px]">
-                    {initialsFromName(m.createdBy.name)}
-                  </AvatarFallback>
-                </Avatar>
-                <span className="min-w-0 truncate font-medium text-zinc-800">
-                  {m.createdBy.name}
-                </span>
+                <UserProfileTrigger userId={m.createdBy.id}>
+                  <Avatar className="size-6 border border-zinc-200">
+                    <AvatarImage
+                      src={m.createdBy.image ?? undefined}
+                      alt=""
+                    />
+                    <AvatarFallback className="text-[9px]">
+                      {initialsFromName(m.createdBy.name)}
+                    </AvatarFallback>
+                  </Avatar>
+                </UserProfileTrigger>
+                <UserProfileTrigger userId={m.createdBy.id} className="min-w-0 rounded-sm">
+                  <span className="truncate font-medium text-zinc-800">
+                    {m.createdBy.name}
+                  </span>
+                </UserProfileTrigger>
               </div>
               {inviteeFaces.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-zinc-500">
                   <span className="shrink-0 font-medium">Undangan</span>
                   <div className="flex -space-x-2">
                     {inviteeFaces.slice(0, 6).map((a) => (
-                      <Avatar
-                        key={a.user.id}
-                        className="size-6 border-2 border-white"
-                      >
-                        <AvatarImage src={a.user.image ?? undefined} alt="" />
-                        <AvatarFallback className="text-[9px]">
-                          {initialsFromName(a.user.name)}
-                        </AvatarFallback>
-                      </Avatar>
+                      <UserProfileTrigger key={a.user.id} userId={a.user.id}>
+                        <Avatar className="size-6 border-2 border-white">
+                          <AvatarImage src={a.user.image ?? undefined} alt="" />
+                          <AvatarFallback className="text-[9px]">
+                            {initialsFromName(a.user.name)}
+                          </AvatarFallback>
+                        </Avatar>
+                      </UserProfileTrigger>
                     ))}
                   </div>
                 </div>

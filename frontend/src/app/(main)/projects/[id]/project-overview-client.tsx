@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { format } from "date-fns";
 import { Badge } from "@/components/ui/badge";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import {
@@ -237,17 +238,21 @@ export function ProjectOverviewClient() {
           >
             <h2 className="text-sm font-semibold text-zinc-900">Created by</h2>
             <div className="flex items-center gap-2">
-              <Avatar className="h-8 w-8">
-                {project.createdBy.image ? (
-                  <AvatarImage src={project.createdBy.image} alt="" />
-                ) : null}
-                <AvatarFallback className="text-[10px]">
-                  {project.createdBy.name.slice(0, 2).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <span className="truncate text-sm font-medium text-zinc-800">
-                {project.createdBy.name}
-              </span>
+              <UserProfileTrigger userId={project.createdBy.id}>
+                <Avatar className="h-8 w-8">
+                  {project.createdBy.image ? (
+                    <AvatarImage src={project.createdBy.image} alt="" />
+                  ) : null}
+                  <AvatarFallback className="text-[10px]">
+                    {project.createdBy.name.slice(0, 2).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+              </UserProfileTrigger>
+              <UserProfileTrigger userId={project.createdBy.id} className="min-w-0 rounded-sm">
+                <span className="truncate text-sm font-medium text-zinc-800">
+                  {project.createdBy.name}
+                </span>
+              </UserProfileTrigger>
             </div>
           </section>
         </div>
@@ -382,18 +387,22 @@ export function ProjectOverviewClient() {
                         key={m.user.id}
                         className="flex min-h-[2.625rem] min-w-0 shrink-0 items-center gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-2 py-1.5"
                       >
-                        <Avatar className="h-7 w-7 shrink-0">
-                          {m.user.image ? (
-                            <AvatarImage src={m.user.image} alt="" />
-                          ) : null}
-                          <AvatarFallback className="text-[10px]">
-                            {m.user.name.slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
+                        <UserProfileTrigger userId={m.user.id} className="shrink-0">
+                          <Avatar className="h-7 w-7">
+                            {m.user.image ? (
+                              <AvatarImage src={m.user.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-[10px]">
+                              {m.user.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                        </UserProfileTrigger>
                         <div className="min-w-0 text-xs">
-                          <p className="truncate font-medium text-zinc-900">
-                            {m.user.name}
-                          </p>
+                          <UserProfileTrigger userId={m.user.id} className="block max-w-full rounded-sm">
+                            <p className="truncate font-medium text-zinc-900">
+                              {m.user.name}
+                            </p>
+                          </UserProfileTrigger>
                           <p className="truncate text-zinc-500">
                             {m.projectRole}
                           </p>
@@ -424,18 +433,22 @@ export function ProjectOverviewClient() {
                         key={m.user.id}
                         className="flex min-h-[2.625rem] min-w-0 shrink-0 items-center gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-2 py-1.5"
                       >
-                        <Avatar className="h-7 w-7 shrink-0">
-                          {m.user.image ? (
-                            <AvatarImage src={m.user.image} alt="" />
-                          ) : null}
-                          <AvatarFallback className="text-[10px]">
-                            {m.user.name.slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
+                        <UserProfileTrigger userId={m.user.id} className="shrink-0">
+                          <Avatar className="h-7 w-7">
+                            {m.user.image ? (
+                              <AvatarImage src={m.user.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-[10px]">
+                              {m.user.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                        </UserProfileTrigger>
                         <div className="min-w-0 text-xs">
-                          <p className="truncate font-medium text-zinc-900">
-                            {m.user.name}
-                          </p>
+                          <UserProfileTrigger userId={m.user.id} className="block max-w-full rounded-sm">
+                            <p className="truncate font-medium text-zinc-900">
+                              {m.user.name}
+                            </p>
+                          </UserProfileTrigger>
                           <p className="truncate text-zinc-500">
                             {m.projectRole}
                           </p>

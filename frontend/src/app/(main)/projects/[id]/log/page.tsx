@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 type AuditLog = {
@@ -253,13 +254,37 @@ function AuditCard({ log }: { log: AuditLog }) {
 
           {/* Actor */}
           <div className="mt-1.5 flex items-center gap-1.5">
-            <Avatar className="size-5">
-              {log.actor?.image && <AvatarImage src={log.actor.image} />}
-              <AvatarFallback className="text-[9px]">
-                {(log.actor?.name ?? log.actorName).slice(0, 2).toUpperCase()}
-              </AvatarFallback>
-            </Avatar>
-            <span className="text-xs text-zinc-500">oleh <span className="font-medium text-zinc-700">{log.actor?.name ?? log.actorName}</span></span>
+            {log.actorId ? (
+              <UserProfileTrigger userId={log.actorId}>
+                <Avatar className="size-5">
+                  {log.actor?.image && <AvatarImage src={log.actor.image} />}
+                  <AvatarFallback className="text-[9px]">
+                    {(log.actor?.name ?? log.actorName).slice(0, 2).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+              </UserProfileTrigger>
+            ) : (
+              <Avatar className="size-5">
+                {log.actor?.image && <AvatarImage src={log.actor.image} />}
+                <AvatarFallback className="text-[9px]">
+                  {(log.actor?.name ?? log.actorName).slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            )}
+            <span className="text-xs text-zinc-500">
+              oleh{" "}
+              {log.actorId ? (
+                <UserProfileTrigger userId={log.actorId} className="rounded-sm">
+                  <span className="font-medium text-zinc-700">
+                    {log.actor?.name ?? log.actorName}
+                  </span>
+                </UserProfileTrigger>
+              ) : (
+                <span className="font-medium text-zinc-700">
+                  {log.actor?.name ?? log.actorName}
+                </span>
+              )}
+            </span>
           </div>
 
           {/* Toggle diff */}

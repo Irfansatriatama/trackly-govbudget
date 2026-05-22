@@ -24,6 +24,7 @@ import { MemberImportDialog } from "@/components/features/members/MemberImportDi
 import { CompanyManageDialog } from "@/components/features/members/CompanyManageDialog";
 import { ClientPortalUserDetailDialog } from "@/components/features/clients/client-portal-user-detail-dialog";
 import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -503,16 +504,20 @@ export function MembersPageClient() {
                   >
                     <td className="px-4 py-3 align-middle">
                       <div className="flex items-center gap-3">
-                        <Avatar className="h-9 w-9">
-                          {u.image ? (
-                            <AvatarImage src={u.image} alt="" />
-                          ) : null}
-                          <AvatarFallback className="text-xs">
-                            {initials(u.name)}
-                          </AvatarFallback>
-                        </Avatar>
+                        <UserProfileTrigger userId={u.id}>
+                          <Avatar className="h-9 w-9">
+                            {u.image ? (
+                              <AvatarImage src={u.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-xs">
+                              {initials(u.name)}
+                            </AvatarFallback>
+                          </Avatar>
+                        </UserProfileTrigger>
                         <div className="min-w-0">
-                          <p className="truncate font-medium">{u.name}</p>
+                          <UserProfileTrigger userId={u.id} className="block max-w-full rounded-sm">
+                            <p className="truncate font-medium">{u.name}</p>
+                          </UserProfileTrigger>
                           <p className="text-muted-foreground truncate text-xs">
                             {u.username ?? "—"} · {u.email}
                           </p>

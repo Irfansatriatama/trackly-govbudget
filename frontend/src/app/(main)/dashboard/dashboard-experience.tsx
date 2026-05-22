@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { projectDisplayProgressPercent } from "@/lib/project-progress-display";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   ProgressOverviewCard,
@@ -525,18 +526,22 @@ export function DashboardExperience({
                     key={w.userId}
                     className="flex items-center gap-3 px-4 py-3"
                   >
-                    <Avatar className="size-9 shrink-0">
-                      {w.image ? (
-                        <AvatarImage src={w.image} alt="" />
-                      ) : null}
-                      <AvatarFallback className="text-[10px]">
-                        {w.name.slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
+                    <UserProfileTrigger userId={w.userId} className="shrink-0">
+                      <Avatar className="size-9">
+                        {w.image ? (
+                          <AvatarImage src={w.image} alt="" />
+                        ) : null}
+                        <AvatarFallback className="text-[10px]">
+                          {w.name.slice(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                    </UserProfileTrigger>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-zinc-900">
-                        {w.name}
-                      </p>
+                      <UserProfileTrigger userId={w.userId} className="block max-w-full rounded-sm">
+                        <p className="truncate text-sm font-medium text-zinc-900">
+                          {w.name}
+                        </p>
+                      </UserProfileTrigger>
                       <div className="mt-1.5 flex items-center gap-2">
                         <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100">
                           <div

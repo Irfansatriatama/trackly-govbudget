@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
+import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -1084,18 +1085,22 @@ export function ProjectFormModal({
                               }
                               className="shrink-0"
                             />
-                            <Avatar className="size-8 shrink-0">
-                              {u.image ? (
-                                <AvatarImage src={u.image} alt="" />
-                              ) : null}
-                              <AvatarFallback className="text-[10px]">
-                                {u.name.slice(0, 2).toUpperCase()}
-                              </AvatarFallback>
-                            </Avatar>
+                            <UserProfileTrigger userId={u.id} className="shrink-0">
+                              <Avatar className="size-8">
+                                {u.image ? (
+                                  <AvatarImage src={u.image} alt="" />
+                                ) : null}
+                                <AvatarFallback className="text-[10px]">
+                                  {u.name.slice(0, 2).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+                            </UserProfileTrigger>
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-medium">
-                                {u.name}
-                              </p>
+                              <UserProfileTrigger userId={u.id} className="block max-w-full rounded-sm">
+                                <p className="truncate text-sm font-medium">
+                                  {u.name}
+                                </p>
+                              </UserProfileTrigger>
                               <p className="truncate text-xs text-muted-foreground">
                                 {u.position || u.role}
                               </p>
@@ -1135,18 +1140,22 @@ export function ProjectFormModal({
                               }
                               className="shrink-0"
                             />
-                            <Avatar className="size-8 shrink-0">
-                              {u.image ? (
-                                <AvatarImage src={u.image} alt="" />
-                              ) : null}
-                              <AvatarFallback className="bg-violet-100 text-[10px] text-violet-700">
-                                {u.name.slice(0, 2).toUpperCase()}
-                              </AvatarFallback>
-                            </Avatar>
+                            <UserProfileTrigger userId={u.id} className="shrink-0">
+                              <Avatar className="size-8">
+                                {u.image ? (
+                                  <AvatarImage src={u.image} alt="" />
+                                ) : null}
+                                <AvatarFallback className="bg-violet-100 text-[10px] text-violet-700">
+                                  {u.name.slice(0, 2).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+                            </UserProfileTrigger>
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-medium">
-                                {u.name}
-                              </p>
+                              <UserProfileTrigger userId={u.id} className="block max-w-full rounded-sm">
+                                <p className="truncate text-sm font-medium">
+                                  {u.name}
+                                </p>
+                              </UserProfileTrigger>
                               <p className="truncate text-xs text-muted-foreground">
                                 {u.position || "Client"}
                               </p>
