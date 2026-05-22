@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -130,6 +135,9 @@ const BULK_PRIORITY_ITEMS = [
 
 export default function BacklogPage() {
   const { id: projectId } = useParams<{ id: string }>();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
@@ -187,6 +195,19 @@ export default function BacklogPage() {
   useEffect(() => {
     resetPagination();
   }, [pageSize]);
+
+  useEffect(() => {
+    const taskIdFromUrl = searchParams.get("taskId")?.trim();
+    if (!taskIdFromUrl) return;
+
+    setDetailTaskId(taskIdFromUrl);
+    setDetailOpen(true);
+
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("taskId");
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [searchParams, router, pathname]);
 
   const isClientSort = sortBy === "epic" || sortBy === "assignee";
   const apiSortBy = isClientSort ? "taskNumber" : sortBy;

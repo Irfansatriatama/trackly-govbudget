@@ -9,7 +9,10 @@ export function notificationHref(n: {
   const { entityType, entityId, projectId } = n;
   switch (entityType) {
     case "task":
-      return projectId ? `/projects/${projectId}/backlog` : null;
+      if (!projectId) return null;
+      return entityId
+        ? `/projects/${projectId}/backlog?taskId=${encodeURIComponent(entityId)}`
+        : `/projects/${projectId}/backlog`;
     case "sprint":
       return projectId ? `/projects/${projectId}/sprint` : null;
     case "meeting":
