@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
+import { authClient, useSession } from "@/lib/auth-client";
 import { api } from "@/lib/api/client";
 import { uploadFile } from "@/lib/upload";
 import { ImageDropZone } from "@/components/ui/image-drop-zone";
@@ -169,20 +169,50 @@ export function ProfilePageClient() {
         linkedin: linkedin.trim() || undefined,
         github: github.trim() || undefined,
       };
+
+      let nextImage: string | null | undefined;
       if (avatarFile) {
         const { url } = await uploadFile(avatarFile, "avatars");
         patchBody.image = url;
+        nextImage = url;
       } else if (removeAvatar) {
         patchBody.image = "";
+        nextImage = null;
       }
+
+      const nameChanged = n !== (q.data?.name ?? "");
+      const imageChanged = nextImage !== undefined;
 
       await api.patch(`/api/users/${userId}`, patchBody);
       if (password) {
         await api.patch(`/api/users/${userId}/password`, { password });
       }
+
+      return { name: n, nameChanged, image: nextImage, imageChanged };
     },
-    onSuccess: async () => {
+    onSuccess: async ({ name: savedName, nameChanged, image, imageChanged }) => {
       toast.success("Profil disimpan");
+
+      if (nameChanged || imageChanged) {
+        const sessionPayload: { name?: string; image?: string } = {};
+        if (nameChanged) sessionPayload.name = savedName;
+        if (imageChanged) sessionPayload.image = image ?? "";
+        await authClient.updateUser(sessionPayload);
+      }
+
+      qc.setQueryData<UserMe>(["user", "me", userId], (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          ...(nameChanged ? { name: savedName } : {}),
+          ...(imageChanged ? { image: image ?? null } : {}),
+        };
+      });
+
+      if (imageChanged) {
+        setAvatarPreview(image ?? null);
+      }
+
       await qc.invalidateQueries({ queryKey: ["user", "me", userId] });
       await refetchSession();
       router.refresh();
