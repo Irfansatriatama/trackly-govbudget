@@ -23,6 +23,9 @@ type NotifRow = {
   entityType: string;
   entityId: string;
   projectId: string | null;
+  actorName?: string | null;
+  actorAvatar?: string | null;
+  projectName?: string | null;
 };
 
 export function NotificationBell() {
@@ -108,6 +111,9 @@ export function NotificationBell() {
                   timeLabel={formatRelativeTimeId(n.createdAt)}
                   read={n.read}
                   entityType={n.entityType}
+                  actorName={n.actorName}
+                  actorAvatar={n.actorAvatar}
+                  projectName={n.projectName}
                   variant="dropdown"
                   className={cn(
                     "motion-safe:transition-transform motion-safe:duration-150",

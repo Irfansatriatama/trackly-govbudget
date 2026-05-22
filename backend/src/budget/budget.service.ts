@@ -887,6 +887,14 @@ export class BudgetService {
     return { ok: true };
   }
 
+  private async resolveActorAvatar(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { image: true },
+    });
+    return user?.image ?? null;
+  }
+
   private async notifyApprovers(
     tx: { id: string; title: string },
     actor: Actor,
@@ -899,12 +907,15 @@ export class BudgetService {
     );
     if (!userIds.size) return;
 
+    const actorAvatar = await this.resolveActorAvatar(actor.id);
+
     await this.notifications.createMany(
       this.prisma,
       [...userIds].map((userId) => ({
         userId,
         actorId: actor.id,
         actorName: actor.name,
+        actorAvatar,
         entityType: 'budget',
         entityId: tx.id,
         entityName: tx.title,
@@ -996,11 +1007,14 @@ export class BudgetService {
       });
     });
 
+    const actorAvatar = await this.resolveActorAvatar(actor.id);
+
     await this.notifications.createMany(this.prisma, [
       {
         userId: existing.requesterId,
         actorId: actor.id,
         actorName: actor.name,
+        actorAvatar,
         entityType: 'budget',
         entityId: id,
         entityName: existing.title,
@@ -1045,11 +1059,14 @@ export class BudgetService {
       });
     });
 
+    const actorAvatar = await this.resolveActorAvatar(actor.id);
+
     await this.notifications.createMany(this.prisma, [
       {
         userId: existing.requesterId,
         actorId: actor.id,
         actorName: actor.name,
+        actorAvatar,
         entityType: 'budget',
         entityId: id,
         entityName: existing.title,

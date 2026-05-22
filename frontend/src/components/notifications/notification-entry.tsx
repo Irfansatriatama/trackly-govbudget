@@ -13,6 +13,8 @@ import {
   Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { initialsFromName } from "@/lib/meetings-constants";
 import { cn } from "@/lib/utils";
 
 const ENTITY_ICONS: Record<string, LucideIcon> = {
@@ -39,6 +41,9 @@ type Props = {
   timeLabel: string;
   read: boolean;
   entityType: string;
+  actorName?: string | null;
+  actorAvatar?: string | null;
+  projectName?: string | null;
   variant: Variant;
   className?: string;
 };
@@ -48,11 +53,16 @@ export function NotificationEntry({
   timeLabel,
   read,
   entityType,
+  actorName,
+  actorAvatar,
+  projectName,
   variant,
   className,
 }: Props) {
   const Icon = notificationEntityIcon(entityType);
   const compact = variant === "dropdown";
+  const showActorAvatar = Boolean(actorName?.trim());
+  const showProjectName = Boolean(projectName?.trim());
 
   return (
     <div
@@ -85,17 +95,41 @@ export function NotificationEntry({
         </>
       ) : null}
 
-      <div
-        className={cn(
-          "flex shrink-0 items-center justify-center rounded-full",
-          compact ? "h-8 w-8" : "h-10 w-10",
-          read
-            ? "bg-muted text-muted-foreground"
-            : "bg-primary/15 text-primary dark:bg-primary/20",
-        )}
-      >
-        <Icon className={cn(compact ? "h-4 w-4" : "h-[18px] w-[18px]")} />
-      </div>
+      {showActorAvatar ? (
+        <Avatar
+          className={cn(
+            "shrink-0",
+            compact ? "h-8 w-8" : "h-10 w-10",
+            !read && "ring-2 ring-primary/20",
+          )}
+        >
+          {actorAvatar ? (
+            <AvatarImage src={actorAvatar} alt="" />
+          ) : null}
+          <AvatarFallback
+            className={cn(
+              compact ? "text-[10px]" : "text-xs",
+              read
+                ? "bg-muted text-muted-foreground"
+                : "bg-primary/15 text-primary dark:bg-primary/20",
+            )}
+          >
+            {initialsFromName(actorName!)}
+          </AvatarFallback>
+        </Avatar>
+      ) : (
+        <div
+          className={cn(
+            "flex shrink-0 items-center justify-center rounded-full",
+            compact ? "h-8 w-8" : "h-10 w-10",
+            read
+              ? "bg-muted text-muted-foreground"
+              : "bg-primary/15 text-primary dark:bg-primary/20",
+          )}
+        >
+          <Icon className={cn(compact ? "h-4 w-4" : "h-[18px] w-[18px]")} />
+        </div>
+      )}
 
       <div className="min-w-0 flex-1">
         <div className="flex items-start gap-2">
@@ -114,9 +148,20 @@ export function NotificationEntry({
             </span>
           ) : null}
         </div>
+        {showProjectName ? (
+          <p
+            className={cn(
+              "mt-0.5 truncate text-muted-foreground/90",
+              compact ? "text-[11px]" : "text-xs",
+            )}
+          >
+            {projectName}
+          </p>
+        ) : null}
         <p
           className={cn(
-            "mt-1 flex items-center gap-1.5 text-muted-foreground",
+            "flex items-center gap-1.5 text-muted-foreground",
+            showProjectName ? "mt-0.5" : "mt-1",
             compact ? "text-[11px]" : "text-xs",
           )}
         >

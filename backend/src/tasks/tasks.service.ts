@@ -185,17 +185,28 @@ export class TasksService {
     });
   }
 
+  private async resolveActorAvatar(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<string | null> {
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { image: true },
+    });
+    return user?.image ?? null;
+  }
+
   private async resolveNotificationContext(
     tx: Prisma.TransactionClient,
     session: { id: string; name: string },
     projectId: string,
   ): Promise<{ actorAvatar: string | null; projectName: string | null }> {
-    const [actorUser, project] = await Promise.all([
-      tx.user.findUnique({ where: { id: session.id }, select: { image: true } }),
+    const [actorAvatar, project] = await Promise.all([
+      this.resolveActorAvatar(tx, session.id),
       tx.project.findUnique({ where: { id: projectId }, select: { name: true } }),
     ]);
     return {
-      actorAvatar: actorUser?.image ?? null,
+      actorAvatar,
       projectName: project?.name ?? null,
     };
   }
@@ -1062,18 +1073,24 @@ export class TasksService {
         where: { projectId: t.projectId, userId: { not: session.id } },
         select: { userId: true },
       });
+      const { actorAvatar, projectName } = await this.resolveNotificationContext(
+        tx,
+        session,
+        t.projectId,
+      );
+      const notifBase = this.taskNotificationBase(
+        session,
+        actorAvatar,
+        t,
+        projectName,
+      );
       await this.notifications.createMany(
         tx,
         memberIds.map((m) => ({
+          ...notifBase,
           userId: m.userId,
-          actorId: session.id,
-          actorName: session.name,
-          entityType: 'task',
-          entityId: t.id,
-          entityName: t.title,
           action: 'created',
           message: `${session.name} created task "${t.title}"`,
-          projectId: t.projectId,
         })),
       );
       await recalcProjectProgress(tx, t.projectId);
@@ -1934,25 +1951,20 @@ export class TasksService {
         ],
         session.id,
       );
-      const { actorAvatar } = await this.resolveNotificationContext(
-        tx,
+      const actorAvatar = await this.resolveActorAvatar(tx, session.id);
+      const notifBase = this.taskNotificationBase(
         session,
-        taskMeta.projectId,
+        actorAvatar,
+        taskMeta,
+        taskMeta.project.name,
       );
       await this.notifications.createMany(
         tx,
         recipients.map((userId) => ({
+          ...notifBase,
           userId,
-          actorId: session.id,
-          actorName: session.name,
-          actorAvatar,
-          entityType: 'task',
-          entityId: taskMeta.id,
-          entityName: taskMeta.title,
           action: 'comment_created',
           message: `${session.name} menambahkan komentar di task "${taskMeta.title}"`,
-          projectId: taskMeta.projectId,
-          projectName: taskMeta.project.name,
         })),
       );
 

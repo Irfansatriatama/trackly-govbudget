@@ -25,6 +25,9 @@ type N = {
   entityType: string;
   entityId: string;
   projectId: string | null;
+  actorName?: string | null;
+  actorAvatar?: string | null;
+  projectName?: string | null;
 };
 
 type PagePayload = {
@@ -206,6 +209,9 @@ export default function NotificationsPage() {
                 timeLabel={formatRelativeTimeId(n.createdAt)}
                 read={n.read}
                 entityType={n.entityType}
+                actorName={n.actorName}
+                actorAvatar={n.actorAvatar}
+                projectName={n.projectName}
                 variant="page"
                 className={cn(
                   "min-h-[4.25rem] flex-1",
