@@ -145,7 +145,11 @@ export class ProjectsController {
     @Body() dto: UpdateProjectMemberDto,
   ) {
     return this.projects.updateMember(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       userId,
       dto,
@@ -159,7 +163,11 @@ export class ProjectsController {
     @Param('userId') userId: string,
   ) {
     return this.projects.removeMember(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       userId,
     );

@@ -9,6 +9,7 @@ import {
 } from '../common/list-pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActivityLogService } from '../common/services/activity-log.service';
+import { NotificationService } from '../common/services/notification.service';
 import { assertProjectAccess } from '../lib/project-access';
 import { taskCountsByProjectId } from '../lib/project-task-counts';
 import { CreateProjectDto } from './dto/create-project.dto';
@@ -36,6 +37,13 @@ const cardSelect = {
   tags: true,
   createdAt: true,
 } as const;
+
+const PROJECT_ROLE_LABELS: Record<string, string> = {
+  PM: 'Project Manager',
+  DEVELOPER: 'Developer',
+  VIEWER: 'Viewer',
+  CLIENT: 'Client',
+};
 
 /** Simpan audit dalam bentuk { field: { before, after } } agar UI bisa menampilkan diff. */
 function auditField(
@@ -67,10 +75,58 @@ export class ProjectsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activityLog: ActivityLogService,
+    private readonly notifications: NotificationService,
   ) {}
 
   private actor(session: { id: string; name: string }) {
     return { id: session.id, name: session.name };
+  }
+
+  private async resolveActorAvatar(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { image: true },
+    });
+    return user?.image ?? null;
+  }
+
+  private async resolveProjectNotificationContext(
+    projectId: string,
+    session: { id: string; name: string },
+  ): Promise<{ actorAvatar: string | null; projectName: string | null }> {
+    const [actorAvatar, project] = await Promise.all([
+      this.resolveActorAvatar(session.id),
+      this.prisma.project.findUnique({
+        where: { id: projectId },
+        select: { name: true },
+      }),
+    ]);
+    return {
+      actorAvatar,
+      projectName: project?.name ?? null,
+    };
+  }
+
+  private projectNotificationBase(
+    session: { id: string; name: string },
+    actorAvatar: string | null,
+    projectId: string,
+    projectName: string | null,
+  ) {
+    return {
+      actorId: session.id,
+      actorName: session.name,
+      actorAvatar,
+      entityType: 'project' as const,
+      entityId: projectId,
+      entityName: projectName,
+      projectId,
+      projectName,
+    };
+  }
+
+  private projectRoleLabel(role: string): string {
+    return PROJECT_ROLE_LABELS[role.toUpperCase()] ?? role;
   }
 
   /** Maps PATCH body date fields to Prisma: undefined = skip, null = clear, Date = set. */
@@ -625,7 +681,7 @@ export class ProjectsService {
     if (session.role !== 'admin') {
       throw new ForbiddenException();
     }
-    return this.prisma.projectMember.create({
+    const member = await this.prisma.projectMember.create({
       data: {
         projectId,
         userId: dto.userId,
@@ -638,10 +694,29 @@ export class ProjectsService {
         },
       },
     });
+
+    const { actorAvatar, projectName } =
+      await this.resolveProjectNotificationContext(projectId, session);
+    const notifBase = this.projectNotificationBase(
+      session,
+      actorAvatar,
+      projectId,
+      projectName,
+    );
+    await this.notifications.createMany(this.prisma, [
+      {
+        ...notifBase,
+        userId: dto.userId,
+        action: 'member_added',
+        message: `${session.name} added you to project "${projectName ?? ''}"`,
+      },
+    ]);
+
+    return member;
   }
 
   async updateMember(
-    session: { id: string; role: string },
+    session: { id: string; name: string; role: string },
     projectId: string,
     userId: string,
     dto: UpdateProjectMemberDto,
@@ -650,7 +725,15 @@ export class ProjectsService {
     if (session.role !== 'admin') {
       throw new ForbiddenException();
     }
-    return this.prisma.projectMember.update({
+    const existing = await this.prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+      select: { projectRole: true },
+    });
+    if (!existing) {
+      throw new NotFoundException();
+    }
+
+    const member = await this.prisma.projectMember.update({
       where: { projectId_userId: { projectId, userId } },
       data: { projectRole: dto.projectRole },
       select: {
@@ -658,10 +741,32 @@ export class ProjectsService {
         user: { select: { id: true, name: true } },
       },
     });
+
+    if (existing.projectRole !== dto.projectRole) {
+      const { actorAvatar, projectName } =
+        await this.resolveProjectNotificationContext(projectId, session);
+      const notifBase = this.projectNotificationBase(
+        session,
+        actorAvatar,
+        projectId,
+        projectName,
+      );
+      const roleLabel = this.projectRoleLabel(dto.projectRole);
+      await this.notifications.createMany(this.prisma, [
+        {
+          ...notifBase,
+          userId,
+          action: 'member_role_changed',
+          message: `${session.name} changed your role in project "${projectName ?? ''}" to ${roleLabel}`,
+        },
+      ]);
+    }
+
+    return member;
   }
 
   async removeMember(
-    session: { id: string; role: string },
+    session: { id: string; name: string; role: string },
     projectId: string,
     userId: string,
   ) {
@@ -669,6 +774,38 @@ export class ProjectsService {
     if (session.role !== 'admin') {
       throw new ForbiddenException();
     }
+
+    const [project, existing] = await Promise.all([
+      this.prisma.project.findUnique({
+        where: { id: projectId },
+        select: { name: true },
+      }),
+      this.prisma.projectMember.findUnique({
+        where: { projectId_userId: { projectId, userId } },
+        select: { userId: true },
+      }),
+    ]);
+    if (!existing) {
+      throw new NotFoundException();
+    }
+
+    const actorAvatar = await this.resolveActorAvatar(session.id);
+    const projectName = project?.name ?? null;
+    const notifBase = this.projectNotificationBase(
+      session,
+      actorAvatar,
+      projectId,
+      projectName,
+    );
+    await this.notifications.createMany(this.prisma, [
+      {
+        ...notifBase,
+        userId,
+        action: 'member_removed',
+        message: `You have been removed from project "${projectName ?? ''}"`,
+      },
+    ]);
+
     await this.prisma.projectMember.delete({
       where: { projectId_userId: { projectId, userId } },
     });
