@@ -20,6 +20,13 @@ import {
   taskWhereDeveloperGanttInvolved,
 } from '../lib/task-developer-scope';
 import { KANBAN_COLUMN_DB_STATUSES } from '../tasks/kanban-column';
+import {
+  buildDashboardMeta,
+  dashboardSkipForPage,
+  dashboardTakeForPage,
+  parseDashboardLimit,
+  parseDashboardPage,
+} from '../common/dashboard-pagination';
 
 const DONE_STATUSES = ['done', 'completed'] as const;
 const CANCEL_STATUSES = ['cancelled', 'canceled'] as const;
@@ -310,29 +317,42 @@ export class ReportsService {
     userId: string,
     role: string,
     projectIdParam?: string,
+    pageParam?: string,
+    limitParam?: string,
   ) {
+    const page = parseDashboardPage(pageParam);
+    const take = parseDashboardLimit(
+      limitParam,
+      dashboardTakeForPage(page),
+    );
+    const skip = dashboardSkipForPage(page);
     const base = this.mergeDeveloperAssignedReportsScope(
       role,
       userId,
       await this.taskWhereForDashboardScope(userId, role, projectIdParam),
     );
+    const where = {
+      ...base,
+      dueDate: { not: null },
+      status: { notIn: [...DONE_STATUSES, ...CANCEL_STATUSES] },
+    };
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const tasks = await this.prisma.task.findMany({
-      where: {
-        ...base,
-        dueDate: { not: null },
-        status: { notIn: [...DONE_STATUSES, ...CANCEL_STATUSES] },
-      },
-      select: {
-        id: true,
-        title: true,
-        dueDate: true,
-        project: { select: { id: true, name: true } },
-      },
-      orderBy: { dueDate: 'asc' },
-      take: 20,
-    });
+    const [total, tasks] = await this.prisma.$transaction([
+      this.prisma.task.count({ where }),
+      this.prisma.task.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          dueDate: true,
+          project: { select: { id: true, name: true } },
+        },
+        orderBy: { dueDate: 'asc' },
+        skip,
+        take,
+      }),
+    ]);
     const items = tasks.map((t) => {
       const due = t.dueDate ? new Date(t.dueDate) : null;
       let overdueDays: number | null = null;
@@ -353,7 +373,172 @@ export class ReportsService {
         overdueDays,
       };
     });
-    return { items };
+    return {
+      items,
+      meta: buildDashboardMeta(total, page, items.length),
+    };
+  }
+
+  async dashboardMyTasks(
+    userId: string,
+    role: string,
+    pageParam?: string,
+    limitParam?: string,
+  ) {
+    const page = parseDashboardPage(pageParam);
+    const take = parseDashboardLimit(
+      limitParam,
+      dashboardTakeForPage(page),
+    );
+    const skip = dashboardSkipForPage(page);
+    const projectFilter = this.projectWhereForDashboard(userId, role);
+    const notDone = { notIn: [...DONE_STATUSES, ...CANCEL_STATUSES] };
+    const where = {
+      project: projectFilter,
+      deletedAt: null,
+      status: notDone,
+      assignees: { some: { userId } },
+    } satisfies Prisma.TaskWhereInput;
+
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.task.count({ where }),
+      this.prisma.task.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+          project: { select: { id: true, name: true } },
+        },
+        orderBy: [{ dueDate: 'asc' }, { title: 'asc' }],
+        skip,
+        take,
+      }),
+    ]);
+
+    return {
+      items: rows,
+      meta: buildDashboardMeta(total, page, rows.length),
+    };
+  }
+
+  async dashboardRecentProjects(
+    userId: string,
+    role: string,
+    pageParam?: string,
+    limitParam?: string,
+  ) {
+    const page = parseDashboardPage(pageParam);
+    const take = parseDashboardLimit(
+      limitParam,
+      dashboardTakeForPage(page),
+    );
+    const skip = dashboardSkipForPage(page);
+    const projectFilter = this.projectWhereForDashboard(userId, role);
+
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.project.count({ where: projectFilter }),
+      this.prisma.project.findMany({
+        where: projectFilter,
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          progress: true,
+          coverColor: true,
+        },
+        orderBy: { updatedAt: 'desc' },
+        skip,
+        take,
+      }),
+    ]);
+
+    const ids = rows.map((p) => p.id);
+    const recentStats = await taskCountsByProjectId(this.prisma, ids);
+    const items = rows.map((p) => {
+      const t = recentStats.get(p.id) ?? { taskDone: 0, taskTotal: 0 };
+      return { ...p, taskDone: t.taskDone, taskTotal: t.taskTotal };
+    });
+
+    return {
+      items,
+      meta: buildDashboardMeta(total, page, items.length),
+    };
+  }
+
+  /** Gantt dashboard (satu proyek): task paginated + sprint meta di halaman pertama. */
+  async dashboardGantt(
+    userId: string,
+    role: string,
+    projectId: string,
+    assigneeIdParam?: string,
+    pageParam?: string,
+    limitParam?: string,
+  ) {
+    await this.assertDashboardProjectRead(userId, role, projectId);
+    const page = parseDashboardPage(pageParam);
+    const take = parseDashboardLimit(
+      limitParam,
+      dashboardTakeForPage(page),
+    );
+    const skip = dashboardSkipForPage(page);
+
+    let base: Prisma.TaskWhereInput = {
+      AND: [{ projectId }, { deletedAt: null }],
+    };
+    const r = role.toLowerCase();
+    if (r === 'developer') {
+      base = this.mergeDeveloperGanttDashboardScope(role, userId, base);
+    } else if (assigneeIdParam && assigneeIdParam !== 'all') {
+      base = {
+        AND: [
+          ...(Array.isArray(base.AND) ? base.AND : [base]),
+          { assignees: { some: { userId: assigneeIdParam } } },
+        ],
+      };
+    }
+
+    const [total, tasks] = await this.prisma.$transaction([
+      this.prisma.task.count({ where: base }),
+      this.prisma.task.findMany({
+        where: base,
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          startDate: true,
+          dueDate: true,
+          createdAt: true,
+          sprintId: true,
+          dependsOn: {
+            where: { deletedAt: null },
+            select: { dependsOnId: true },
+          },
+          project: { select: { id: true, name: true, code: true } },
+          sprint: { select: { id: true, name: true } },
+        },
+        orderBy: [{ dueDate: 'asc' }, { title: 'asc' }],
+        skip,
+        take,
+      }),
+    ]);
+
+    const sprintRows =
+      page === 1
+        ? await this.prisma.sprint.findMany({
+            where: { projectId, deletedAt: null },
+            select: { id: true, name: true },
+            orderBy: [{ startDate: 'desc' }, { name: 'asc' }],
+          })
+        : [];
+
+    return {
+      items: tasks,
+      sprints: sprintRows,
+      meta: buildDashboardMeta(total, page, tasks.length),
+    };
   }
 
   async progress(userId: string, role: string, projectId: string) {
@@ -831,9 +1016,7 @@ export class ReportsService {
       clientCount,
       userCount,
       openTasksCount,
-      myTasks,
       accessibleProjects,
-      recentProjects,
       assigneeRows,
     ] = await this.prisma.$transaction([
       this.prisma.project.count({ where: projectFilter }),
@@ -842,40 +1025,10 @@ export class ReportsService {
       }),
       this.prisma.user.count({ where: { status: 'active' } }),
       this.prisma.task.count({ where: openTaskWhere }),
-      this.prisma.task.findMany({
-        where: {
-          project: projectFilter,
-          deletedAt: null,
-          status: notDone,
-          assignees: { some: { userId } },
-        },
-        select: {
-          id: true,
-          title: true,
-          status: true,
-          priority: true,
-          dueDate: true,
-          project: { select: { id: true, name: true } },
-        },
-        orderBy: [{ dueDate: 'asc' }, { title: 'asc' }],
-        take: 20,
-      }),
       this.prisma.project.findMany({
         where: projectFilter,
         select: { id: true, name: true },
         orderBy: { name: 'asc' },
-      }),
-      this.prisma.project.findMany({
-        where: projectFilter,
-        select: {
-          id: true,
-          name: true,
-          status: true,
-          progress: true,
-          coverColor: true,
-        },
-        orderBy: { updatedAt: 'desc' },
-        take: 8,
       }),
       this.prisma.taskAssignee.findMany({
         where: {
@@ -917,13 +1070,6 @@ export class ReportsService {
 
     const kpiCards = await this.dashboardKpiCards(userId, role);
 
-    const recentIds = recentProjects.map((p) => p.id);
-    const recentStats = await taskCountsByProjectId(this.prisma, recentIds);
-    const recentProjectsWithTasks = recentProjects.map((p) => {
-      const t = recentStats.get(p.id) ?? { taskDone: 0, taskTotal: 0 };
-      return { ...p, taskDone: t.taskDone, taskTotal: t.taskTotal };
-    });
-
     return {
       stats: {
         projects: projectCount,
@@ -933,9 +1079,9 @@ export class ReportsService {
       },
       kpiCards,
       accessibleProjects,
-      recentProjects: recentProjectsWithTasks,
+      recentProjects: [],
       teamWorkload,
-      myTasks,
+      myTasks: [],
     };
   }
 

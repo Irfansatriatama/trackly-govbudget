@@ -21,6 +21,52 @@ export class ReportsDashboardController {
     );
   }
 
+  @Get('my-tasks')
+  dashboardMyTasks(
+    @Session() session: UserSession<typeof auth>,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reports.dashboardMyTasks(
+      session.user.id,
+      session.user.role as string,
+      page,
+      limit,
+    );
+  }
+
+  @Get('recent-projects')
+  dashboardRecentProjects(
+    @Session() session: UserSession<typeof auth>,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reports.dashboardRecentProjects(
+      session.user.id,
+      session.user.role as string,
+      page,
+      limit,
+    );
+  }
+
+  @Get('gantt')
+  dashboardGantt(
+    @Session() session: UserSession<typeof auth>,
+    @Query('projectId') projectId: string,
+    @Query('assigneeId') assigneeId?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reports.dashboardGantt(
+      session.user.id,
+      session.user.role as string,
+      projectId,
+      assigneeId,
+      page,
+      limit,
+    );
+  }
+
   @Get('gantt-bundle')
   dashboardGanttBundle(
     @Session() session: UserSession<typeof auth>,
@@ -61,11 +107,15 @@ export class ReportsDashboardController {
   dashboardUpcomingDeadlines(
     @Session() session: UserSession<typeof auth>,
     @Query('projectId') projectId?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     return this.reports.dashboardUpcomingDeadlines(
       session.user.id,
       session.user.role as string,
       projectId,
+      page,
+      limit,
     );
   }
 }

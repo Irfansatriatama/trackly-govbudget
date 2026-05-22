@@ -32,6 +32,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DashboardInfiniteSentinel } from "@/components/features/dashboard/dashboard-infinite-sentinel";
+import {
+  flattenDashboardPages,
+  useDashboardInfinite,
+} from "@/lib/hooks/use-dashboard-infinite";
 
 export type AccessibleProject = { id: string; name: string };
 
@@ -435,15 +440,12 @@ export function UpcomingDeadlinesCard({
   onOpenTask?: (item: UpcomingDeadlineItem) => void;
 }) {
   const [projectId, setProjectId] = useState("all");
-  const q = useQuery({
+  const q = useDashboardInfinite<UpcomingDeadlineItem>({
     queryKey: ["dashboard", "upcoming-deadlines", projectId],
-    queryFn: async () => {
-      const res = await api.get<{ items: UpcomingDeadlineItem[] }>(
-        `/api/reports/dashboard/upcoming-deadlines?projectId=${encodeURIComponent(projectQueryParam(projectId))}`,
-      );
-      return res.data;
-    },
+    path: "/api/reports/dashboard/upcoming-deadlines",
+    params: { projectId: projectQueryParam(projectId) },
   });
+  const items = flattenDashboardPages(q.data);
 
   return (
     <Card className="flex h-[420px] max-h-[420px] flex-col overflow-hidden border-zinc-200/90 shadow-sm">
@@ -470,13 +472,14 @@ export function UpcomingDeadlinesCard({
           </div>
         ) : q.isError ? (
           <p className="p-4 text-sm text-destructive">Gagal memuat data.</p>
-        ) : !q.data?.items.length ? (
+        ) : !items.length ? (
           <p className="p-4 text-sm text-zinc-500">
             Tidak ada deadline mendatang di ruang lingkup ini.
           </p>
         ) : (
-          <ul className="divide-y divide-zinc-100">
-            {q.data.items.map((t) => {
+          <>
+            <ul className="divide-y divide-zinc-100">
+              {items.map((t) => {
               const inner = (
                 <>
                   <AlertTriangle
@@ -533,7 +536,13 @@ export function UpcomingDeadlinesCard({
                 </li>
               );
             })}
-          </ul>
+            </ul>
+            <DashboardInfiniteSentinel
+              hasMore={q.hasNextPage}
+              isFetchingNextPage={q.isFetchingNextPage}
+              onLoadMore={() => void q.fetchNextPage()}
+            />
+          </>
         )}
       </CardContent>
     </Card>

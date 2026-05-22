@@ -31,6 +31,13 @@ import {
   UpcomingDeadlinesCard,
   type UpcomingDeadlineItem,
 } from "@/components/features/dashboard/dashboard-widgets";
+import { DashboardInfiniteSentinel } from "@/components/features/dashboard/dashboard-infinite-sentinel";
+import {
+  dashboardTotalCount,
+  flattenDashboardPages,
+  useDashboardInfinite,
+} from "@/lib/hooks/use-dashboard-infinite";
+import { Skeleton } from "@/components/ui/skeleton";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
 import { useSession } from "@/lib/auth-client";
@@ -90,6 +97,9 @@ export type DashboardExperienceData = {
     project: { id: string; name: string };
   }[];
 };
+
+type DashboardMyTaskItem = DashboardExperienceData["myTasks"][number];
+type DashboardRecentProjectItem = DashboardExperienceData["recentProjects"][number];
 
 function priorityDotClass(p: string) {
   switch (p.toLowerCase()) {
@@ -278,6 +288,19 @@ export function DashboardExperience({
     ...data.teamWorkload.map((w) => w.taskCount),
   );
 
+  const myTasksQ = useDashboardInfinite<DashboardMyTaskItem>({
+    queryKey: ["dashboard", "my-tasks"],
+    path: "/api/reports/dashboard/my-tasks",
+  });
+  const myTasks = flattenDashboardPages(myTasksQ.data);
+  const myTasksTotal = dashboardTotalCount(myTasksQ.data);
+
+  const recentProjectsQ = useDashboardInfinite<DashboardRecentProjectItem>({
+    queryKey: ["dashboard", "recent-projects"],
+    path: "/api/reports/dashboard/recent-projects",
+  });
+  const recentProjects = flattenDashboardPages(recentProjectsQ.data);
+
   return (
     <div className="space-y-8">
       <section className="relative overflow-hidden rounded-2xl border border-indigo-200/60 bg-gradient-to-br from-indigo-600 via-violet-600 to-indigo-800 px-5 py-8 text-white shadow-lg sm:px-8">
@@ -402,22 +425,31 @@ export function DashboardExperience({
               <CardTitle className="text-base font-semibold">
                 Task saya
               </CardTitle>
-              {data.myTasks.length > 0 ? (
+              {myTasksTotal > 0 ? (
                 <span className="flex size-6 items-center justify-center rounded-full bg-zinc-200 text-[10px] font-bold text-zinc-700">
-                  {data.myTasks.length}
+                  {myTasksTotal}
                 </span>
               ) : null}
             </div>
           </CardHeader>
           <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
-            {data.myTasks.length === 0 ? (
+            {myTasksQ.isPending ? (
+              <div className="space-y-2 p-4">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-14 w-full rounded-lg" />
+                ))}
+              </div>
+            ) : myTasksQ.isError ? (
+              <p className="p-4 text-sm text-destructive">Gagal memuat task.</p>
+            ) : myTasks.length === 0 ? (
               <p className="p-4 text-sm text-zinc-500">
                 Belum ada task yang di-assign kepada Anda, atau semua sudah
                 selesai.
               </p>
             ) : (
-              <ul className="divide-y divide-zinc-100">
-                {data.myTasks.map((t) => (
+              <>
+                <ul className="divide-y divide-zinc-100">
+                  {myTasks.map((t) => (
                   <li
                     key={t.id}
                     className="flex items-stretch gap-0 transition-colors hover:bg-zinc-50/80"
@@ -471,7 +503,13 @@ export function DashboardExperience({
                     </div>
                   </li>
                 ))}
-              </ul>
+                </ul>
+                <DashboardInfiniteSentinel
+                  hasMore={myTasksQ.hasNextPage}
+                  isFetchingNextPage={myTasksQ.isFetchingNextPage}
+                  onLoadMore={() => void myTasksQ.fetchNextPage()}
+                />
+              </>
             )}
           </CardContent>
         </Card>
@@ -497,11 +535,22 @@ export function DashboardExperience({
             </Link>
           </CardHeader>
           <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
-            {data.recentProjects.length === 0 ? (
+            {recentProjectsQ.isPending ? (
+              <div className="space-y-2 p-4">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-16 w-full rounded-lg" />
+                ))}
+              </div>
+            ) : recentProjectsQ.isError ? (
+              <p className="p-4 text-sm text-destructive">
+                Gagal memuat proyek.
+              </p>
+            ) : recentProjects.length === 0 ? (
               <p className="p-4 text-sm text-zinc-500">Belum ada proyek.</p>
             ) : (
-              <ul className="divide-y divide-zinc-100">
-                {data.recentProjects.map((p, i) => {
+              <>
+                <ul className="divide-y divide-zinc-100">
+                  {recentProjects.map((p, i) => {
                   const prog = projectDisplayProgressPercent(p);
                   const dot =
                     p.coverColor?.trim() ||
@@ -547,7 +596,13 @@ export function DashboardExperience({
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+                <DashboardInfiniteSentinel
+                  hasMore={recentProjectsQ.hasNextPage}
+                  isFetchingNextPage={recentProjectsQ.isFetchingNextPage}
+                  onLoadMore={() => void recentProjectsQ.fetchNextPage()}
+                />
+              </>
             )}
           </CardContent>
         </Card>

@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { Gantt, ViewMode, type Task as GanttTask } from "gantt-task-react";
 import "gantt-task-react/dist/index.css";
 import { api } from "@/lib/api/client";
@@ -37,6 +37,11 @@ import {
 } from "../gantt/gantt-export";
 import { narrowGanttTodayLine } from "../gantt/gantt-today-line";
 import type { AccessibleProject } from "./dashboard-widgets";
+import { DashboardInfiniteSentinel } from "./dashboard-infinite-sentinel";
+import {
+  dashboardLimitForPage,
+  type DashboardPageMeta,
+} from "@/lib/hooks/use-dashboard-infinite";
 import { useSession } from "@/lib/auth-client";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -47,6 +52,12 @@ type ApiTask = GanttApiTask & {
 };
 
 type SprintRow = { id: string; name: string };
+
+type DashboardGanttPageResponse = {
+  items: ApiTask[];
+  sprints: SprintRow[];
+  meta: DashboardPageMeta;
+};
 
 type ProjectMemberApiRow = {
   projectRole: string;
@@ -184,6 +195,7 @@ function DashboardGanttChartInner({
   const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
   const [assigneePickerQuery, setAssigneePickerQuery] = useState("");
   const [ebKey, setEbKey] = useState(0);
+  const ganttScrollContainerRef = useRef<HTMLDivElement>(null);
 
   const assigneeForQuery = isDeveloper ? "all" : assigneeFilter;
 
@@ -218,40 +230,41 @@ function DashboardGanttChartInner({
     return rows.filter((r) => r.user.name.toLowerCase().includes(q));
   }, [membersQ.data, assigneePickerQuery]);
 
-  // ── Tasks (endpoint sama dengan ProjectGanttChart) ──────────────────────
-  const tasksQ = useQuery({
-    queryKey: ["dashboard-gantt-tasks", projectId, assigneeForQuery],
-    queryFn: async () => {
+  // ── Tasks + sprints (paginated dashboard gantt endpoint) ───────────────
+  const ganttQ = useInfiniteQuery({
+    queryKey: [
+      "dashboard",
+      "gantt",
+      projectId,
+      assigneeForQuery,
+    ],
+    queryFn: async ({ pageParam }) => {
+      const page = pageParam as number;
       const params: Record<string, string> = {
         projectId,
-        page: "1",
-        take: "2000",
-        forGantt: "1",
+        page: String(page),
+        limit: String(dashboardLimitForPage(page)),
       };
       if (assigneeForQuery !== "all") {
         params.assigneeId = assigneeForQuery;
       }
-      const res = await api.get<{ data: ApiTask[] }>("/api/tasks", {
-        params,
-      });
-      return res.data.data;
-    },
-    enabled: !!projectId,
-  });
-
-  // ── Sprints (endpoint sama dengan ProjectGanttChart) ────────────────────
-  const sprintsQ = useQuery({
-    queryKey: ["dashboard-gantt-sprints", projectId],
-    queryFn: async () => {
-      const res = await api.get<SprintRow[]>("/api/sprints", {
-        params: { projectId },
-      });
+      const res = await api.get<DashboardGanttPageResponse>(
+        "/api/reports/dashboard/gantt",
+        { params },
+      );
       return res.data;
     },
+    initialPageParam: 1,
+    getNextPageParam: (last) => last.meta.nextPage ?? undefined,
     enabled: !!projectId,
   });
 
-  const sprints = sprintsQ.data ?? [];
+  const allTasks = useMemo(
+    () => ganttQ.data?.pages.flatMap((p) => p.items) ?? [],
+    [ganttQ.data],
+  );
+
+  const sprints = ganttQ.data?.pages[0]?.sprints ?? [];
 
   const dashboardGanttProjectSelectItems = useMemo(
     () => accessibleProjects.map((p) => ({ value: p.id, label: p.name })),
@@ -259,25 +272,26 @@ function DashboardGanttChartInner({
   );
 
   const dashboardGanttSprintFilterItems = useMemo(() => {
-    const list = sprintsQ.data ?? [];
     return [
       { value: "all", label: "Semua sprint" },
       { value: "none", label: "Tanpa sprint" },
-      ...list.map((s) => ({ value: s.id, label: s.name })),
+      ...sprints.map((s) => ({ value: s.id, label: s.name })),
     ];
-  }, [sprintsQ.data]);
+  }, [sprints]);
 
   const filteredTasks = useMemo(() => {
-    const rows = tasksQ.data ?? [];
+    const rows = allTasks;
     if (sprintFilter === "all") return rows;
     if (sprintFilter === "none") return rows.filter((t) => !t.sprintId);
     return rows.filter((t) => t.sprintId === sprintFilter);
-  }, [tasksQ.data, sprintFilter]);
+  }, [allTasks, sprintFilter]);
 
   const ganttTasks = useMemo(
     () => (filteredTasks.length ? toGanttRows(filteredTasks) : []),
     [filteredTasks],
   );
+
+  const ganttChartHeight = Math.max(308, ganttTasks.length * 44 + 60);
 
   const ganttScrollRef = useRef<HTMLDivElement>(null);
   const [nowTick, setNowTick] = useState(0);
@@ -522,9 +536,9 @@ function DashboardGanttChartInner({
       </div>
 
       {/* ── Content ────────────────────────────────────────────────────── */}
-      {tasksQ.isPending ? (
+      {ganttQ.isPending ? (
         <Skeleton className="h-[308px] w-full rounded-md" />
-      ) : tasksQ.isError ? (
+      ) : ganttQ.isError ? (
         <div className="space-y-3 rounded-lg border border-dashed border-red-200 bg-red-50/50 px-4 py-6">
           <p className="text-sm text-red-800">
             Gagal memuat data Gantt. Periksa koneksi atau coba lagi.
@@ -533,12 +547,12 @@ function DashboardGanttChartInner({
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => void tasksQ.refetch()}
+            onClick={() => void ganttQ.refetch()}
           >
             Coba lagi
           </Button>
         </div>
-      ) : !tasksQ.data?.length ? (
+      ) : !allTasks.length ? (
         <div className="space-y-3 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/80 px-4 py-8 text-center text-sm text-zinc-600">
           <p>
             {!isDeveloper && assigneeFilter !== "all"
@@ -582,18 +596,29 @@ function DashboardGanttChartInner({
           }}
         >
           <div
-            ref={ganttScrollRef}
-            className="gantt-simpro w-full overflow-x-auto rounded-md border border-zinc-200 bg-white p-2"
+            ref={ganttScrollContainerRef}
+            className="max-h-[420px] overflow-y-auto rounded-md border border-zinc-200 bg-white [scrollbar-gutter:stable]"
           >
-            <Gantt
-              tasks={ganttTasks}
-              viewMode={viewMode}
-              viewDate={viewDate}
-              listCellWidth="200px"
-              columnWidth={columnWidth}
-              rowHeight={44}
-              ganttHeight={308}
-              todayColor="transparent"
+            <div
+              ref={ganttScrollRef}
+              className="gantt-simpro w-full overflow-x-auto p-2"
+            >
+              <Gantt
+                tasks={ganttTasks}
+                viewMode={viewMode}
+                viewDate={viewDate}
+                listCellWidth="200px"
+                columnWidth={columnWidth}
+                rowHeight={44}
+                ganttHeight={ganttChartHeight}
+                todayColor="transparent"
+              />
+            </div>
+            <DashboardInfiniteSentinel
+              hasMore={ganttQ.hasNextPage}
+              isFetchingNextPage={ganttQ.isFetchingNextPage}
+              onLoadMore={() => void ganttQ.fetchNextPage()}
+              scrollRoot={ganttScrollContainerRef}
             />
           </div>
         </GanttErrorBoundary>
