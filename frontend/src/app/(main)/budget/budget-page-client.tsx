@@ -212,9 +212,11 @@ export function BudgetPageClient() {
 
   const canAccess = meMeta?.canAccessBudget ?? canManageBudgetTransactions(role);
   const isAdmin = meMeta?.isAdmin ?? isBudgetAdmin(role);
+  const isApprover = meMeta?.isApprover ?? false;
   const canExport = meMeta?.canExport ?? isAdmin;
-  const canApproveActions = meMeta?.canApprove ?? isAdmin;
-  const showRequesterColumn = meMeta?.showRequesterColumn ?? isAdmin;
+  const canApproveActions = meMeta?.canApprove ?? isApprover;
+  const showRequesterColumn =
+    meMeta?.showRequesterColumn ?? (isAdmin || isApprover);
   const showAllocationColumn = isAdmin;
   const tableColCount = showRequesterColumn ? 10 : 8;
 

@@ -191,13 +191,25 @@ export class BudgetService {
   }
 
   private async canApprove(actor: Actor, _tx: { requesterId: string }) {
-    return this.isAdmin(actor.role);
+    return this.isRegisteredApprover(actor.id);
   }
 
-  private visibilityWhere(actor: Actor): Prisma.BudgetTransactionWhereInput {
+  private async visibilityWhere(
+    actor: Actor,
+  ): Promise<Prisma.BudgetTransactionWhereInput> {
     this.assertBudgetAccess(actor);
     if (this.isAdmin(actor.role)) {
       return { deletedAt: null };
+    }
+    const isApprover = await this.isRegisteredApprover(actor.id);
+    if (isApprover) {
+      return {
+        deletedAt: null,
+        OR: [
+          { requesterId: actor.id },
+          { status: BudgetTransactionStatus.PENDING_APPROVAL },
+        ],
+      };
     }
     return {
       deletedAt: null,
@@ -205,12 +217,12 @@ export class BudgetService {
     };
   }
 
-  private buildListWhere(
+  private async buildListWhere(
     actor: Actor,
     filters: ListFilters,
-  ): Prisma.BudgetTransactionWhereInput {
+  ): Promise<Prisma.BudgetTransactionWhereInput> {
     const and: Prisma.BudgetTransactionWhereInput[] = [
-      this.visibilityWhere(actor),
+      await this.visibilityWhere(actor),
     ];
     if (filters.status) and.push({ status: filters.status });
     if (filters.category) and.push({ category: filters.category });
@@ -251,16 +263,24 @@ export class BudgetService {
       };
     }
     const isAdmin = this.isAdmin(actor.role);
+    const isApprover = await this.isRegisteredApprover(actor.id);
     return {
       isAdmin,
-      isApprover: isAdmin,
+      isApprover,
       canAccessBudget: true,
       canAccessDashboard: isAdmin,
       canAccessAllocations: isAdmin,
       canExport: isAdmin,
-      canApprove: isAdmin,
-      showRequesterColumn: isAdmin,
+      canApprove: isApprover,
+      showRequesterColumn: isAdmin || isApprover,
     };
+  }
+
+  private async assertCanListAllocations(actor: Actor) {
+    this.assertBudgetAccess(actor);
+    if (this.isAdmin(actor.role)) return;
+    if (await this.isRegisteredApprover(actor.id)) return;
+    throw new ForbiddenException();
   }
 
   assertAdmin(actor: Actor) {
@@ -276,7 +296,7 @@ export class BudgetService {
       take?: string;
     },
   ) {
-    this.assertBudgetAdmin(actor);
+    await this.assertCanListAllocations(actor);
     const page = parseListPage(filters.page);
     const take = parseListPageSize(filters.take);
     const where: Prisma.BudgetWhereInput = {
@@ -304,7 +324,7 @@ export class BudgetService {
   }
 
   async getAllocation(actor: Actor, id: string) {
-    this.assertBudgetAdmin(actor);
+    await this.assertCanListAllocations(actor);
     const row = await this.prisma.budget.findFirst({
       where: { id, deletedAt: null },
       include: allocationInclude,
@@ -632,7 +652,7 @@ export class BudgetService {
   async listTransactions(actor: Actor, filters: ListFilters) {
     const page = parseListPage(filters.page);
     const take = parseListPageSize(filters.take);
-    const where = this.buildListWhere(actor, filters);
+    const where = await this.buildListWhere(actor, filters);
     const [items, total] = await Promise.all([
       this.prisma.budgetTransaction.findMany({
         where,
@@ -730,16 +750,25 @@ export class BudgetService {
     return tx;
   }
 
-  private assertCanView(actor: Actor, tx: { requesterId: string; status: string }) {
+  private async assertCanView(
+    actor: Actor,
+    tx: { requesterId: string; status: string },
+  ) {
     this.assertBudgetAccess(actor);
     if (this.isAdmin(actor.role)) return;
     if (tx.requesterId === actor.id) return;
+    if (
+      tx.status === BudgetTransactionStatus.PENDING_APPROVAL &&
+      (await this.isRegisteredApprover(actor.id))
+    ) {
+      return;
+    }
     throw new ForbiddenException();
   }
 
   async getTransaction(actor: Actor, id: string) {
     const tx = await this.getTxOrThrow(id);
-    this.assertCanView(actor, tx);
+    await this.assertCanView(actor, tx);
     return {
       ...tx,
       canApprove:
@@ -913,7 +942,7 @@ export class BudgetService {
     id: string,
     body: { note?: string; budgetId?: string },
   ) {
-    this.assertBudgetAdmin(actor);
+    this.assertBudgetAccess(actor);
     const note = body.note;
     const budgetId = body.budgetId;
     if (!budgetId?.trim()) {
@@ -924,7 +953,9 @@ export class BudgetService {
       throw new BadRequestException('Transaksi tidak menunggu persetujuan.');
     }
     if (!(await this.canApprove(actor, existing))) {
-      throw new ForbiddenException('Anda tidak berhak menyetujui transaksi ini.');
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses untuk melakukan approval budget',
+      );
     }
 
     const budget = await this.prisma.budget.findFirst({
@@ -981,7 +1012,7 @@ export class BudgetService {
   }
 
   async rejectTransaction(actor: Actor, id: string, note: string) {
-    this.assertBudgetAdmin(actor);
+    this.assertBudgetAccess(actor);
     if (!note?.trim()) {
       throw new BadRequestException('Catatan penolakan wajib diisi.');
     }
@@ -990,7 +1021,9 @@ export class BudgetService {
       throw new BadRequestException('Transaksi tidak menunggu persetujuan.');
     }
     if (!(await this.canApprove(actor, existing))) {
-      throw new ForbiddenException('Anda tidak berhak menolak transaksi ini.');
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses untuk melakukan approval budget',
+      );
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -1072,7 +1105,7 @@ export class BudgetService {
       }),
       this.prisma.budgetTransaction.findMany({
         where: {
-          ...this.visibilityWhere(actor),
+          ...(await this.visibilityWhere(actor)),
           ...(filters.category ? { category: filters.category } : {}),
         },
         include: {
@@ -1228,7 +1261,7 @@ export class BudgetService {
   }
 
   private async listForExport(actor: Actor, filters: ListFilters) {
-    const where = this.buildListWhere(actor, filters);
+    const where = await this.buildListWhere(actor, filters);
     return this.prisma.budgetTransaction.findMany({
       where,
       include: {
