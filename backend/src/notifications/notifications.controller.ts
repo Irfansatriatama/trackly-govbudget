@@ -5,15 +5,22 @@ import {
   Param,
   Patch,
   Query,
+  Sse,
 } from '@nestjs/common';
+import type { MessageEvent } from '@nestjs/common';
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
+import type { Observable } from 'rxjs';
 import { auth } from '../auth/auth';
+import { NotificationStreamService } from './notification-stream.service';
 import { NotificationsService } from './notifications.service';
 
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(
+    private readonly notifications: NotificationsService,
+    private readonly notificationStream: NotificationStreamService,
+  ) {}
 
   @Get()
   list(
@@ -34,6 +41,13 @@ export class NotificationsController {
   async unread(@Session() session: UserSession<typeof auth>) {
     const count = await this.notifications.unreadCount(session.user.id);
     return { count };
+  }
+
+  @Sse('stream')
+  stream(
+    @Session() session: UserSession<typeof auth>,
+  ): Observable<MessageEvent> {
+    return this.notificationStream.subscribe(session.user.id);
   }
 
   @Patch('read-all')

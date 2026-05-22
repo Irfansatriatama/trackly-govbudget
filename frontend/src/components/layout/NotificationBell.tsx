@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { buttonVariants } from "@/components/ui/button";
@@ -28,8 +29,28 @@ type NotifRow = {
   projectName?: string | null;
 };
 
+const POLL_FALLBACK_MS = 5 * 60 * 1000;
+
 export function NotificationBell() {
   const qc = useQueryClient();
+
+  useEffect(() => {
+    const es = new EventSource("/api/notifications/stream", {
+      withCredentials: true,
+    });
+
+    const onNewNotification = () => {
+      qc.invalidateQueries({ queryKey: ["notifications-unread"] });
+      qc.invalidateQueries({ queryKey: ["notifications-recent"] });
+    };
+
+    es.addEventListener("new_notification", onNewNotification);
+
+    return () => {
+      es.removeEventListener("new_notification", onNewNotification);
+      es.close();
+    };
+  }, [qc]);
 
   const unreadQ = useQuery({
     queryKey: ["notifications-unread"],
@@ -39,7 +60,7 @@ export function NotificationBell() {
       );
       return res.data.count;
     },
-    refetchInterval: 30_000,
+    refetchInterval: POLL_FALLBACK_MS,
   });
 
   const recentQ = useQuery({
@@ -50,7 +71,7 @@ export function NotificationBell() {
       });
       return res.data.data;
     },
-    refetchInterval: 60_000,
+    refetchInterval: POLL_FALLBACK_MS,
   });
 
   const markOne = useMutation({
