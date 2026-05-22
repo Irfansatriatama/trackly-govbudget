@@ -158,28 +158,28 @@ export class TasksService {
     return { id: s.id, name: s.name };
   }
 
-  /** Label status task untuk pesan notifikasi (Bahasa Indonesia / istilah kanban). */
+  /** Label status task for notification messages (matches UI labels). */
   private taskStatusLabel(status: string): string {
     const labels: Record<string, string> = {
       backlog: 'Backlog',
       todo: 'To Do',
       in_progress: 'In Progress',
-      awaiting_approval: 'Menunggu Persetujuan',
-      on_check: 'Sedang Diperiksa',
-      need_revision: 'Perlu Revisi',
-      completed: 'Selesai',
-      on_hold: 'Ditahan',
-      cancelled: 'Dibatalkan',
-      in_review: 'Menunggu Persetujuan',
-      review: 'Menunggu Persetujuan',
-      done: 'Selesai',
+      awaiting_approval: 'Awaiting Approval',
+      on_check: 'On Check',
+      need_revision: 'Need Revision',
+      completed: 'Completed',
+      on_hold: 'On Hold',
+      cancelled: 'Cancelled',
+      in_review: 'Awaiting Approval',
+      review: 'Awaiting Approval',
+      done: 'Completed',
     };
     return labels[status] ?? status;
   }
 
   private formatNotificationDueDate(date: Date | null): string {
     if (!date) return '—';
-    return date.toLocaleDateString('id-ID', {
+    return date.toLocaleDateString('en-US', {
       day: 'numeric',
       month: 'long',
       year: 'numeric',
@@ -1091,7 +1091,7 @@ export class TasksService {
           ...notifBase,
           userId: m.userId,
           action: 'created',
-          message: `${session.name} membuat task "${t.title}"`,
+          message: `${session.name} created task "${t.title}"`,
         })),
       );
       await recalcProjectProgress(tx, t.projectId);
@@ -1561,7 +1561,7 @@ export class TasksService {
               ...notifBase,
               userId,
               action: 'assigned',
-              message: `${session.name} menugaskan task "${t.title}" kepada Anda`,
+              message: `${session.name} assigned task "${t.title}" to you`,
             });
           }
         }
@@ -1584,7 +1584,7 @@ export class TasksService {
             ...notifBase,
             userId,
             action: 'status_changed',
-            message: `${session.name} mengubah status "${t.title}" menjadi ${statusLabel}`,
+            message: `${session.name} changed status of "${t.title}" to ${statusLabel}`,
           });
         }
       }
@@ -1610,7 +1610,7 @@ export class TasksService {
               ...notifBase,
               userId,
               action: 'due_date_changed',
-              message: `${session.name} mengubah due date "${t.title}" menjadi ${dateLabel}`,
+              message: `${session.name} updated due date of "${t.title}" to ${dateLabel}`,
             });
           }
         }
@@ -1965,7 +1965,7 @@ export class TasksService {
           ...notifBase,
           userId,
           action: 'comment_created',
-          message: `${session.name} menambahkan komentar di task "${taskMeta.title}"`,
+          message: `${session.name} commented on task "${taskMeta.title}"`,
         })),
       );
 

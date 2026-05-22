@@ -920,7 +920,7 @@ export class BudgetService {
         entityId: tx.id,
         entityName: tx.title,
         action: 'pending_approval',
-        message: `Pengajuan budget "${tx.title}" menunggu persetujuan Anda.`,
+        message: `${actor.name} submitted budget "${tx.title}" for your approval`,
       })),
     );
   }
@@ -1019,7 +1019,7 @@ export class BudgetService {
         entityId: id,
         entityName: existing.title,
         action: 'approved',
-        message: `Pengajuan budget "${existing.title}" disetujui.`,
+        message: `Your budget request "${existing.title}" has been approved`,
       },
     ]);
     return updated;
@@ -1071,7 +1071,7 @@ export class BudgetService {
         entityId: id,
         entityName: existing.title,
         action: 'rejected',
-        message: `Pengajuan budget "${existing.title}" ditolak.`,
+        message: `Your budget request "${existing.title}" has been rejected`,
       },
     ]);
     return updated;
