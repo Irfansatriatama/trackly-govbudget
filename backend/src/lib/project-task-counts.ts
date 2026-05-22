@@ -14,22 +14,20 @@ export async function taskCountsByProjectId(
   }
   if (projectIds.length === 0) return map;
 
-  const [doneGroups, totalGroups] = await Promise.all([
-    prisma.task.groupBy({
-      by: ['projectId'],
-      where: {
-        projectId: { in: projectIds },
-        deletedAt: null,
-        OR: [{ status: 'done' }, { status: 'completed' }],
-      },
-      _count: { _all: true },
-    }),
-    prisma.task.groupBy({
-      by: ['projectId'],
-      where: { projectId: { in: projectIds }, deletedAt: null },
-      _count: { _all: true },
-    }),
-  ]);
+  const doneGroups = await prisma.task.groupBy({
+    by: ['projectId'],
+    where: {
+      projectId: { in: projectIds },
+      deletedAt: null,
+      OR: [{ status: 'done' }, { status: 'completed' }],
+    },
+    _count: { _all: true },
+  });
+  const totalGroups = await prisma.task.groupBy({
+    by: ['projectId'],
+    where: { projectId: { in: projectIds }, deletedAt: null },
+    _count: { _all: true },
+  });
 
   for (const g of totalGroups) {
     const cur = map.get(g.projectId);

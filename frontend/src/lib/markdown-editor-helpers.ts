@@ -176,6 +176,35 @@ export function insertHorizontalRule(
   return insertAtCursor(text, selStart, selEnd, prefix);
 }
 
+/** Ekstensi/MIME yang diterima untuk impor catatan Personal Notes */
+export const MARKDOWN_IMPORT_ACCEPT = ".md,.markdown,text/markdown";
+
+const MARKDOWN_IMPORT_EXT_RE = /\.(md|markdown)$/i;
+
+/** Cek apakah file berformat Markdown (.md / .markdown) */
+export function isMarkdownImportFile(file: File): boolean {
+  if (MARKDOWN_IMPORT_EXT_RE.test(file.name)) return true;
+  const type = file.type.toLowerCase();
+  return type === "text/markdown" || type === "text/x-markdown";
+}
+
+/** Pisahkan file valid vs ditolak saat impor catatan */
+export function filterMarkdownImportFiles(files: File[]): {
+  valid: File[];
+  rejected: string[];
+} {
+  const valid: File[] = [];
+  const rejected: string[] = [];
+  for (const file of files) {
+    if (isMarkdownImportFile(file)) {
+      valid.push(file);
+    } else {
+      rejected.push(file.name);
+    }
+  }
+  return { valid, rejected };
+}
+
 /** Parse frontmatter sederhana (title, tags) dari file .md impor */
 export function parseImportedMarkdown(raw: string): {
   body: string;

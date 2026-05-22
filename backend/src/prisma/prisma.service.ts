@@ -20,7 +20,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       20,
       parsePositiveInt(process.env.PRISMA_CONNECTION_LIMIT, 5),
     );
-    const url = withConnectionLimit(raw, limit) ?? raw;
+    const poolTimeout = parsePositiveInt(process.env.PRISMA_POOL_TIMEOUT, 30);
+    const url = withConnectionLimit(raw, limit, poolTimeout) ?? raw;
     super({
       ...(url && url !== raw ? { datasources: { db: { url } } } : {}),
       transactionOptions: {

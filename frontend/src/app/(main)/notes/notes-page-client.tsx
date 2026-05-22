@@ -15,10 +15,12 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FileDropZone } from "@/components/ui/file-drop-zone";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -48,7 +50,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
 } from "react";
 import { cn } from "@/lib/utils";
 import {
@@ -57,6 +58,7 @@ import {
   FileText,
   Folder,
   FolderPlus,
+  Info,
   Pin,
   Search,
   Share2,
@@ -64,6 +66,8 @@ import {
   X,
 } from "lucide-react";
 import {
+  filterMarkdownImportFiles,
+  MARKDOWN_IMPORT_ACCEPT,
   parseImportedMarkdown,
   slugifyFilename,
 } from "@/lib/markdown-editor-helpers";
@@ -159,6 +163,22 @@ const NOTE_SHARE_PERM_ITEMS = [
   { value: "VIEW", label: "Lihat saja" },
   { value: "EDIT", label: "Lihat & edit" },
 ];
+
+const NOTE_IMPORT_TEMPLATE = `---
+title: Judul Catatan
+tags: tag1, tag2
+---
+
+# Heading
+
+Isi catatan dalam format **Markdown**.`;
+
+const NOTE_IMPORT_STEPS = [
+  "Siapkan file berformat .md (Markdown) — file selain .md tidak dapat diimpor.",
+  "Opsional: tambahkan frontmatter title dan tags di bagian atas file.",
+  "Klik Impor berkas, lalu seret file ke area upload atau klik untuk memilih.",
+  "Periksa daftar file di pratinjau, lalu klik Impor untuk menambahkan catatan.",
+] as const;
 
 type AuditChange = { field?: string; label?: string; before?: string; after?: string };
 
@@ -261,9 +281,11 @@ export function NotesPageClient() {
   const [noteDraftOffer, setNoteDraftOffer] = useState<NoteSaveBody | null>(
     null,
   );
+  const [importOpen, setImportOpen] = useState(false);
+  const [importGuideOpen, setImportGuideOpen] = useState(false);
+  const [pendingImportFiles, setPendingImportFiles] = useState<File[]>([]);
 
   const noteEditorRef = useRef<NoteEditorHandle>(null);
-  const importFileRef = useRef<HTMLInputElement>(null);
   const lastSavedPayloadRef = useRef("");
   const savePendingRef = useRef(false);
   const saveNoteMutateRef = useRef<
@@ -409,33 +431,42 @@ export function NotesPageClient() {
     onError: () => toast.error("Gagal membuat catatan"),
   });
 
-  const importNoteFromFileM = useMutation({
-    mutationFn: async (payload: { file: File; folderId?: string }) => {
-      const { file, folderId } = payload;
-      const raw = await file.text();
-      const parsed = parseImportedMarkdown(raw);
-      const baseName = file.name
-        .replace(/\.(md|markdown|txt)$/i, "")
-        .trim();
-      const title =
-        parsed.title?.trim() ||
-        baseName ||
-        "Catatan dari impor";
-      const res = await api.post<NoteListItem>("/api/notes", {
-        title,
-        content: parsed.body,
-        tags: parsed.tags ?? [],
-        folderId,
-      });
-      return res.data;
+  const importNotesFromFilesM = useMutation({
+    mutationFn: async (payload: { files: File[]; folderId?: string }) => {
+      const { files, folderId } = payload;
+      const created: NoteListItem[] = [];
+      for (const file of files) {
+        const raw = await file.text();
+        const parsed = parseImportedMarkdown(raw);
+        const baseName = file.name.replace(/\.(md|markdown)$/i, "").trim();
+        const title =
+          parsed.title?.trim() || baseName || "Catatan dari impor";
+        const res = await api.post<NoteListItem>("/api/notes", {
+          title,
+          content: parsed.body,
+          tags: parsed.tags ?? [],
+          folderId,
+        });
+        created.push(res.data);
+      }
+      return created;
     },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["notes"] });
-      if (data?.id) {
-        setOpenId(data.id);
+      setImportOpen(false);
+      setPendingImportFiles([]);
+      if (data.length === 1 && data[0]?.id) {
+        setOpenId(data[0].id);
+        setTab("editor");
+      } else if (data.length > 1 && data[0]?.id) {
+        setOpenId(data[0].id);
         setTab("editor");
       }
-      toast.success("Berkas ditambahkan sebagai catatan baru");
+      toast.success(
+        data.length === 1
+          ? "Berkas ditambahkan sebagai catatan baru"
+          : `${data.length} catatan berhasil diimpor`,
+      );
     },
     onError: () => toast.error("Gagal mengimpor berkas"),
   });
@@ -674,12 +705,39 @@ export function NotesPageClient() {
     toast.success("Berkas HTML diunduh");
   }
 
-  function onHeaderImportFile(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  function resetImportDialog() {
+    setPendingImportFiles([]);
+  }
+
+  function handleImportFilesSelected(files: File[]) {
+    const { valid, rejected } = filterMarkdownImportFiles(files);
+    if (rejected.length) {
+      toast.error(
+        rejected.length === 1
+          ? `"${rejected[0]}" ditolak — hanya file .md yang diizinkan`
+          : `${rejected.length} file ditolak — hanya file .md yang diizinkan: ${rejected.join(", ")}`,
+      );
+    }
+    if (!valid.length) return;
+    setPendingImportFiles((prev) => {
+      const next = [...prev];
+      for (const file of valid) {
+        const exists = next.some(
+          (f) => f.name === file.name && f.size === file.size,
+        );
+        if (!exists) next.push(file);
+      }
+      return next;
+    });
+  }
+
+  function confirmImportNotes() {
+    if (!pendingImportFiles.length) return;
     const folderId = filter.kind === "folder" ? filter.id : undefined;
-    importNoteFromFileM.mutate({ file, folderId });
+    importNotesFromFilesM.mutate({
+      files: pendingImportFiles,
+      folderId,
+    });
   }
 
   function renderNoteRow(note: NoteListItem) {
@@ -791,21 +849,23 @@ export function NotesPageClient() {
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            ref={importFileRef}
-            type="file"
-            accept=".md,.markdown,.txt,text/markdown,text/plain"
-            className="hidden"
-            aria-hidden
-            onChange={onHeaderImportFile}
-          />
+          <Button
+            size="sm"
+            variant="ghost"
+            className="shrink-0 gap-1"
+            type="button"
+            onClick={() => setImportGuideOpen(true)}
+          >
+            <Info className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Lihat Panduan</span>
+          </Button>
           <Button
             size="sm"
             variant="outline"
             className="shrink-0 gap-1"
             type="button"
-            disabled={importNoteFromFileM.isPending}
-            onClick={() => importFileRef.current?.click()}
+            disabled={importNotesFromFilesM.isPending}
+            onClick={() => setImportOpen(true)}
           >
             <Upload className="h-3.5 w-3.5" />
             Impor berkas
@@ -1428,6 +1488,145 @@ export function NotesPageClient() {
               disabled={!newFolderName.trim() || createFolderM.isPending}
             >
               Buat
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          setImportOpen(open);
+          if (!open) resetImportDialog();
+        }}
+      >
+        <DialogContent className="max-h-[min(90vh,720px)] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Impor Catatan Markdown</DialogTitle>
+            <DialogDescription>
+              Unggah satu atau beberapa file .md. Catatan baru akan dibuat dari
+              isi setiap file.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4">
+            <FileDropZone
+              busy={importNotesFromFilesM.isPending}
+              onFiles={handleImportFilesSelected}
+              accept={MARKDOWN_IMPORT_ACCEPT}
+              multiple
+              label="Seret file .md ke sini atau klik untuk memilih"
+              hint="Hanya Markdown (.md) — bisa beberapa file sekaligus"
+            />
+            {pendingImportFiles.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-foreground text-xs font-medium">
+                  Pratinjau ({pendingImportFiles.length} file)
+                </p>
+                <ul className="border-border divide-border max-h-40 divide-y overflow-y-auto rounded-md border">
+                  {pendingImportFiles.map((file, index) => (
+                    <li
+                      key={`${file.name}-${file.size}-${index}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <span className="text-foreground truncate font-medium">
+                        {file.name}
+                      </span>
+                      <button
+                        type="button"
+                        className="text-destructive hover:underline shrink-0"
+                        disabled={importNotesFromFilesM.isPending}
+                        onClick={() =>
+                          setPendingImportFiles((prev) =>
+                            prev.filter((_, i) => i !== index),
+                          )
+                        }
+                      >
+                        Hapus
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <Button
+              type="button"
+              variant="link"
+              className="text-muted-foreground h-auto justify-start p-0 text-xs"
+              onClick={() => setImportGuideOpen(true)}
+            >
+              <Info className="mr-1 h-3.5 w-3.5" />
+              Lihat panduan format &amp; langkah impor
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setImportOpen(false)}
+              disabled={importNotesFromFilesM.isPending}
+            >
+              Batal
+            </Button>
+            <Button
+              onClick={confirmImportNotes}
+              disabled={
+                pendingImportFiles.length === 0 ||
+                importNotesFromFilesM.isPending
+              }
+            >
+              {importNotesFromFilesM.isPending
+                ? "Mengimpor…"
+                : pendingImportFiles.length > 1
+                  ? `Impor ${pendingImportFiles.length} file`
+                  : "Impor"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={importGuideOpen} onOpenChange={setImportGuideOpen}>
+        <DialogContent className="max-h-[min(90vh,720px)] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Panduan Import</DialogTitle>
+            <DialogDescription>
+              Format Markdown yang didukung dan cara mengimpor catatan ke
+              Personal Notes.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4">
+            <div className="space-y-2">
+              <p className="text-foreground text-sm font-medium">
+                Contoh template
+              </p>
+              <pre className="border-border bg-muted/40 max-h-48 overflow-auto rounded-md border p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+                {NOTE_IMPORT_TEMPLATE}
+              </pre>
+              <p className="text-muted-foreground text-xs">
+                Frontmatter opsional. Jika <code>title</code> kosong, nama file
+                dipakai sebagai judul catatan.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <p className="text-foreground text-sm font-medium">
+                Langkah impor
+              </p>
+              <ol className="text-muted-foreground list-decimal space-y-2 pl-5 text-sm">
+                {NOTE_IMPORT_STEPS.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setImportGuideOpen(false)}>
+              Tutup
+            </Button>
+            <Button
+              onClick={() => {
+                setImportGuideOpen(false);
+                setImportOpen(true);
+              }}
+            >
+              Mulai impor
             </Button>
           </DialogFooter>
         </DialogContent>

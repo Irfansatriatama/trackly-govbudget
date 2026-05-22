@@ -5,7 +5,7 @@ import {
   type InfiniteData,
   type UseInfiniteQueryResult,
 } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "@/lib/api/client";
 import type { KanbanTask } from "./KanbanBoard";
 import {
@@ -25,6 +25,9 @@ export type KanbanColumnPageResponse = {
 };
 
 export const KANBAN_COLUMN_PAGE_SIZE = 5;
+
+/** Maks. kolom kanban yang dimuat paralel — mengurangi tekanan pool DB Prisma. */
+export const KANBAN_COLUMN_FETCH_BATCH = 3;
 
 const ALL_BOARD_COLUMNS: BoardColumnStatus[] = [
   ...BOARD_MAIN_PIPELINE.map((c) => c.value),
@@ -73,6 +76,59 @@ function useKanbanColumnInfinite(opts: {
   });
 }
 
+/** State + reset saat filter/proyek berubah. */
+function useKanbanColumnBatchIndex(enabled: boolean, resetKey: unknown) {
+  const [throughIndex, setThroughIndex] = useState(
+    enabled ? KANBAN_COLUMN_FETCH_BATCH - 1 : -1,
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setThroughIndex(-1);
+      return;
+    }
+    setThroughIndex(KANBAN_COLUMN_FETCH_BATCH - 1);
+  }, [enabled, resetKey]);
+
+  return [throughIndex, setThroughIndex] as const;
+}
+
+function useAdvanceKanbanColumnBatch(
+  enabled: boolean,
+  throughIndex: number,
+  setThroughIndex: Dispatch<SetStateAction<number>>,
+  columnQueries: UseInfiniteQueryResult<
+    InfiniteData<KanbanColumnPageResponse, number>,
+    Error
+  >[],
+) {
+  useEffect(() => {
+    if (!enabled) return;
+    if (throughIndex >= ALL_BOARD_COLUMNS.length - 1) return;
+    const pendingInWindow = columnQueries
+      .slice(0, throughIndex + 1)
+      .some((q) => q.isPending);
+    if (!pendingInWindow) {
+      setThroughIndex((i) =>
+        Math.min(i + KANBAN_COLUMN_FETCH_BATCH, ALL_BOARD_COLUMNS.length - 1),
+      );
+    }
+  }, [
+    enabled,
+    throughIndex,
+    setThroughIndex,
+    columnQueries[0]?.isPending,
+    columnQueries[1]?.isPending,
+    columnQueries[2]?.isPending,
+    columnQueries[3]?.isPending,
+    columnQueries[4]?.isPending,
+    columnQueries[5]?.isPending,
+    columnQueries[6]?.isPending,
+    columnQueries[7]?.isPending,
+    columnQueries[8]?.isPending,
+  ]);
+}
+
 function mergeColumnQueriesData(
   queries: UseInfiniteQueryResult<
     InfiniteData<KanbanColumnPageResponse, number>,
@@ -103,69 +159,74 @@ export function useProjectBoardKanbanInfinite(opts: {
     () => ["tasks", projectId, "board", "kanban-col", baseParams] as const,
     [projectId, baseParams],
   );
+  const [throughIndex, setThroughIndex] = useKanbanColumnBatchIndex(
+    enabled,
+    queryKeyBase,
+  );
+  const colOn = (index: number) => enabled && index <= throughIndex;
 
   const qBacklog = useKanbanColumnInfinite({
     column: "backlog",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(0),
   });
   const qTodo = useKanbanColumnInfinite({
     column: "todo",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(1),
   });
   const qInProgress = useKanbanColumnInfinite({
     column: "in_progress",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(2),
   });
   const qAwaiting = useKanbanColumnInfinite({
     column: "awaiting_approval",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(3),
   });
   const qOnCheck = useKanbanColumnInfinite({
     column: "on_check",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(4),
   });
   const qNeedRev = useKanbanColumnInfinite({
     column: "need_revision",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(5),
   });
   const qCompleted = useKanbanColumnInfinite({
     column: "completed",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(6),
   });
   const qOnHold = useKanbanColumnInfinite({
     column: "on_hold",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(7),
   });
   const qCancelled = useKanbanColumnInfinite({
     column: "cancelled",
     queryKeyBase,
     url: "/api/tasks",
     baseParams,
-    enabled,
+    enabled: colOn(8),
   });
 
   const columnQueries = [
@@ -179,6 +240,13 @@ export function useProjectBoardKanbanInfinite(opts: {
     qOnHold,
     qCancelled,
   ];
+
+  useAdvanceKanbanColumnBatch(
+    enabled,
+    throughIndex,
+    setThroughIndex,
+    columnQueries,
+  );
 
   const tasks = useMemo(
     () => mergeColumnQueriesData(columnQueries),
@@ -276,69 +344,74 @@ export function useMyTasksBoardKanbanInfinite(opts: {
     () => ["tasks", "my", "kanban-col", baseParams] as const,
     [baseParams],
   );
+  const [throughIndex, setThroughIndex] = useKanbanColumnBatchIndex(
+    enabled,
+    queryKeyBase,
+  );
+  const colOn = (index: number) => enabled && index <= throughIndex;
 
   const qBacklog = useKanbanColumnInfinite({
     column: "backlog",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(0),
   });
   const qTodo = useKanbanColumnInfinite({
     column: "todo",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(1),
   });
   const qInProgress = useKanbanColumnInfinite({
     column: "in_progress",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(2),
   });
   const qAwaiting = useKanbanColumnInfinite({
     column: "awaiting_approval",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(3),
   });
   const qOnCheck = useKanbanColumnInfinite({
     column: "on_check",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(4),
   });
   const qNeedRev = useKanbanColumnInfinite({
     column: "need_revision",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(5),
   });
   const qCompleted = useKanbanColumnInfinite({
     column: "completed",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(6),
   });
   const qOnHold = useKanbanColumnInfinite({
     column: "on_hold",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(7),
   });
   const qCancelled = useKanbanColumnInfinite({
     column: "cancelled",
     queryKeyBase,
     url: "/api/tasks/my",
     baseParams,
-    enabled,
+    enabled: colOn(8),
   });
 
   const columnQueries = [
@@ -352,6 +425,13 @@ export function useMyTasksBoardKanbanInfinite(opts: {
     qOnHold,
     qCancelled,
   ];
+
+  useAdvanceKanbanColumnBatch(
+    enabled,
+    throughIndex,
+    setThroughIndex,
+    columnQueries,
+  );
 
   const tasks = useMemo(
     () => mergeColumnQueriesData(columnQueries),

@@ -341,7 +341,7 @@ export class ProjectsService {
       },
     });
     if (!p) throw new NotFoundException();
-    const [taskDone, taskTotal, maintenanceOpen] = await Promise.all([
+    const [taskDone, taskTotal, maintenanceOpen] = await this.prisma.$transaction([
       this.prisma.task.count({
         where: {
           projectId: id,
