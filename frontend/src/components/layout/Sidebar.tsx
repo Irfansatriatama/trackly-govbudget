@@ -24,19 +24,33 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
+  Wallet,
+  ChevronDown,
+  LayoutGrid,
+  Table2,
+  PiggyBank,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 const SIDEBAR_COLLAPSED_KEY = "simpro_sidebar_collapsed";
 
-type NavItem = {
+type NavSubItem = {
   href: string;
+  label: string;
+  icon?: typeof LayoutDashboard;
+  roles?: string[];
+  excludeRoles?: string[];
+};
+
+type NavItem = {
+  href?: string;
   label: string;
   icon: typeof LayoutDashboard;
   tooltip: string;
   roles?: string[];
   /** Sembunyikan item untuk peran ini (mis. portal viewer/client). */
   excludeRoles?: string[];
+  children?: NavSubItem[];
 };
 
 type NavSection = { section: string | null; items: NavItem[] };
@@ -84,6 +98,32 @@ const NAV_SECTIONS: NavSection[] = [
         tooltip: "Catatan pribadi — hanya Anda",
       },
       {
+        label: "Budget",
+        icon: Wallet,
+        tooltip: "Monitoring anggaran — dashboard & transaksi",
+        excludeRoles: ["viewer", "client"],
+        children: [
+          {
+            href: "/budget/dashboard",
+            label: "Dashboard",
+            icon: LayoutGrid,
+            roles: ["admin"],
+          },
+          {
+            href: "/budget",
+            label: "Kelola Transaksi",
+            icon: Table2,
+            roles: ["admin", "pm", "developer"],
+          },
+          {
+            href: "/budget/allocations",
+            label: "Kelola Alokasi",
+            icon: PiggyBank,
+            roles: ["admin"],
+          },
+        ],
+      },
+      {
         href: "/clients",
         label: "Clients",
         icon: Building2,
@@ -102,6 +142,207 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+function isNavChildActive(href: string, pathname: string) {
+  if (href === "/budget") {
+    return pathname === "/budget";
+  }
+  if (href === "/dashboard") {
+    return pathname === "/dashboard" || pathname === "/";
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function isNavItemActive(item: NavItem, pathname: string) {
+  if (item.children?.length) {
+    return item.children.some((child) => isNavChildActive(child.href, pathname));
+  }
+  if (!item.href) return false;
+  return isNavChildActive(item.href, pathname);
+}
+
+function NavLinkItem({
+  item,
+  pathname,
+  collapsed,
+  onNavigate,
+}: {
+  item: NavItem;
+  pathname: string;
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  if (!item.href) return null;
+  const active = isNavItemActive(item, pathname);
+  return (
+    <Link
+      href={item.href}
+      title={collapsed ? item.tooltip : undefined}
+      onClick={onNavigate}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-3 rounded-md py-2 text-sm font-medium transition-colors",
+        collapsed
+          ? "justify-center border-l-0 px-2"
+          : "border-l-[3px] px-3",
+        active
+          ? "border-primary bg-primary/10 text-primary"
+          : "border-transparent text-foreground/80 hover:bg-muted/80",
+      )}
+    >
+      <item.icon
+        className={cn(
+          "h-[18px] w-[18px] shrink-0",
+          active && "text-primary",
+        )}
+        aria-hidden
+      />
+      <span
+        className={cn(
+          "truncate",
+          collapsed && "sr-only w-0 overflow-hidden p-0",
+        )}
+      >
+        {item.label}
+      </span>
+    </Link>
+  );
+}
+
+function NavGroupItem({
+  item,
+  pathname,
+  collapsed,
+  open,
+  onToggle,
+  onNavigate,
+  role,
+}: {
+  item: NavItem;
+  pathname: string;
+  collapsed: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onNavigate?: () => void;
+  role: string;
+}) {
+  const children = (item.children ?? []).filter((child) => {
+    if (child.excludeRoles?.includes(role)) return false;
+    if (child.roles && !child.roles.includes(role)) return false;
+    return true;
+  });
+  const groupActive = isNavItemActive(item, pathname);
+
+  if (children.length === 0) return null;
+
+  if (collapsed) {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <button
+          type="button"
+          title={item.tooltip}
+          onClick={onToggle}
+          aria-expanded={open}
+          className={cn(
+            "flex w-full items-center justify-center rounded-md px-2 py-2 text-sm font-medium transition-colors",
+            groupActive
+              ? "bg-primary/10 text-primary"
+              : "text-foreground/80 hover:bg-muted/80",
+          )}
+        >
+          <item.icon
+            className={cn("h-[18px] w-[18px] shrink-0", groupActive && "text-primary")}
+            aria-hidden
+          />
+          <span className="sr-only">{item.label}</span>
+        </button>
+        {open
+          ? children.map((child) => {
+              const active = isNavChildActive(child.href, pathname);
+              return (
+                <Link
+                  key={child.href}
+                  href={child.href}
+                  title={child.label}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex items-center justify-center rounded-md px-2 py-1.5 transition-colors",
+                    active
+                      ? "bg-primary/10 text-primary"
+                      : "text-foreground/70 hover:bg-muted/80",
+                  )}
+                >
+                  {child.icon ? (
+                    <child.icon className="size-4 shrink-0" aria-hidden />
+                  ) : null}
+                  <span className="sr-only">{child.label}</span>
+                </Link>
+              );
+            })
+          : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-0.5">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-md border-l-[3px] py-2 pr-2 pl-3 text-sm font-medium transition-colors",
+          groupActive
+            ? "border-primary bg-primary/10 text-primary"
+            : "border-transparent text-foreground/80 hover:bg-muted/80",
+        )}
+      >
+        <item.icon
+          className={cn(
+            "h-[18px] w-[18px] shrink-0",
+            groupActive && "text-primary",
+          )}
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+        <ChevronDown
+          className={cn(
+            "text-muted-foreground size-4 shrink-0 transition-transform",
+            open && "rotate-180",
+          )}
+          aria-hidden
+        />
+      </button>
+      {open ? (
+        <div className="ml-3 flex flex-col gap-0.5 border-l border-border/80 pl-2">
+          {children.map((child) => {
+            const active = isNavChildActive(child.href, pathname);
+            return (
+              <Link
+                key={child.href}
+                href={child.href}
+                onClick={onNavigate}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
+                  active
+                    ? "bg-primary/10 font-medium text-primary"
+                    : "text-foreground/75 hover:bg-muted/80",
+                )}
+              >
+                {child.icon ? (
+                  <child.icon className="size-4 shrink-0" aria-hidden />
+                ) : null}
+                <span className="truncate">{child.label}</span>
+              </Link>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function NavSections({
   role,
   pathname,
@@ -113,6 +354,29 @@ function NavSections({
   collapsed: boolean;
   onNavigate?: () => void;
 }) {
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    for (const { items } of NAV_SECTIONS) {
+      for (const item of items) {
+        if (item.children?.length && isNavItemActive(item, pathname)) {
+          queueMicrotask(() =>
+            setOpenGroups((prev) => ({ ...prev, [item.label]: true })),
+          );
+        }
+      }
+    }
+  }, [pathname]);
+
+  const toggleGroup = (label: string) => {
+    setOpenGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
+
+  const isGroupOpen = (item: NavItem) => {
+    if (openGroups[item.label] !== undefined) return openGroups[item.label];
+    return isNavItemActive(item, pathname);
+  };
+
   return (
     <nav
       className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-3"
@@ -138,47 +402,28 @@ function NavSections({
                 {section}
               </div>
             ) : null}
-            {visible.map((item) => {
-              const active =
-                item.href === "/dashboard"
-                  ? pathname === "/dashboard" || pathname === "/"
-                  : pathname === item.href ||
-                    pathname.startsWith(item.href + "/");
-              return (
-                <Link
+            {visible.map((item) =>
+              item.children?.length ? (
+                <NavGroupItem
+                  key={item.label}
+                  item={item}
+                  pathname={pathname}
+                  collapsed={collapsed}
+                  open={isGroupOpen(item)}
+                  onToggle={() => toggleGroup(item.label)}
+                  onNavigate={onNavigate}
+                  role={role}
+                />
+              ) : (
+                <NavLinkItem
                   key={item.href}
-                  href={item.href}
-                  title={collapsed ? item.tooltip : undefined}
-                  onClick={onNavigate}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "flex items-center gap-3 rounded-md py-2 text-sm font-medium transition-colors",
-                    collapsed
-                      ? "justify-center border-l-0 px-2"
-                      : "border-l-[3px] px-3",
-                    active
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-transparent text-foreground/80 hover:bg-muted/80",
-                  )}
-                >
-                  <item.icon
-                    className={cn(
-                      "h-[18px] w-[18px] shrink-0",
-                      active && "text-primary",
-                    )}
-                    aria-hidden
-                  />
-                  <span
-                    className={cn(
-                      "truncate",
-                      collapsed && "sr-only w-0 overflow-hidden p-0",
-                    )}
-                  >
-                    {item.label}
-                  </span>
-                </Link>
-              );
-            })}
+                  item={item}
+                  pathname={pathname}
+                  collapsed={collapsed}
+                  onNavigate={onNavigate}
+                />
+              ),
+            )}
           </div>
         );
       })}

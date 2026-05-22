@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Timer,
   UserPlus,
+  Wallet,
   Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -24,6 +25,7 @@ const ENTITY_ICONS: Record<string, LucideIcon> = {
   client: Building2,
   project: FolderKanban,
   asset: FolderKanban,
+  budget: Wallet,
 };
 
 export function notificationEntityIcon(entityType: string): LucideIcon {

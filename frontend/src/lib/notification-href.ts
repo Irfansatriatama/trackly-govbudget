@@ -24,6 +24,8 @@ export function notificationHref(n: {
       return "/clients";
     case "asset":
       return null; // assets hidden — fitur belum diaktifkan
+    case "budget":
+      return "/budget";
     case "project":
       return projectId ? `/projects/${projectId}` : null;
     default:

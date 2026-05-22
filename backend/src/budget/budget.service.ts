@@ -1,0 +1,1324 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import * as XLSX from 'xlsx';
+import {
+  BudgetAllocationLogType,
+  BudgetApprovalDecision,
+  BudgetTransactionStatus,
+  BudgetTransactionType,
+} from '../common/prisma-enums';
+import {
+  buildListMeta,
+  parseListPage,
+  parseListPageSize,
+} from '../common/list-pagination';
+import {
+  fmtDateDdMmYyyy,
+  fmtDateTimeDdMmYyyy,
+  pdfPlain,
+  renderTablePdfWithPdfKit,
+} from '../common/pdf-table-kit';
+import { NotificationService } from '../common/services/notification.service';
+import { PrismaService } from '../prisma/prisma.service';
+
+type Actor = {
+  id: string;
+  name: string;
+  role: string;
+};
+
+type ListFilters = {
+  page?: string;
+  take?: string;
+  status?: string;
+  category?: string;
+  type?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+};
+
+const BUDGET_TYPE_LABELS: Record<string, string> = {
+  expense: 'Pengeluaran',
+  income: 'Pemasukan',
+};
+
+const BUDGET_CATEGORY_LABELS: Record<string, string> = {
+  operational: 'Operasional',
+  assets: 'Aset & Inventaris',
+  sdm: 'SDM',
+  travel: 'Perjalanan Dinas',
+  other: 'Lain-lain',
+};
+
+const BUDGET_STATUS_LABELS: Record<string, string> = {
+  draft: 'Draft',
+  pending_approval: 'Pending Approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+};
+
+function budgetExportLabel(map: Record<string, string>, value: string) {
+  return map[value] ?? value;
+}
+
+function fmtIdrPdf(n: number) {
+  return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(n);
+}
+
+function budgetPdfFilename() {
+  const now = new Date();
+  const y = String(now.getFullYear());
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `budget-transactions_${y}${m}${d}-${hh}${mm}`;
+}
+
+function budgetAllocationExportLabel(
+  budget?: { name: string; period?: string | null } | null,
+) {
+  if (!budget?.name) return '';
+  return budget.period ? `${budget.name} (${budget.period})` : budget.name;
+}
+
+type DashboardFilters = {
+  from?: string;
+  to?: string;
+  category?: string;
+};
+
+type BudgetItemInput = {
+  name: string;
+  quantity: number;
+  unit: string;
+  unitPrice: number;
+  subtotal?: number;
+};
+
+type AttachmentInput = {
+  url: string;
+  name: string;
+  mimeType?: string;
+  size?: number;
+};
+
+const txInclude = {
+  requester: { select: { id: true, name: true, email: true } },
+  budget: { select: { id: true, name: true, period: true } },
+  items: { orderBy: { order: 'asc' as const } },
+  attachments: true,
+  approvalLogs: {
+    orderBy: { createdAt: 'desc' as const },
+    include: {
+      approver: { select: { id: true, name: true, email: true } },
+    },
+  },
+};
+
+const allocationInclude = {
+  createdBy: { select: { id: true, name: true } },
+  _count: { select: { transactions: true, logs: true } },
+};
+
+@Injectable()
+export class BudgetService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationService,
+  ) {}
+
+  private isAdmin(role: string) {
+    return role === 'admin';
+  }
+
+  private isBudgetBlocked(role: string) {
+    return role === 'viewer' || role === 'client';
+  }
+
+  private assertBudgetAccess(actor: Actor) {
+    if (this.isBudgetBlocked(actor.role)) {
+      throw new ForbiddenException('Fitur budget tidak tersedia untuk peran Anda.');
+    }
+  }
+
+  private assertBudgetAdmin(actor: Actor) {
+    this.assertBudgetAccess(actor);
+    if (!this.isAdmin(actor.role)) {
+      throw new ForbiddenException();
+    }
+  }
+
+  private decimal(n: unknown): Prisma.Decimal {
+    return new Prisma.Decimal(String(n ?? 0));
+  }
+
+  private toNumber(v: Prisma.Decimal | number | null | undefined): number {
+    if (v == null) return 0;
+    return typeof v === 'number' ? v : Number(v);
+  }
+
+  private parseDate(raw?: string, endOfDay = false): Date | undefined {
+    if (!raw) return undefined;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return undefined;
+    if (endOfDay) d.setHours(23, 59, 59, 999);
+    else d.setHours(0, 0, 0, 0);
+    return d;
+  }
+
+  private computeTotalFromItems(items: BudgetItemInput[]): number {
+    return items.reduce((sum, it) => {
+      const sub =
+        it.subtotal != null
+          ? Number(it.subtotal)
+          : Number(it.quantity) * Number(it.unitPrice);
+      return sum + (Number.isFinite(sub) ? sub : 0);
+    }, 0);
+  }
+
+  async isRegisteredApprover(userId: string) {
+    const row = await this.prisma.budgetApprover.findUnique({
+      where: { userId },
+    });
+    return !!row;
+  }
+
+  private async canApprove(actor: Actor, _tx: { requesterId: string }) {
+    return this.isAdmin(actor.role);
+  }
+
+  private visibilityWhere(actor: Actor): Prisma.BudgetTransactionWhereInput {
+    this.assertBudgetAccess(actor);
+    if (this.isAdmin(actor.role)) {
+      return { deletedAt: null };
+    }
+    return {
+      deletedAt: null,
+      requesterId: actor.id,
+    };
+  }
+
+  private buildListWhere(
+    actor: Actor,
+    filters: ListFilters,
+  ): Prisma.BudgetTransactionWhereInput {
+    const and: Prisma.BudgetTransactionWhereInput[] = [
+      this.visibilityWhere(actor),
+    ];
+    if (filters.status) and.push({ status: filters.status });
+    if (filters.category) and.push({ category: filters.category });
+    if (filters.type) and.push({ type: filters.type });
+    const from = this.parseDate(filters.from);
+    const to = this.parseDate(filters.to, true);
+    if (from || to) {
+      and.push({
+        transactionDate: {
+          ...(from ? { gte: from } : {}),
+          ...(to ? { lte: to } : {}),
+        },
+      });
+    }
+    if (filters.q?.trim()) {
+      const q = filters.q.trim();
+      and.push({
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { notes: { contains: q, mode: 'insensitive' } },
+        ],
+      });
+    }
+    return { AND: and };
+  }
+
+  async meMeta(actor: Actor) {
+    if (this.isBudgetBlocked(actor.role)) {
+      return {
+        isAdmin: false,
+        isApprover: false,
+        canAccessBudget: false,
+        canAccessDashboard: false,
+        canAccessAllocations: false,
+        canExport: false,
+        canApprove: false,
+        showRequesterColumn: false,
+      };
+    }
+    const isAdmin = this.isAdmin(actor.role);
+    return {
+      isAdmin,
+      isApprover: isAdmin,
+      canAccessBudget: true,
+      canAccessDashboard: isAdmin,
+      canAccessAllocations: isAdmin,
+      canExport: isAdmin,
+      canApprove: isAdmin,
+      showRequesterColumn: isAdmin,
+    };
+  }
+
+  assertAdmin(actor: Actor) {
+    this.assertBudgetAdmin(actor);
+  }
+
+  async listAllocations(
+    actor: Actor,
+    filters: {
+      period?: string;
+      activeOnly?: boolean;
+      page?: string;
+      take?: string;
+    },
+  ) {
+    this.assertBudgetAdmin(actor);
+    const page = parseListPage(filters.page);
+    const take = parseListPageSize(filters.take);
+    const where: Prisma.BudgetWhereInput = {
+      deletedAt: null,
+      ...(filters.period ? { period: filters.period } : {}),
+      ...(filters.activeOnly ? { isActive: true } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.budget.findMany({
+        where,
+        include: allocationInclude,
+        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+        skip: (page - 1) * take,
+        take,
+      }),
+      this.prisma.budget.count({ where }),
+    ]);
+    const items = await Promise.all(
+      rows.map(async (row) => {
+        const stats = await this.getAllocationStats(row.id);
+        return { ...row, ...stats };
+      }),
+    );
+    return { items, meta: buildListMeta(total, page, take) };
+  }
+
+  async getAllocation(actor: Actor, id: string) {
+    this.assertBudgetAdmin(actor);
+    const row = await this.prisma.budget.findFirst({
+      where: { id, deletedAt: null },
+      include: allocationInclude,
+    });
+    if (!row) throw new NotFoundException();
+    const stats = await this.getAllocationStats(id);
+    return { ...row, ...stats };
+  }
+
+  async listAllocationLogs(
+    actor: Actor,
+    budgetId: string,
+    filters: { page?: string; take?: string },
+  ) {
+    this.assertAdmin(actor);
+    const budget = await this.prisma.budget.findFirst({
+      where: { id: budgetId, deletedAt: null },
+    });
+    if (!budget) throw new NotFoundException();
+    const page = parseListPage(filters.page);
+    const take = parseListPageSize(filters.take);
+    const where = { budgetId };
+    const [items, total] = await Promise.all([
+      this.prisma.budgetAllocationLog.findMany({
+        where,
+        include: {
+          actor: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * take,
+        take,
+      }),
+      this.prisma.budgetAllocationLog.count({ where }),
+    ]);
+    return { items, meta: buildListMeta(total, page, take) };
+  }
+
+  private async getAllocationStats(budgetId: string) {
+    const [budget, usedAgg, incomeAgg] = await Promise.all([
+      this.prisma.budget.findUnique({ where: { id: budgetId } }),
+      this.prisma.budgetTransaction.aggregate({
+        where: {
+          budgetId,
+          deletedAt: null,
+          status: BudgetTransactionStatus.APPROVED,
+          type: BudgetTransactionType.EXPENSE,
+        },
+        _sum: { totalAmount: true },
+      }),
+      this.prisma.budgetTransaction.aggregate({
+        where: {
+          budgetId,
+          deletedAt: null,
+          status: BudgetTransactionStatus.APPROVED,
+          type: BudgetTransactionType.INCOME,
+        },
+        _sum: { totalAmount: true },
+      }),
+    ]);
+    const allocated = this.toNumber(budget?.currentAmount);
+    const usedExpense = this.toNumber(usedAgg._sum.totalAmount);
+    const usedIncome = this.toNumber(incomeAgg._sum.totalAmount);
+    const remaining = allocated - usedExpense + usedIncome;
+    const absorptionPct =
+      allocated > 0 ? (usedExpense / allocated) * 100 : 0;
+    return {
+      allocated,
+      usedExpense,
+      usedIncome,
+      remaining,
+      absorptionPct,
+    };
+  }
+
+  async createAllocation(
+    actor: Actor,
+    body: {
+      name: string;
+      period?: string;
+      year?: number;
+      quarter?: number;
+      month?: number;
+      description?: string;
+      initialAmount?: number;
+      initialDescription?: string;
+    },
+  ) {
+    this.assertAdmin(actor);
+    const name = body.name?.trim();
+    if (!name) throw new BadRequestException('Nama alokasi wajib diisi.');
+    const initialAmount = Number(body.initialAmount ?? 0);
+    if (!Number.isFinite(initialAmount) || initialAmount < 0) {
+      throw new BadRequestException('Nominal awal tidak valid.');
+    }
+    const initialDescription =
+      body.initialDescription?.trim() || 'Saldo awal alokasi';
+
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.budget.create({
+        data: {
+          name,
+          period: body.period?.trim() || null,
+          year: body.year,
+          quarter: body.quarter,
+          month: body.month,
+          description: body.description?.trim() || null,
+          currentAmount: this.decimal(initialAmount),
+          createdById: actor.id,
+        },
+        include: allocationInclude,
+      });
+      if (initialAmount > 0) {
+        await tx.budgetAllocationLog.create({
+          data: {
+            budgetId: created.id,
+            actorId: actor.id,
+            type: BudgetAllocationLogType.INCREASE,
+            amount: this.decimal(initialAmount),
+            balanceBefore: this.decimal(0),
+            balanceAfter: this.decimal(initialAmount),
+            description: initialDescription,
+          },
+        });
+      }
+      const stats = await this.getAllocationStats(created.id);
+      return { ...created, ...stats };
+    });
+  }
+
+  async updateAllocation(
+    actor: Actor,
+    id: string,
+    body: {
+      name?: string;
+      period?: string | null;
+      year?: number | null;
+      quarter?: number | null;
+      month?: number | null;
+      description?: string | null;
+      isActive?: boolean;
+    },
+  ) {
+    this.assertAdmin(actor);
+    const existing = await this.prisma.budget.findFirst({
+      where: { id, deletedAt: null },
+    });
+    if (!existing) throw new NotFoundException();
+    const updated = await this.prisma.budget.update({
+      where: { id },
+      data: {
+        ...(body.name != null ? { name: body.name.trim() } : {}),
+        ...(body.period !== undefined
+          ? { period: body.period?.trim() || null }
+          : {}),
+        ...(body.year !== undefined ? { year: body.year } : {}),
+        ...(body.quarter !== undefined ? { quarter: body.quarter } : {}),
+        ...(body.month !== undefined ? { month: body.month } : {}),
+        ...(body.description !== undefined
+          ? { description: body.description?.trim() || null }
+          : {}),
+        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+      },
+      include: allocationInclude,
+    });
+    const stats = await this.getAllocationStats(id);
+    return { ...updated, ...stats };
+  }
+
+  async adjustAllocation(
+    actor: Actor,
+    id: string,
+    body: { type: string; amount: number; description: string },
+  ) {
+    this.assertAdmin(actor);
+    const description = body.description?.trim();
+    if (!description) {
+      throw new BadRequestException('Keterangan mutasi wajib diisi.');
+    }
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestException('Nominal harus lebih dari 0.');
+    }
+    const type = body.type as (typeof BudgetAllocationLogType)[keyof typeof BudgetAllocationLogType];
+    if (
+      type !== BudgetAllocationLogType.INCREASE &&
+      type !== BudgetAllocationLogType.DECREASE &&
+      type !== BudgetAllocationLogType.ADJUSTMENT
+    ) {
+      throw new BadRequestException('Jenis mutasi tidak valid.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.budget.findFirst({
+        where: { id, deletedAt: null },
+      });
+      if (!existing) throw new NotFoundException();
+
+      const before = this.toNumber(existing.currentAmount);
+      let after = before;
+      if (type === BudgetAllocationLogType.INCREASE) {
+        after = before + amount;
+      } else if (type === BudgetAllocationLogType.DECREASE) {
+        after = before - amount;
+        if (after < 0) {
+          throw new BadRequestException(
+            'Saldo alokasi tidak cukup untuk pengurangan.',
+          );
+        }
+      } else {
+        after = amount;
+        if (after < 0) {
+          throw new BadRequestException('Saldo hasil koreksi tidak valid.');
+        }
+      }
+
+      await tx.budgetAllocationLog.create({
+        data: {
+          budgetId: id,
+          actorId: actor.id,
+          type,
+          amount: this.decimal(
+            type === BudgetAllocationLogType.ADJUSTMENT
+              ? Math.abs(after - before)
+              : amount,
+          ),
+          balanceBefore: this.decimal(before),
+          balanceAfter: this.decimal(after),
+          description,
+        },
+      });
+
+      const updated = await tx.budget.update({
+        where: { id },
+        data: { currentAmount: this.decimal(after) },
+        include: allocationInclude,
+      });
+      const stats = await this.getAllocationStats(id);
+      return { ...updated, ...stats };
+    });
+  }
+
+  /** @deprecated use createAllocation / adjustAllocation */
+  async upsertAllocation(
+    actor: Actor,
+    body: {
+      period: string;
+      allocatedAmount: number;
+      year?: number;
+      quarter?: number;
+      month?: number;
+      notes?: string;
+    },
+  ) {
+    return this.createAllocation(actor, {
+      name: body.period.trim(),
+      period: body.period.trim(),
+      year: body.year,
+      quarter: body.quarter,
+      month: body.month,
+      description: body.notes,
+      initialAmount: body.allocatedAmount,
+      initialDescription: body.notes?.trim() || 'Saldo awal alokasi',
+    });
+  }
+
+  async listApprovers(
+    actor: Actor,
+    filters: { page?: string; take?: string } = {},
+  ) {
+    this.assertAdmin(actor);
+    const page = parseListPage(filters.page);
+    const take = parseListPageSize(filters.take);
+    const [items, total] = await Promise.all([
+      this.prisma.budgetApprover.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: { select: { id: true, name: true, email: true } },
+          createdBy: { select: { id: true, name: true } },
+        },
+        skip: (page - 1) * take,
+        take,
+      }),
+      this.prisma.budgetApprover.count(),
+    ]);
+    return { items, meta: buildListMeta(total, page, take) };
+  }
+
+  async addApprover(actor: Actor, body: { userId: string }) {
+    this.assertAdmin(actor);
+    const userId = body.userId?.trim();
+    if (!userId) {
+      throw new BadRequestException('User approver wajib dipilih.');
+    }
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { id: true, role: true },
+    });
+    if (!user) throw new NotFoundException('User tidak ditemukan.');
+    if (user.role !== 'admin') {
+      throw new BadRequestException(
+        'Approver budget hanya dapat user dengan role admin.',
+      );
+    }
+    try {
+      return await this.prisma.budgetApprover.create({
+        data: {
+          userId: user.id,
+          createdById: actor.id,
+        },
+        include: {
+          user: { select: { id: true, name: true, email: true } },
+        },
+      });
+    } catch {
+      throw new BadRequestException('User sudah terdaftar sebagai approver.');
+    }
+  }
+
+  async removeApprover(actor: Actor, id: string) {
+    this.assertAdmin(actor);
+    await this.prisma.budgetApprover.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  async listTransactions(actor: Actor, filters: ListFilters) {
+    const page = parseListPage(filters.page);
+    const take = parseListPageSize(filters.take);
+    const where = this.buildListWhere(actor, filters);
+    const [items, total] = await Promise.all([
+      this.prisma.budgetTransaction.findMany({
+        where,
+        include: {
+          requester: { select: { id: true, name: true } },
+          budget: { select: { id: true, name: true, period: true } },
+          _count: { select: { items: true } },
+        },
+        orderBy: { transactionDate: 'desc' },
+        skip: (page - 1) * take,
+        take,
+      }),
+      this.prisma.budgetTransaction.count({ where }),
+    ]);
+    const enriched = await Promise.all(
+      items.map(async (tx) => ({
+        ...tx,
+        canApprove:
+          tx.status === BudgetTransactionStatus.PENDING_APPROVAL &&
+          (await this.canApprove(actor, tx)),
+      })),
+    );
+    return { items: enriched, meta: buildListMeta(total, page, take) };
+  }
+
+  private parseTransactionBody(body: Record<string, unknown>) {
+    const items = (body.items as BudgetItemInput[] | undefined) ?? [];
+    const attachments =
+      (body.attachments as AttachmentInput[] | undefined) ?? [];
+    const totalFromBody = body.totalAmount as number | undefined;
+    const computed = this.computeTotalFromItems(items);
+    const totalAmount =
+      totalFromBody != null && Number.isFinite(Number(totalFromBody))
+        ? Number(totalFromBody)
+        : computed;
+    return { items, attachments, totalAmount };
+  }
+
+  async createTransaction(actor: Actor, body: Record<string, unknown>) {
+    this.assertBudgetAccess(actor);
+    const title = String(body.title ?? '').trim();
+    if (!title) throw new BadRequestException('Judul wajib diisi.');
+    const type = String(body.type ?? BudgetTransactionType.EXPENSE);
+    const category = String(body.category ?? 'other');
+    const transactionDate = body.transactionDate
+      ? new Date(body.transactionDate as string)
+      : new Date();
+    if (Number.isNaN(transactionDate.getTime())) {
+      throw new BadRequestException('Tanggal transaksi tidak valid.');
+    }
+    const { items, attachments, totalAmount } = this.parseTransactionBody(body);
+    const status = BudgetTransactionStatus.DRAFT;
+
+    return this.prisma.budgetTransaction.create({
+      data: {
+        title,
+        type,
+        category,
+        totalAmount: this.decimal(totalAmount),
+        transactionDate,
+        requesterId: actor.id,
+        notes: (body.notes as string) ?? undefined,
+        status,
+        items: {
+          create: items.map((it, idx) => ({
+            name: it.name,
+            quantity: this.decimal(it.quantity),
+            unit: it.unit,
+            unitPrice: this.decimal(it.unitPrice),
+            subtotal: this.decimal(
+              it.subtotal ?? Number(it.quantity) * Number(it.unitPrice),
+            ),
+            order: idx,
+          })),
+        },
+        attachments: {
+          create: attachments.map((a) => ({
+            url: a.url,
+            name: a.name,
+            mimeType: a.mimeType,
+            size: a.size,
+          })),
+        },
+      },
+      include: txInclude,
+    });
+  }
+
+  private async getTxOrThrow(id: string) {
+    const tx = await this.prisma.budgetTransaction.findFirst({
+      where: { id, deletedAt: null },
+      include: txInclude,
+    });
+    if (!tx) throw new NotFoundException();
+    return tx;
+  }
+
+  private assertCanView(actor: Actor, tx: { requesterId: string; status: string }) {
+    this.assertBudgetAccess(actor);
+    if (this.isAdmin(actor.role)) return;
+    if (tx.requesterId === actor.id) return;
+    throw new ForbiddenException();
+  }
+
+  async getTransaction(actor: Actor, id: string) {
+    const tx = await this.getTxOrThrow(id);
+    this.assertCanView(actor, tx);
+    return {
+      ...tx,
+      canApprove:
+        tx.status === BudgetTransactionStatus.PENDING_APPROVAL &&
+        (await this.canApprove(actor, tx)),
+    };
+  }
+
+  async updateTransaction(
+    actor: Actor,
+    id: string,
+    body: Record<string, unknown>,
+  ) {
+    const existing = await this.getTxOrThrow(id);
+    if (
+      existing.requesterId !== actor.id &&
+      !this.isAdmin(actor.role)
+    ) {
+      throw new ForbiddenException();
+    }
+    if (
+      existing.status !== BudgetTransactionStatus.DRAFT &&
+      existing.status !== BudgetTransactionStatus.REJECTED &&
+      !this.isAdmin(actor.role)
+    ) {
+      throw new BadRequestException(
+        'Hanya transaksi draft atau ditolak yang dapat diedit.',
+      );
+    }
+
+    const { items, attachments, totalAmount } = body.items
+      ? this.parseTransactionBody(body)
+      : {
+          items: null as BudgetItemInput[] | null,
+          attachments: null as AttachmentInput[] | null,
+          totalAmount: existing.totalAmount,
+        };
+
+    return this.prisma.$transaction(async (tx) => {
+      if (items) {
+        await tx.budgetItem.deleteMany({ where: { transactionId: id } });
+      }
+      if (attachments) {
+        await tx.budgetTransactionAttachment.deleteMany({
+          where: { transactionId: id },
+        });
+      }
+
+      return tx.budgetTransaction.update({
+        where: { id },
+        data: {
+          ...(body.title != null ? { title: String(body.title) } : {}),
+          ...(body.type != null ? { type: String(body.type) } : {}),
+          ...(body.category != null ? { category: String(body.category) } : {}),
+          ...(body.notes != null ? { notes: String(body.notes) } : {}),
+          ...(body.transactionDate != null
+            ? { transactionDate: new Date(body.transactionDate as string) }
+            : {}),
+          ...(items
+            ? {
+                totalAmount: this.decimal(totalAmount),
+                status: BudgetTransactionStatus.DRAFT,
+                rejectionNote: null,
+                items: {
+                  create: items.map((it, idx) => ({
+                    name: it.name,
+                    quantity: this.decimal(it.quantity),
+                    unit: it.unit,
+                    unitPrice: this.decimal(it.unitPrice),
+                    subtotal: this.decimal(
+                      it.subtotal ?? Number(it.quantity) * Number(it.unitPrice),
+                    ),
+                    order: idx,
+                  })),
+                },
+              }
+            : {}),
+          ...(attachments
+            ? {
+                attachments: {
+                  create: attachments.map((a) => ({
+                    url: a.url,
+                    name: a.name,
+                    mimeType: a.mimeType,
+                    size: a.size,
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: txInclude,
+      });
+    });
+  }
+
+  async removeTransaction(actor: Actor, id: string) {
+    const existing = await this.getTxOrThrow(id);
+    if (
+      existing.requesterId !== actor.id &&
+      !this.isAdmin(actor.role)
+    ) {
+      throw new ForbiddenException();
+    }
+    if (
+      existing.status !== BudgetTransactionStatus.DRAFT &&
+      existing.status !== BudgetTransactionStatus.PENDING_APPROVAL
+    ) {
+      throw new BadRequestException(
+        'Hanya transaksi draft atau pending approval yang dapat dihapus.',
+      );
+    }
+    await this.prisma.budgetTransaction.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+    return { ok: true };
+  }
+
+  private async notifyApprovers(
+    tx: { id: string; title: string },
+    actor: Actor,
+  ) {
+    const approverRows = await this.prisma.budgetApprover.findMany({
+      select: { userId: true },
+    });
+    const userIds = new Set(
+      approverRows.map((r) => r.userId).filter((uid) => uid !== actor.id),
+    );
+    if (!userIds.size) return;
+
+    await this.notifications.createMany(
+      this.prisma,
+      [...userIds].map((userId) => ({
+        userId,
+        actorId: actor.id,
+        actorName: actor.name,
+        entityType: 'budget',
+        entityId: tx.id,
+        entityName: tx.title,
+        action: 'pending_approval',
+        message: `Pengajuan budget "${tx.title}" menunggu persetujuan Anda.`,
+      })),
+    );
+  }
+
+  async submitTransaction(actor: Actor, id: string) {
+    const existing = await this.getTxOrThrow(id);
+    if (existing.requesterId !== actor.id && !this.isAdmin(actor.role)) {
+      throw new ForbiddenException();
+    }
+    if (
+      existing.status !== BudgetTransactionStatus.DRAFT &&
+      existing.status !== BudgetTransactionStatus.REJECTED
+    ) {
+      throw new BadRequestException('Transaksi tidak dapat diajukan.');
+    }
+    const updated = await this.prisma.budgetTransaction.update({
+      where: { id },
+      data: {
+        status: BudgetTransactionStatus.PENDING_APPROVAL,
+        rejectionNote: null,
+      },
+      include: txInclude,
+    });
+    await this.notifyApprovers(updated, actor);
+    return updated;
+  }
+
+  async approveTransaction(
+    actor: Actor,
+    id: string,
+    body: { note?: string; budgetId?: string },
+  ) {
+    this.assertBudgetAdmin(actor);
+    const note = body.note;
+    const budgetId = body.budgetId;
+    if (!budgetId?.trim()) {
+      throw new BadRequestException('Pos alokasi wajib dipilih saat approve.');
+    }
+    const existing = await this.getTxOrThrow(id);
+    if (existing.status !== BudgetTransactionStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Transaksi tidak menunggu persetujuan.');
+    }
+    if (!(await this.canApprove(actor, existing))) {
+      throw new ForbiddenException('Anda tidak berhak menyetujui transaksi ini.');
+    }
+
+    const budget = await this.prisma.budget.findFirst({
+      where: { id: budgetId, deletedAt: null, isActive: true },
+    });
+    if (!budget) {
+      throw new BadRequestException('Pos alokasi tidak ditemukan atau tidak aktif.');
+    }
+
+    const stats = await this.getAllocationStats(budgetId);
+    const txAmount = this.toNumber(existing.totalAmount);
+    if (
+      existing.type === BudgetTransactionType.EXPENSE &&
+      txAmount > stats.remaining
+    ) {
+      throw new BadRequestException(
+        `Sisa alokasi "${budget.name}" tidak cukup (tersisa ${stats.remaining.toLocaleString('id-ID')}).`,
+      );
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.budgetApprovalLog.create({
+        data: {
+          transactionId: id,
+          approverId: actor.id,
+          decision: BudgetApprovalDecision.APPROVED,
+          note: note ?? null,
+        },
+      });
+      return tx.budgetTransaction.update({
+        where: { id },
+        data: {
+          status: BudgetTransactionStatus.APPROVED,
+          rejectionNote: null,
+          budgetId,
+        },
+        include: txInclude,
+      });
+    });
+
+    await this.notifications.createMany(this.prisma, [
+      {
+        userId: existing.requesterId,
+        actorId: actor.id,
+        actorName: actor.name,
+        entityType: 'budget',
+        entityId: id,
+        entityName: existing.title,
+        action: 'approved',
+        message: `Pengajuan budget "${existing.title}" disetujui.`,
+      },
+    ]);
+    return updated;
+  }
+
+  async rejectTransaction(actor: Actor, id: string, note: string) {
+    this.assertBudgetAdmin(actor);
+    if (!note?.trim()) {
+      throw new BadRequestException('Catatan penolakan wajib diisi.');
+    }
+    const existing = await this.getTxOrThrow(id);
+    if (existing.status !== BudgetTransactionStatus.PENDING_APPROVAL) {
+      throw new BadRequestException('Transaksi tidak menunggu persetujuan.');
+    }
+    if (!(await this.canApprove(actor, existing))) {
+      throw new ForbiddenException('Anda tidak berhak menolak transaksi ini.');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.budgetApprovalLog.create({
+        data: {
+          transactionId: id,
+          approverId: actor.id,
+          decision: BudgetApprovalDecision.REJECTED,
+          note: note.trim(),
+        },
+      });
+      return tx.budgetTransaction.update({
+        where: { id },
+        data: {
+          status: BudgetTransactionStatus.REJECTED,
+          rejectionNote: note.trim(),
+        },
+        include: txInclude,
+      });
+    });
+
+    await this.notifications.createMany(this.prisma, [
+      {
+        userId: existing.requesterId,
+        actorId: actor.id,
+        actorName: actor.name,
+        entityType: 'budget',
+        entityId: id,
+        entityName: existing.title,
+        action: 'rejected',
+        message: `Pengajuan budget "${existing.title}" ditolak.`,
+      },
+    ]);
+    return updated;
+  }
+
+  private approvedTxWhere(
+    filters: DashboardFilters,
+  ): Prisma.BudgetTransactionWhereInput {
+    const from = this.parseDate(filters.from);
+    const to = this.parseDate(filters.to, true);
+    return {
+      deletedAt: null,
+      status: BudgetTransactionStatus.APPROVED,
+      ...(filters.category ? { category: filters.category } : {}),
+      ...(from || to
+        ? {
+            transactionDate: {
+              ...(from ? { gte: from } : {}),
+              ...(to ? { lte: to } : {}),
+            },
+          }
+        : {}),
+    };
+  }
+
+  async dashboard(actor: Actor, filters: DashboardFilters) {
+    this.assertBudgetAdmin(actor);
+    const txWhere = this.approvedTxWhere(filters);
+
+    const [allocationRows, approvedTx, pendingCount, recentTx] = await Promise.all([
+      this.prisma.budget.findMany({
+        where: { deletedAt: null, isActive: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.budgetTransaction.findMany({
+        where: txWhere,
+        include: {
+          requester: { select: { id: true, name: true } },
+          budget: { select: { id: true, name: true } },
+        },
+      }),
+      this.prisma.budgetTransaction.count({
+        where: {
+          deletedAt: null,
+          status: BudgetTransactionStatus.PENDING_APPROVAL,
+          ...(filters.category ? { category: filters.category } : {}),
+        },
+      }),
+      this.prisma.budgetTransaction.findMany({
+        where: {
+          ...this.visibilityWhere(actor),
+          ...(filters.category ? { category: filters.category } : {}),
+        },
+        include: {
+          requester: { select: { id: true, name: true } },
+          budget: { select: { id: true, name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      }),
+    ]);
+
+    const allocationBreakdown = await Promise.all(
+      allocationRows.map(async (row) => {
+        const stats = await this.getAllocationStats(row.id);
+        return {
+          id: row.id,
+          name: row.name,
+          period: row.period,
+          description: row.description,
+          ...stats,
+        };
+      }),
+    );
+
+    const totalAllocated = allocationBreakdown.reduce(
+      (s, b) => s + b.allocated,
+      0,
+    );
+    const expenses = approvedTx.filter(
+      (t) => t.type === BudgetTransactionType.EXPENSE,
+    );
+    const incomes = approvedTx.filter(
+      (t) => t.type === BudgetTransactionType.INCOME,
+    );
+    const totalExpense = expenses.reduce(
+      (s, t) => s + this.toNumber(t.totalAmount),
+      0,
+    );
+    const totalIncome = incomes.reduce(
+      (s, t) => s + this.toNumber(t.totalAmount),
+      0,
+    );
+    const remaining = totalAllocated - totalExpense + totalIncome;
+    const absorptionPct =
+      totalAllocated > 0 ? (totalExpense / totalAllocated) * 100 : 0;
+
+    const allocationUsage = allocationBreakdown.map((a) => ({
+      name: a.name,
+      allocated: a.allocated,
+      used: a.usedExpense,
+      remaining: a.remaining,
+    }));
+
+    const monthMap = new Map<string, { month: string; income: number; expense: number }>();
+    for (const t of approvedTx) {
+      const d = new Date(t.transactionDate);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('id-ID', {
+        month: 'short',
+        year: 'numeric',
+      });
+      const row = monthMap.get(key) ?? { month: label, income: 0, expense: 0 };
+      if (t.type === BudgetTransactionType.INCOME) {
+        row.income += this.toNumber(t.totalAmount);
+      } else {
+        row.expense += this.toNumber(t.totalAmount);
+      }
+      monthMap.set(key, row);
+    }
+    const monthlyTrend = [...monthMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, v]) => v);
+
+    const categoryMap = new Map<string, number>();
+    for (const t of expenses) {
+      categoryMap.set(
+        t.category,
+        (categoryMap.get(t.category) ?? 0) + this.toNumber(t.totalAmount),
+      );
+    }
+    const categoryDistribution = [...categoryMap.entries()].map(
+      ([category, amount]) => ({ category, amount }),
+    );
+
+    const TOP_DASHBOARD = 5;
+
+    const topExpenses = [...expenses]
+      .sort((a, b) => this.toNumber(b.totalAmount) - this.toNumber(a.totalAmount))
+      .slice(0, TOP_DASHBOARD)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        amount: this.toNumber(t.totalAmount),
+        category: t.category,
+        transactionDate: t.transactionDate,
+      }));
+
+    const requesterMap = new Map<
+      string,
+      { requesterId: string; name: string; total: number; count: number }
+    >();
+    const allTxForRequesters = await this.prisma.budgetTransaction.findMany({
+      where: {
+        deletedAt: null,
+        ...(filters.from || filters.to
+          ? {
+              transactionDate: {
+                ...(this.parseDate(filters.from)
+                  ? { gte: this.parseDate(filters.from) }
+                  : {}),
+                ...(this.parseDate(filters.to, true)
+                  ? { lte: this.parseDate(filters.to, true) }
+                  : {}),
+              },
+            }
+          : {}),
+      },
+      include: { requester: { select: { id: true, name: true } } },
+    });
+    for (const t of allTxForRequesters) {
+      const key = t.requesterId;
+      const row = requesterMap.get(key) ?? {
+        requesterId: key,
+        name: t.requester.name,
+        total: 0,
+        count: 0,
+      };
+      row.total += this.toNumber(t.totalAmount);
+      row.count += 1;
+      requesterMap.set(key, row);
+    }
+    const topRequesters = [...requesterMap.values()]
+      .sort((a, b) => b.count - a.count || b.total - a.total)
+      .slice(0, TOP_DASHBOARD);
+
+    return {
+      summary: {
+        totalAllocated,
+        totalExpense,
+        totalIncome,
+        remaining,
+        absorptionPct,
+        pendingApprovalCount: pendingCount,
+      },
+      allocationBreakdown,
+      allocationUsage,
+      monthlyTrend,
+      categoryDistribution,
+      recentTransactions: recentTx,
+      topExpenses,
+      topRequesters,
+    };
+  }
+
+  private async listForExport(actor: Actor, filters: ListFilters) {
+    const where = this.buildListWhere(actor, filters);
+    return this.prisma.budgetTransaction.findMany({
+      where,
+      include: {
+        requester: { select: { name: true } },
+        budget: { select: { name: true, period: true } },
+        items: true,
+      },
+      orderBy: { transactionDate: 'desc' },
+    });
+  }
+
+  private mapExportRow(r: {
+    title: string;
+    type: string;
+    category: string;
+    transactionDate: Date;
+    totalAmount: Prisma.Decimal | number;
+    status: string;
+    notes: string | null;
+    requester: { name: string };
+    budget: { name: string; period: string | null } | null;
+  }) {
+    return {
+      Tanggal: fmtDateDdMmYyyy(r.transactionDate),
+      Judul: r.title,
+      Jenis: budgetExportLabel(BUDGET_TYPE_LABELS, r.type),
+      Kategori: budgetExportLabel(BUDGET_CATEGORY_LABELS, r.category),
+      Pengaju: r.requester.name,
+      'Alokasi anggaran': budgetAllocationExportLabel(r.budget),
+      Nominal: this.toNumber(r.totalAmount),
+      Status: budgetExportLabel(BUDGET_STATUS_LABELS, r.status),
+      Keterangan: r.notes ?? '',
+    };
+  }
+
+  async exportXlsx(actor: Actor, filters: ListFilters) {
+    this.assertBudgetAdmin(actor);
+    const rows = await this.listForExport(actor, filters);
+    const data = rows.map((r) => this.mapExportRow(r));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Budget');
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    return {
+      buffer,
+      filename: `${budgetPdfFilename()}.xlsx`,
+    };
+  }
+
+  async exportPdf(actor: Actor, filters: ListFilters) {
+    this.assertBudgetAdmin(actor);
+    const rows = await this.listForExport(actor, filters);
+    const printedAt = fmtDateTimeDdMmYyyy(new Date());
+
+    const headers = [
+      'Tanggal',
+      'Judul',
+      'Jenis',
+      'Kategori',
+      'Pengaju',
+      'Alokasi anggaran',
+      'Nominal',
+      'Status',
+      'Keterangan',
+    ];
+
+    const dataRows = rows.map((r) => {
+      const mapped = this.mapExportRow(r);
+      return [
+        mapped.Tanggal,
+        pdfPlain(mapped.Judul, 70),
+        pdfPlain(mapped.Jenis, 16),
+        pdfPlain(mapped.Kategori, 22),
+        pdfPlain(mapped.Pengaju, 32),
+        pdfPlain(mapped['Alokasi anggaran'], 36),
+        fmtIdrPdf(mapped.Nominal),
+        pdfPlain(mapped.Status, 20),
+        pdfPlain(mapped.Keterangan, 100),
+      ];
+    });
+
+    const buffer = await renderTablePdfWithPdfKit({
+      title: 'Laporan Transaksi Budget',
+      subtitle: `${rows.length} transaksi · dicetak: ${printedAt}`,
+      headers,
+      dataRows,
+      columnFractions: [0.08, 0.14, 0.07, 0.08, 0.1, 0.12, 0.09, 0.08, 0.24],
+      emptyMessage: 'Tidak ada transaksi.',
+    });
+
+    return { buffer, filename: `${budgetPdfFilename()}.pdf` };
+  }
+}

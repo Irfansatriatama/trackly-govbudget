@@ -23,3 +23,48 @@ export const NotePermission = {
 } as const;
 
 export type NotePermission = (typeof NotePermission)[keyof typeof NotePermission];
+
+export const BudgetTransactionType = {
+  INCOME: 'income',
+  EXPENSE: 'expense',
+} as const;
+
+export type BudgetTransactionType =
+  (typeof BudgetTransactionType)[keyof typeof BudgetTransactionType];
+
+export const BudgetTransactionStatus = {
+  DRAFT: 'draft',
+  PENDING_APPROVAL: 'pending_approval',
+  APPROVED: 'approved',
+  REJECTED: 'rejected',
+} as const;
+
+export type BudgetTransactionStatus =
+  (typeof BudgetTransactionStatus)[keyof typeof BudgetTransactionStatus];
+
+export const BudgetCategory = {
+  OPERATIONAL: 'operational',
+  ASSETS: 'assets',
+  SDM: 'sdm',
+  TRAVEL: 'travel',
+  OTHER: 'other',
+} as const;
+
+export type BudgetCategory = (typeof BudgetCategory)[keyof typeof BudgetCategory];
+
+export const BudgetAllocationLogType = {
+  INCREASE: 'increase',
+  DECREASE: 'decrease',
+  ADJUSTMENT: 'adjustment',
+} as const;
+
+export type BudgetAllocationLogType =
+  (typeof BudgetAllocationLogType)[keyof typeof BudgetAllocationLogType];
+
+export const BudgetApprovalDecision = {
+  APPROVED: 'approved',
+  REJECTED: 'rejected',
+} as const;
+
+export type BudgetApprovalDecision =
+  (typeof BudgetApprovalDecision)[keyof typeof BudgetApprovalDecision];

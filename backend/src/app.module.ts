@@ -28,6 +28,7 @@ import { NotesModule } from './notes/notes.module';
 import { SettingsModule } from './settings/settings.module';
 import { ReportsModule } from './reports/reports.module';
 import { UploadModule } from './upload/upload.module';
+import { BudgetModule } from './budget/budget.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { UploadModule } from './upload/upload.module';
     SettingsModule,
     ReportsModule,
     UploadModule,
+    BudgetModule,
   ],
 })
 export class AppModule {}
