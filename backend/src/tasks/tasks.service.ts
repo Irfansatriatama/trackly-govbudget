@@ -158,20 +158,21 @@ export class TasksService {
     return { id: s.id, name: s.name };
   }
 
+  /** Label status task untuk pesan notifikasi (Bahasa Indonesia / istilah kanban). */
   private taskStatusLabel(status: string): string {
     const labels: Record<string, string> = {
       backlog: 'Backlog',
       todo: 'To Do',
       in_progress: 'In Progress',
-      awaiting_approval: 'Awaiting Approval',
-      on_check: 'On Check',
-      need_revision: 'Need Revision',
-      completed: 'Completed',
-      on_hold: 'On Hold',
-      cancelled: 'Cancelled',
-      in_review: 'Awaiting Approval',
-      review: 'Awaiting Approval',
-      done: 'Completed',
+      awaiting_approval: 'Menunggu Persetujuan',
+      on_check: 'Sedang Diperiksa',
+      need_revision: 'Perlu Revisi',
+      completed: 'Selesai',
+      on_hold: 'Ditahan',
+      cancelled: 'Dibatalkan',
+      in_review: 'Menunggu Persetujuan',
+      review: 'Menunggu Persetujuan',
+      done: 'Selesai',
     };
     return labels[status] ?? status;
   }
@@ -1090,7 +1091,7 @@ export class TasksService {
           ...notifBase,
           userId: m.userId,
           action: 'created',
-          message: `${session.name} created task "${t.title}"`,
+          message: `${session.name} membuat task "${t.title}"`,
         })),
       );
       await recalcProjectProgress(tx, t.projectId);
