@@ -82,12 +82,16 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: PortalUserDetailRow | null;
+  title?: string;
+  description?: string;
 };
 
 export function ClientPortalUserDetailDialog({
   open,
   onOpenChange,
   user,
+  title = "Portal user",
+  description = "Profile data from Members or the user's own settings.",
 }: Props) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -99,10 +103,10 @@ export function ClientPortalUserDetailDialog({
           <>
             <DialogHeader className="border-border shrink-0 space-y-2 border-b px-6 pt-6 pb-5">
               <DialogTitle className="text-lg font-semibold tracking-tight">
-                Portal user
+                {title}
               </DialogTitle>
               <DialogDescription className="text-muted-foreground pb-0.5 text-sm leading-relaxed">
-                Profile data from Members or the user&apos;s own settings.
+                {description}
               </DialogDescription>
             </DialogHeader>
             <div className="min-h-0 flex-1 space-y-7 overflow-y-auto overscroll-y-contain px-6 pt-6 pb-6">

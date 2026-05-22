@@ -148,6 +148,18 @@ model Client {
   @@index([companyName])
 }
 
+// Master company names for non-client members (admin-managed).
+model Company {
+  id        String    @id @default(cuid())
+  name      String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([name])
+  @@index([deletedAt])
+}
+
 model Project {
   id            String    @id @default(cuid())
   name          String

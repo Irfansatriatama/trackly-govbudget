@@ -38,6 +38,31 @@ async function main() {
       update: {},
     });
   }
+
+  const existingCompanies = await prisma.company.findMany({
+    where: { deletedAt: null },
+    select: { name: true },
+  });
+  const seen = new Set(
+    existingCompanies.map((c) => c.name.trim().toLowerCase()),
+  );
+  const userCompanies = await prisma.user.findMany({
+    where: {
+      deletedAt: null,
+      role: { not: 'client' },
+      company: { not: null },
+    },
+    select: { company: true },
+    distinct: ['company'],
+  });
+  for (const row of userCompanies) {
+    const name = row.company?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    await prisma.company.create({ data: { name } });
+  }
 }
 
 main()

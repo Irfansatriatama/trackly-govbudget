@@ -2,7 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Download,
+  Eye,
+  Building2,
+  MoreVertical,
   Pencil,
   Trash2,
   Upload,
@@ -10,7 +12,7 @@ import {
   UserPlus,
   UserX,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
 import { ResourceListToolbar } from "@/components/features/crud/resource-list-toolbar";
@@ -18,11 +20,21 @@ import {
   MemberModal,
   type MemberRow,
 } from "@/components/features/members/MemberModal";
+import { MemberImportDialog } from "@/components/features/members/MemberImportDialog";
+import { CompanyManageDialog } from "@/components/features/members/CompanyManageDialog";
+import { ClientPortalUserDetailDialog } from "@/components/features/clients/client-portal-user-detail-dialog";
 import { ListPaginationBar } from "@/components/ui/list-pagination-bar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -158,7 +170,9 @@ export function MembersPageClient() {
   const [deactivateTarget, setDeactivateTarget] = useState<MemberRow | null>(
     null,
   );
-  const importFileRef = useRef<HTMLInputElement>(null);
+  const [detailTarget, setDetailTarget] = useState<MemberRow | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [companyManageOpen, setCompanyManageOpen] = useState(false);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<ListPageSize>(
@@ -315,9 +329,10 @@ export function MembersPageClient() {
     onSuccess: (data) => {
       void qc.invalidateQueries({ queryKey: ["users", "admin-list"] });
       void qc.invalidateQueries({ queryKey: ["users", "for-assets"] });
+      setImportOpen(false);
       if (data.failed.length === 0) {
         toast.success(
-          `Berhasil mengimpor ${data.created} pengguna. Password default: 123123123. Status bawaan inactive jika kolom status kosong.`,
+          `Berhasil mengimpor ${data.created} pengguna. Password default: 123123123. Status bawaan inactive.`,
         );
         return;
       }
@@ -358,42 +373,20 @@ export function MembersPageClient() {
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <input
-            ref={importFileRef}
-            type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) importM.mutate(f);
-            }}
-          />
           <Button
             type="button"
             variant="outline"
             className="shrink-0 gap-2"
-            onClick={async () => {
-              const res = await api.get("/api/users/import/template", {
-                responseType: "blob",
-              });
-              const url = URL.createObjectURL(res.data);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = "simpro-users-import-template.xlsx";
-              a.click();
-              URL.revokeObjectURL(url);
-            }}
+            onClick={() => setCompanyManageOpen(true)}
           >
-            <Download className="size-4" />
-            Template XLSX
+            <Building2 className="size-4" />
+            Kelola Company
           </Button>
           <Button
             type="button"
             variant="outline"
             className="shrink-0 gap-2"
-            disabled={importM.isPending}
-            onClick={() => importFileRef.current?.click()}
+            onClick={() => setImportOpen(true)}
           >
             <Upload className="size-4" />
             Import XLSX
@@ -567,59 +560,62 @@ export function MembersPageClient() {
                       {formatRelativeLogin(u.lastLogin)}
                     </td>
                     <td className="px-4 py-3 align-middle">
-                      <div className="flex justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          title="Edit member"
-                          aria-label="Edit member"
-                          onClick={() => {
-                            setModalMember(u);
-                            setModalOpen(true);
-                          }}
-                        >
-                          <Pencil className="size-4" />
-                        </Button>
-                        {u.status === "active" ? (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            className="text-amber-700 hover:text-amber-800 dark:text-amber-400"
-                            title="Deactivate"
-                            aria-label="Deactivate"
-                            onClick={() => setDeactivateTarget(u)}
+                      <div className="flex justify-end">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            aria-label="Aksi member"
                           >
-                            <UserX className="size-4" />
-                          </Button>
-                        ) : (
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            className="text-emerald-700 hover:text-emerald-800 dark:text-emerald-400"
-                            title="Activate"
-                            aria-label="Activate"
-                            onClick={() =>
-                              patchStatus.mutate({
-                                id: u.id,
-                                status: "active",
-                              })
-                            }
-                            disabled={patchStatus.isPending}
-                          >
-                            <UserCheck className="size-4" />
-                          </Button>
-                        )}
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          className="text-destructive hover:text-destructive"
-                          title="Delete member"
-                          aria-label="Delete member"
-                          disabled={u.id === actorId}
-                          onClick={() => setDeleteTarget(u)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
+                            <MoreVertical className="size-4" />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-[11.5rem]">
+                            <DropdownMenuItem
+                              onClick={() => setDetailTarget(u)}
+                            >
+                              <Eye className="mr-2 size-3.5" />
+                              Lihat Detail
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setModalMember(u);
+                                setModalOpen(true);
+                              }}
+                            >
+                              <Pencil className="mr-2 size-3.5" />
+                              Edit
+                            </DropdownMenuItem>
+                            {u.status === "active" ? (
+                              <DropdownMenuItem
+                                onClick={() => setDeactivateTarget(u)}
+                              >
+                                <UserX className="mr-2 size-3.5" />
+                                Nonaktifkan
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  patchStatus.mutate({
+                                    id: u.id,
+                                    status: "active",
+                                  })
+                                }
+                                disabled={patchStatus.isPending}
+                              >
+                                <UserCheck className="mr-2 size-3.5" />
+                                Aktifkan
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              disabled={u.id === actorId}
+                              onClick={() => setDeleteTarget(u)}
+                            >
+                              <Trash2 className="mr-2 size-3.5" />
+                              Hapus
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     </td>
                   </tr>
@@ -739,6 +735,26 @@ export function MembersPageClient() {
         open={modalOpen}
         onOpenChange={setModalOpen}
         member={modalMember}
+      />
+
+      <ClientPortalUserDetailDialog
+        open={!!detailTarget}
+        onOpenChange={(open) => !open && setDetailTarget(null)}
+        user={detailTarget}
+        title="Detail member"
+        description="Informasi profil dan akun member."
+      />
+
+      <MemberImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        importing={importM.isPending}
+        onImport={(file) => importM.mutate(file)}
+      />
+
+      <CompanyManageDialog
+        open={companyManageOpen}
+        onOpenChange={setCompanyManageOpen}
       />
 
       <AlertDialog

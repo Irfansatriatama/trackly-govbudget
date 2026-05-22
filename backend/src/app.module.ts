@@ -20,6 +20,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
 import { MeetingsModule } from './meetings/meetings.module';
 import { DiscussionsModule } from './discussions/discussions.module';
 import { ClientsModule } from './clients/clients.module';
+import { CompaniesModule } from './companies/companies.module';
 import { AssetsModule } from './assets/assets.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ActivityLogModule } from './activity-log/activity-log.module';
@@ -55,6 +56,7 @@ import { UploadModule } from './upload/upload.module';
     MeetingsModule,
     DiscussionsModule,
     ClientsModule,
+    CompaniesModule,
     AssetsModule,
     NotificationsModule,
     ActivityLogModule,

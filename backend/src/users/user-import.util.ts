@@ -1,18 +1,31 @@
+import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 
 export const USER_IMPORT_SHEET_NAME = 'Users';
+export const USER_IMPORT_LISTS_SHEET_NAME = '_Lists';
 
 export const DEFAULT_IMPORT_PASSWORD = '123123123';
 
+export const USER_IMPORT_ROLES = [
+  'admin',
+  'pm',
+  'developer',
+  'viewer',
+  'client',
+] as const;
+
+export type UserImportRole = (typeof USER_IMPORT_ROLES)[number];
+
 /**
  * Baris 1 template — nama kolom persis (urutan) untuk impor.
- * role, status, client_id tidak disertakan: default role=viewer, status=inactive, password=…
+ * status tidak disertakan: default status=inactive, password=…
  */
 export const USER_IMPORT_COLUMN_HEADERS = [
   'Full_Name',
   'Email',
   'Username',
   'Phone_Number',
+  'Role',
   'Company',
   'Department',
   'Position/Job_Title',
@@ -23,42 +36,121 @@ export const USER_IMPORT_COLUMN_HEADERS = [
   'Angkatan',
 ] as const;
 
-export function buildUserImportTemplateXlsx(): Buffer {
-  const rows: string[][] = [
-    [...USER_IMPORT_COLUMN_HEADERS],
-    [
-      'Budi Santoso',
-      'budi@perusahaan.com',
-      'budisantoso',
-      '+6281234567890',
-      'PT Contoh',
-      'Engineering',
-      'Backend Developer',
-      '3',
-      'Universitas Contoh',
-      'Fakultas Teknik',
-      'Teknik Informatika',
-      '2020',
-    ],
-    [
-      'Sari Aminah',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-    ],
-  ];
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, USER_IMPORT_SHEET_NAME);
-  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+const TEMPLATE_DATA_ROWS = 500;
+
+type WorksheetWithDataValidations = ExcelJS.Worksheet & {
+  dataValidations: {
+    add: (
+      address: string,
+      validation: {
+        type: 'list';
+        allowBlank: boolean;
+        formulae: string[];
+        showErrorMessage?: boolean;
+        errorTitle?: string;
+        error?: string;
+      },
+    ) => void;
+  };
+};
+
+function addListValidation(
+  ws: ExcelJS.Worksheet,
+  range: string,
+  listFormula: string,
+  errorTitle: string,
+  error: string,
+): void {
+  (ws as WorksheetWithDataValidations).dataValidations.add(range, {
+    type: 'list',
+    allowBlank: true,
+    formulae: [listFormula],
+    showErrorMessage: true,
+    errorTitle,
+    error,
+  });
+}
+
+export type UserImportTemplateOptions = {
+  roles?: readonly string[];
+  companies?: readonly string[];
+};
+
+export async function buildUserImportTemplateXlsx(
+  options: UserImportTemplateOptions = {},
+): Promise<Buffer> {
+  const roles = [...(options.roles?.length ? options.roles : USER_IMPORT_ROLES)];
+  const companies = [...(options.companies ?? [])];
+
+  const workbook = new ExcelJS.Workbook();
+  const ws = workbook.addWorksheet(USER_IMPORT_SHEET_NAME);
+  const listsWs = workbook.addWorksheet(USER_IMPORT_LISTS_SHEET_NAME);
+  listsWs.state = 'veryHidden';
+
+  roles.forEach((role, index) => {
+    listsWs.getCell(index + 1, 1).value = role;
+  });
+  companies.forEach((company, index) => {
+    listsWs.getCell(index + 1, 2).value = company;
+  });
+
+  ws.addRow([...USER_IMPORT_COLUMN_HEADERS]);
+  ws.addRow([
+    'Budi Santoso',
+    'budi@perusahaan.com',
+    'budisantoso',
+    '+6281234567890',
+    'developer',
+    companies[0] ?? 'PT Contoh',
+    'Engineering',
+    'Backend Developer',
+    '3',
+    'Universitas Contoh',
+    'Fakultas Teknik',
+    'Teknik Informatika',
+    '2020',
+  ]);
+  ws.addRow([
+    'Sari Aminah',
+    '',
+    '',
+    '',
+    'viewer',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ]);
+
+  const headerRow = ws.getRow(1);
+  headerRow.font = { bold: true };
+
+  const roleRange = `'_Lists'!$A$1:$A$${Math.max(roles.length, 1)}`;
+  addListValidation(
+    ws,
+    `E2:E${TEMPLATE_DATA_ROWS}`,
+    roleRange,
+    'Role tidak valid',
+    'Pilih role dari daftar dropdown.',
+  );
+
+  if (companies.length > 0) {
+    const companyRange = `'_Lists'!$B$1:$B$${companies.length}`;
+    addListValidation(
+      ws,
+      `F2:F${TEMPLATE_DATA_ROWS}`,
+      companyRange,
+      'Company tidak valid',
+      'Pilih company dari daftar dropdown.',
+    );
+  }
+
+  const buf = await workbook.xlsx.writeBuffer();
+  return Buffer.from(buf);
 }
 
 /**
@@ -89,6 +181,7 @@ export type ImportUserRow = {
   email?: string;
   username?: string;
   phoneNumber?: string;
+  role?: string;
   company?: string;
   department?: string;
   position?: string;
@@ -103,10 +196,11 @@ export type ValidatedImportRow = {
   name: string;
   email: string;
   username: string;
-  role: 'viewer';
+  role: UserImportRole;
   status: 'inactive';
   phoneNumber?: string;
   company?: string;
+  clientId?: string;
   department?: string;
   position?: string;
   yearsOfExperience?: string;
@@ -126,6 +220,7 @@ const HEADER_ALIASES: Record<string, keyof ImportUserRow> = {
   username: 'username',
   phone_number: 'phoneNumber',
   phone: 'phoneNumber',
+  role: 'role',
   company: 'company',
   department: 'department',
   position: 'position',
@@ -228,12 +323,24 @@ function isRowEmpty(o: ImportUserRow): boolean {
   return !Object.values(o).some((v) => v && String(v).trim() !== '');
 }
 
+function normalizeRole(raw: string | undefined): UserImportRole {
+  const role = raw?.trim().toLowerCase() ?? '';
+  if ((USER_IMPORT_ROLES as readonly string[]).includes(role)) {
+    return role as UserImportRole;
+  }
+  return 'viewer';
+}
+
+export type ClientCompanyLookup = Map<string, string>;
+
 /**
- * Lolos baris: minimal Full_Name **atau** Email terisi; role=viewer, status=inactive, password di service.
+ * Lolos baris: minimal Full_Name **atau** Email terisi; default role=viewer, status=inactive, password di service.
  */
 export function buildValidatedImportRow(
   o: ImportUserRow,
   lineNo: number,
+  clientCompanies: ClientCompanyLookup = new Map(),
+  companyMaster: Map<string, string> = new Map(),
 ):
   | { type: 'skip' }
   | { type: 'error'; error: string }
@@ -250,6 +357,43 @@ export function buildValidatedImportRow(
     return { type: 'error', error: 'Format email tidak valid' };
   }
 
+  const roleRaw = o.role?.trim().toLowerCase() ?? '';
+  if (roleRaw && !(USER_IMPORT_ROLES as readonly string[]).includes(roleRaw)) {
+    return {
+      type: 'error',
+      error: `Role tidak valid: ${o.role}. Gunakan: ${USER_IMPORT_ROLES.join(', ')}`,
+    };
+  }
+  const role = normalizeRole(o.role);
+
+  const companyRaw = o.company?.trim() || undefined;
+  let company = companyRaw;
+  let clientId: string | undefined;
+  if (role === 'client') {
+    if (!companyRaw) {
+      return {
+        type: 'error',
+        error: 'Company wajib diisi untuk role client',
+      };
+    }
+    clientId = clientCompanies.get(companyRaw.toLowerCase());
+    if (!clientId) {
+      return {
+        type: 'error',
+        error: `Company "${companyRaw}" tidak ditemukan di master Client`,
+      };
+    }
+  } else if (companyRaw) {
+    const canonical = companyMaster.get(companyRaw.toLowerCase());
+    if (!canonical) {
+      return {
+        type: 'error',
+        error: `Company "${companyRaw}" tidak ditemukan di master Company`,
+      };
+    }
+    company = canonical;
+  }
+
   const name = fullName || deriveNameFromEmail(emailIn);
   const email = emailIn
     ? emailIn.toLowerCase()
@@ -264,10 +408,11 @@ export function buildValidatedImportRow(
     name,
     email,
     username,
-    role: 'viewer',
+    role,
     status: 'inactive',
     phoneNumber: o.phoneNumber?.trim() || undefined,
-    company: o.company?.trim() || undefined,
+    company,
+    clientId,
     department: o.department?.trim() || undefined,
     position: o.position?.trim() || undefined,
     yearsOfExperience: o.yearsOfExperience?.trim() || undefined,

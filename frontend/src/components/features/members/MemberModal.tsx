@@ -141,6 +141,15 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
     enabled: open,
   });
 
+  const companiesQ = useQuery({
+    queryKey: ["companies", "names"],
+    queryFn: async () => {
+      const res = await api.get<string[]>("/api/companies/meta/names");
+      return res.data;
+    },
+    enabled: open,
+  });
+
   const clientCompanySelectItems = useMemo(
     () => [
       { value: "__pick__", label: "Choose a client…" },
@@ -150,6 +159,17 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
       })),
     ],
     [clientsQ.data],
+  );
+
+  const companySelectItems = useMemo(
+    () => [
+      { value: "__none__", label: "— Tidak ada —" },
+      ...(companiesQ.data ?? []).map((name) => ({
+        value: name,
+        label: name,
+      })),
+    ],
+    [companiesQ.data],
   );
 
   const [showPass, setShowPass] = useState(false);
@@ -306,6 +326,17 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
 
       if (form.role === "client" && !form.clientId.trim()) {
         throw new Error("Select a client company for the client role");
+      }
+      if (
+        form.role !== "client" &&
+        form.company.trim() &&
+        !(companiesQ.data ?? []).some(
+          (c) => c.toLowerCase() === form.company.trim().toLowerCase(),
+        )
+      ) {
+        throw new Error(
+          "Pilih company dari daftar. Kelola daftar company jika belum ada.",
+        );
       }
 
       if (!isEdit) {
@@ -636,14 +667,27 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
             ) : (
               <FormGroup>
                 <Label htmlFor="m-co">Company</Label>
-                <Input
-                  id="m-co"
-                  placeholder="e.g. PT Teknologi Maju"
-                  value={form.company}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, company: e.target.value }))
+                <Select
+                  value={form.company || "__none__"}
+                  onValueChange={(v) =>
+                    setForm((f) => ({
+                      ...f,
+                      company: v === "__none__" ? "" : (v ?? ""),
+                    }))
                   }
-                />
+                  items={companySelectItems}
+                >
+                  <SelectTrigger id="m-co">
+                    <SelectValue placeholder="Pilih company…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {companySelectItems.map((c) => (
+                      <SelectItem key={c.value} value={c.value}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </FormGroup>
             )}
             <FormGroup>

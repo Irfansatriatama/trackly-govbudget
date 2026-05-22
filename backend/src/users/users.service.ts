@@ -13,6 +13,7 @@ import {
   parseListPage,
   parseListPageSize,
 } from '../common/list-pagination';
+import { CompaniesService } from '../companies/companies.service';
 import { auth } from '../auth/auth';
 import { isAdminRole } from '../lib/project-access';
 import { hashPassword } from 'better-auth/crypto';
@@ -26,6 +27,8 @@ import {
   mapHeaderToKeys,
   parseXlsxToTable,
   rowToObject,
+  USER_IMPORT_ROLES,
+  type ClientCompanyLookup,
   type ImportUserRow,
 } from './user-import.util';
 
@@ -58,7 +61,10 @@ const userSelect = {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly companies: CompaniesService,
+  ) {}
 
   private assertAdmin(role: string) {
     if (role !== 'admin') throw new ForbiddenException();
@@ -125,27 +131,10 @@ export class UsersService {
     });
   }
 
-  /** Distinct non-empty company names for member filters (admin/pm). */
+  /** Merged company names for member filters (Company master + Client). */
   async distinctCompanyNames(actorRole: string) {
     this.assertAdminOrPm(actorRole);
-    const rows = await this.prisma.user.findMany({
-      where: {
-        deletedAt: null,
-        company: { not: null },
-      },
-      select: { company: true },
-      distinct: ['company'],
-      orderBy: { company: 'asc' },
-    });
-    const out: string[] = [];
-    const seen = new Set<string>();
-    for (const r of rows) {
-      const c = r.company?.trim();
-      if (!c || seen.has(c.toLowerCase())) continue;
-      seen.add(c.toLowerCase());
-      out.push(c);
-    }
-    return out;
+    return this.companies.listMergedImportCompanyNames();
   }
 
   private buildUserListOrderBy(
@@ -263,6 +252,10 @@ export class UsersService {
       if (!cl) throw new BadRequestException('Client company not found');
       companyForAuth = cl.companyName;
       linkedClientId = dto.clientId;
+    } else if (dto.company?.trim()) {
+      companyForAuth = await this.companies.assertCompanyAllowedForNonClient(
+        dto.company,
+      );
     }
     await auth.api.signUpEmail({
       body: {
@@ -403,6 +396,16 @@ export class UsersService {
       resolvedClientId = null;
     }
 
+    let validatedNonClientCompany: string | null | undefined = undefined;
+    if (nextRole !== 'client' && dto.company !== undefined) {
+      if (dto.company.trim()) {
+        validatedNonClientCompany =
+          await this.companies.assertCompanyAllowedForNonClient(dto.company);
+      } else {
+        validatedNonClientCompany = null;
+      }
+    }
+
     const u = await this.prisma.user.update({
       where: { id },
       data: {
@@ -413,9 +416,11 @@ export class UsersService {
         company:
           resolvedCompany !== undefined
             ? resolvedCompany
-            : dto.company !== undefined
-              ? dto.company
-              : undefined,
+            : validatedNonClientCompany !== undefined
+              ? validatedNonClientCompany
+              : dto.company !== undefined
+                ? dto.company
+                : undefined,
         department: dto.department,
         position: dto.position,
         yearsOfExperience: dto.yearsOfExperience,
@@ -474,10 +479,15 @@ export class UsersService {
       select: { id: true },
     });
     if (!row) throw new NotFoundException();
-    return this.prisma.user.update({
-      where: { id },
-      data: { status: body.status },
-      select: userSelect,
+    return this.prisma.$transaction(async (tx) => {
+      if (body.status === 'inactive') {
+        await tx.session.deleteMany({ where: { userId: id } });
+      }
+      return tx.user.update({
+        where: { id },
+        data: { status: body.status },
+        select: userSelect,
+      });
     });
   }
 
@@ -498,8 +508,32 @@ export class UsersService {
     return { ok: true };
   }
 
-  getImportTemplateXlsx(): Buffer {
-    return buildUserImportTemplateXlsx();
+  /** Distinct company names for import template dropdowns. */
+  private async listImportCompanyOptions(): Promise<string[]> {
+    return this.companies.listMergedImportCompanyNames();
+  }
+
+  private async buildClientCompanyLookup(): Promise<ClientCompanyLookup> {
+    const clients = await this.prisma.client.findMany({
+      where: { deletedAt: null },
+      select: { id: true, companyName: true },
+    });
+    const map: ClientCompanyLookup = new Map();
+    for (const cl of clients) {
+      const name = cl.companyName.trim();
+      if (name) {
+        map.set(name.toLowerCase(), cl.id);
+      }
+    }
+    return map;
+  }
+
+  async getImportTemplateXlsx(): Promise<Buffer> {
+    const companies = await this.listImportCompanyOptions();
+    return buildUserImportTemplateXlsx({
+      roles: USER_IMPORT_ROLES,
+      companies,
+    });
   }
 
   async importFromXlsx(
@@ -525,11 +559,18 @@ export class UsersService {
     }
     const failed: { line: number; email?: string; error: string }[] = [];
     let created = 0;
+    const clientCompanies = await this.buildClientCompanyLookup();
+    const companyMaster = await this.companies.buildActiveCompanyNameLookup();
     for (let i = 1; i < table.length; i += 1) {
       const lineNo = i + 1;
       const cells = table[i] ?? [];
       const o = rowToObject(cells, colMap) as ImportUserRow;
-      const built = buildValidatedImportRow(o, lineNo);
+      const built = buildValidatedImportRow(
+        o,
+        lineNo,
+        clientCompanies,
+        companyMaster,
+      );
       if (built.type === 'skip') {
         continue;
       }
@@ -548,6 +589,7 @@ export class UsersService {
           status: row.status,
           phoneNumber: row.phoneNumber,
           company: row.company,
+          clientId: row.clientId,
           department: row.department,
           position: row.position,
           yearsOfExperience: row.yearsOfExperience,

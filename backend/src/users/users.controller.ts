@@ -61,8 +61,8 @@ export class UsersController {
   }
 
   @Get('import/template')
-  importTemplate(@Res() res: Response) {
-    const buf = this.users.getImportTemplateXlsx();
+  async importTemplate(@Res() res: Response) {
+    const buf = await this.users.getImportTemplateXlsx();
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
