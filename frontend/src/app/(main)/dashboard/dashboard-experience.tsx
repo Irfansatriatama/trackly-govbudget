@@ -188,6 +188,14 @@ type LocalHeroClock = {
 const TEAM_WORKLOAD_ROW_PX = 60;
 const TEAM_WORKLOAD_VISIBLE_ROWS = 5;
 
+/** Tinggi baris Task saya / Recent projects (~py-3 + judul + subteks). */
+const DASHBOARD_LIST_ROW_PX = 81;
+const DASHBOARD_LIST_VISIBLE_ROWS = 5;
+const DASHBOARD_LIST_CARD_HEADER_PX = 56;
+const DASHBOARD_LIST_CARD_HEIGHT =
+  DASHBOARD_LIST_CARD_HEADER_PX +
+  DASHBOARD_LIST_ROW_PX * DASHBOARD_LIST_VISIBLE_ROWS;
+
 export function DashboardExperience({
   userName,
   data,
@@ -458,7 +466,13 @@ export function DashboardExperience({
       </section>
 
       <section className="grid gap-4 lg:grid-cols-2">
-        <Card className="flex h-[300px] max-h-[300px] flex-col overflow-hidden border-zinc-200/90 shadow-sm">
+        <Card
+          className="flex flex-col overflow-hidden border-zinc-200/90 shadow-sm"
+          style={{
+            height: DASHBOARD_LIST_CARD_HEIGHT,
+            maxHeight: DASHBOARD_LIST_CARD_HEIGHT,
+          }}
+        >
           <CardHeader className="shrink-0 flex flex-row items-center justify-between space-y-0 border-b border-zinc-100 bg-zinc-50/50 pb-3">
             <div className="flex items-center gap-2">
               <div className="flex size-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
@@ -477,7 +491,7 @@ export function DashboardExperience({
           <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
             {myTasksQ.isPending ? (
               <div className="space-y-2 p-4">
-                {Array.from({ length: 3 }).map((_, i) => (
+                {Array.from({ length: DASHBOARD_LIST_VISIBLE_ROWS }).map((_, i) => (
                   <Skeleton key={i} className="h-14 w-full rounded-lg" />
                 ))}
               </div>
@@ -556,7 +570,13 @@ export function DashboardExperience({
           </CardContent>
         </Card>
 
-        <Card className="flex h-[300px] max-h-[300px] flex-col overflow-hidden border-zinc-200/90 shadow-sm">
+        <Card
+          className="flex flex-col overflow-hidden border-zinc-200/90 shadow-sm"
+          style={{
+            height: DASHBOARD_LIST_CARD_HEIGHT,
+            maxHeight: DASHBOARD_LIST_CARD_HEIGHT,
+          }}
+        >
           <CardHeader className="shrink-0 flex flex-row items-center justify-between space-y-0 border-b border-zinc-100 bg-zinc-50/50 pb-3">
             <div className="flex items-center gap-2">
               <div className="flex size-8 items-center justify-center rounded-lg bg-violet-100 text-violet-700">
@@ -579,7 +599,7 @@ export function DashboardExperience({
           <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
             {recentProjectsQ.isPending ? (
               <div className="space-y-2 p-4">
-                {Array.from({ length: 3 }).map((_, i) => (
+                {Array.from({ length: DASHBOARD_LIST_VISIBLE_ROWS }).map((_, i) => (
                   <Skeleton key={i} className="h-16 w-full rounded-lg" />
                 ))}
               </div>
