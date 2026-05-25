@@ -182,7 +182,7 @@ export class TasksController {
     });
   }
 
-  /** Task yang user laporkan (reporterId) — admin & pm saja. */
+  /** Task yang user terlibat sebagai reporter atau PM reporter — admin & pm saja. */
   @Get('my/related')
   listMyRelated(
     @Session() session: UserSession<typeof auth>,

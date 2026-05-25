@@ -1012,7 +1012,8 @@ export class TasksService {
   }
 
   /**
-   * Daftar task yang user laporkan (reporterId) untuk tab "Task Terkait".
+   * Daftar task terkait user untuk tab "Task Terkait":
+   * reporterId = user (dibuat oleh) ATAU pmReporterId = user (PM reporter).
    * Hanya admin & pm; scope proyek sama dengan listMyTasks.
    */
   async listMyRelatedTasks(
@@ -1139,7 +1140,11 @@ export class TasksService {
       }
     }
 
-    where.reporterId = userId;
+    where.AND = [
+      {
+        OR: [{ reporterId: userId }, { pmReporterId: userId }],
+      },
+    ];
     where.deletedAt = null;
 
     let whereFiltered = this.mergeStalePresetIntoWhere(where, q.stalePreset);

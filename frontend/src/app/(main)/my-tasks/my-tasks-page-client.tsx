@@ -921,7 +921,7 @@ export function MyTasksPageClient() {
               {!subtitleReady ? (
                 <Skeleton className="mt-0.5 h-4 w-[min(100%,28rem)]" />
               ) : activeTab === "related" ? (
-                "Task yang Anda laporkan sebagai reporter — pantau progress di semua status."
+                "Task yang Anda buat atau Anda jadi PM reporter-nya — pantau progress di semua status."
               ) : isAdmin ? (
                 "Semua task (opsional filter user & proyek). Ubah status di sini tercermin di board proyek."
               ) : (
@@ -1284,7 +1284,8 @@ export function MyTasksPageClient() {
               Filter Task Terkait
             </DialogTitle>
             <DialogDescription className={filterSheetDescriptionClassName}>
-              Task yang Anda laporkan sebagai reporter. Filter proyek, status,
+              Task yang Anda buat (dibuat oleh) atau yang Anda jadi PM reporter-nya.
+              Filter proyek, status,
               priority, dan due date.
             </DialogDescription>
           </DialogHeader>
@@ -1576,7 +1577,7 @@ export function MyTasksPageClient() {
               Tidak ada task terkait untuk filter ini
             </p>
             <p className="mt-1 max-w-sm text-xs text-zinc-500">
-              Task yang Anda laporkan sebagai reporter akan muncul di sini.
+              Task yang Anda buat atau jadi PM reporter-nya akan muncul di sini.
             </p>
           </div>
         ) : (
@@ -1607,7 +1608,7 @@ export function MyTasksPageClient() {
             Belum ada task terkait
           </p>
           <p className="mt-1 max-w-sm text-xs text-zinc-500">
-            Task yang Anda buat sebagai reporter akan muncul di tab ini.
+            Task yang Anda buat atau jadi PM reporter-nya akan muncul di tab ini.
           </p>
         </div>
       ) : (
