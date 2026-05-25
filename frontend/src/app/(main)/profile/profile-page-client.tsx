@@ -55,6 +55,11 @@ function initials(name: string) {
   );
 }
 
+function displayOrDash(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : "—";
+}
+
 
 export function ProfilePageClient() {
   const router = useRouter();
@@ -78,14 +83,10 @@ export function ProfilePageClient() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
-  const [company, setCompany] = useState("");
-  const [department, setDepartment] = useState("");
-  const [position, setPosition] = useState("");
   const [campus, setCampus] = useState("");
   const [faculty, setFaculty] = useState("");
   const [major, setMajor] = useState("");
   const [angkatan, setAngkatan] = useState("");
-  const [yearsOfExperience, setYearsOfExperience] = useState("");
   const [bio, setBio] = useState("");
   const [linkedin, setLinkedin] = useState("");
   const [github, setGithub] = useState("");
@@ -102,14 +103,10 @@ export function ProfilePageClient() {
     setPhoneNumber(u.phoneNumber ?? "");
     setPassword("");
     setConfirmPassword("");
-    setCompany(u.company ?? "");
-    setDepartment(u.department ?? "");
-    setPosition(u.position ?? "");
     setCampus(u.campus ?? "");
     setFaculty(u.faculty ?? "");
     setMajor(u.major ?? "");
     setAngkatan(u.angkatan ?? "");
-    setYearsOfExperience(u.yearsOfExperience ?? "");
     setBio(u.bio ?? "");
     setLinkedin(u.linkedin ?? "");
     setGithub(u.github ?? "");
@@ -157,14 +154,10 @@ export function ProfilePageClient() {
         username: un,
         email: em,
         phoneNumber: phoneNumber.trim() || undefined,
-        company: company.trim() || undefined,
-        department: department.trim() || undefined,
-        position: position.trim() || undefined,
         campus: campus.trim() || undefined,
         faculty: faculty.trim() || undefined,
         major: major.trim() || undefined,
         angkatan: angkatan.trim() || undefined,
-        yearsOfExperience: yearsOfExperience.trim() || undefined,
         bio: bio.trim() || undefined,
         linkedin: linkedin.trim() || undefined,
         github: github.trim() || undefined,
@@ -366,24 +359,26 @@ export function ProfilePageClient() {
           </div>
 
           <div>
-            <FormSectionTitle>Profile</FormSectionTitle>
+            <FormSectionTitle>Organisasi</FormSectionTitle>
             <FormRow>
               <FormGroup>
                 <Label htmlFor="pf-co">Company</Label>
                 <Input
                   id="pf-co"
-                  placeholder="e.g. PT Teknologi Maju"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
+                  value={displayOrDash(u.company)}
+                  disabled
+                  readOnly
+                  className="bg-muted/50"
                 />
               </FormGroup>
               <FormGroup>
                 <Label htmlFor="pf-dept">Department</Label>
                 <Input
                   id="pf-dept"
-                  placeholder="e.g. Engineering"
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
+                  value={displayOrDash(u.department)}
+                  disabled
+                  readOnly
+                  className="bg-muted/50"
                 />
               </FormGroup>
             </FormRow>
@@ -392,21 +387,27 @@ export function ProfilePageClient() {
                 <Label htmlFor="pf-pos">Position / Job Title</Label>
                 <Input
                   id="pf-pos"
-                  placeholder="e.g. Backend Developer"
-                  value={position}
-                  onChange={(e) => setPosition(e.target.value)}
+                  value={displayOrDash(u.position)}
+                  disabled
+                  readOnly
+                  className="bg-muted/50"
                 />
               </FormGroup>
               <FormGroup>
                 <Label htmlFor="pf-yoe">Years of experience (YoE)</Label>
                 <Input
                   id="pf-yoe"
-                  placeholder="e.g. 3 or 2.5"
-                  value={yearsOfExperience}
-                  onChange={(e) => setYearsOfExperience(e.target.value)}
+                  value={displayOrDash(u.yearsOfExperience)}
+                  disabled
+                  readOnly
+                  className="bg-muted/50"
                 />
               </FormGroup>
             </FormRow>
+            <p className="text-muted-foreground mt-3 text-xs">
+              Informasi ini dikelola oleh admin. Hubungi admin untuk melakukan
+              perubahan.
+            </p>
             <FormSectionTitle className="mt-6">Akademik (opsional)</FormSectionTitle>
             <FormRow>
               <FormGroup>

@@ -363,6 +363,12 @@ export class UsersService {
     if (dto.clientId !== undefined && actorRole !== 'admin') {
       delete (dto as { clientId?: string }).clientId;
     }
+    if (actorRole !== 'admin') {
+      delete (dto as { company?: string }).company;
+      delete (dto as { department?: string }).department;
+      delete (dto as { position?: string }).position;
+      delete (dto as { yearsOfExperience?: string }).yearsOfExperience;
+    }
 
     const existing = await this.prisma.user.findFirst({
       where: { id, deletedAt: null },
