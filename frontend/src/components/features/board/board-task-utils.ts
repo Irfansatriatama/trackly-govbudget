@@ -95,6 +95,40 @@ export type ListSortKey =
   | "title"
   | "status";
 
+/** Sort keys accepted by GET /api/tasks list endpoints. */
+export type TaskListSortKey =
+  | ListSortKey
+  | "taskNumber"
+  | "priority"
+  | "startDate";
+
+const BOARD_LIST_COLUMN_TO_SORT_KEY: Record<string, TaskListSortKey> = {
+  taskNo: "taskNumber",
+  title: "title",
+  status: "status",
+  priority: "priority",
+  assignees: "title",
+  openFor: "createdAt",
+  lastUpdate: "updatedAt",
+  start: "startDate",
+  due: "dueDate",
+};
+
+export function boardListColumnToSortKey(
+  columnKey: string,
+): TaskListSortKey | null {
+  return BOARD_LIST_COLUMN_TO_SORT_KEY[columnKey] ?? null;
+}
+
+export function boardListSortKeyToColumn(
+  sortKey: TaskListSortKey,
+): string | null {
+  for (const [col, key] of Object.entries(BOARD_LIST_COLUMN_TO_SORT_KEY)) {
+    if (key === sortKey) return col;
+  }
+  return null;
+}
+
 export const BOARD_LIST_SORT_KEY_ITEMS: {
   value: ListSortKey;
   label: string;

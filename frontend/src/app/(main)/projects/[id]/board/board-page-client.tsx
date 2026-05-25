@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { ArrowRightLeft, LayoutGrid, List, Plus, Rows } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -23,7 +23,9 @@ import {
   DEFAULT_LIST_STALE_PRESET,
   type ListSortKey,
   type StalePreset,
+  type TaskListSortKey,
 } from "@/components/features/board/board-task-utils";
+import { useClampListPage } from "@/lib/hooks/use-clamp-list-page";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { useTaskStatusUpdate } from "@/hooks/use-task-status-update";
 import {
@@ -131,7 +133,7 @@ export function BoardPageClient() {
   const [boardView, setBoardView] = useState<"board" | "list">("board");
   const [swimlaneMode, setSwimlaneMode] = useState(false);
   const [listSortKey, setListSortKey] =
-    useState<ListSortKey>(DEFAULT_LIST_SORT_KEY);
+    useState<TaskListSortKey>(DEFAULT_LIST_SORT_KEY);
   const [listSortDir, setListSortDir] =
     useState<"asc" | "desc">(DEFAULT_LIST_SORT_DIR);
   const [listStale, setListStale] = useState<StalePreset>(
@@ -143,7 +145,7 @@ export function BoardPageClient() {
   const [draftTag, setDraftTag] = useState("");
   const [draftSprint, setDraftSprint] = useState("");
   const [draftListSortKey, setDraftListSortKey] =
-    useState<ListSortKey>(DEFAULT_LIST_SORT_KEY);
+    useState<TaskListSortKey>(DEFAULT_LIST_SORT_KEY);
   const [draftListSortDir, setDraftListSortDir] =
     useState<"asc" | "desc">(DEFAULT_LIST_SORT_DIR);
   const [draftListStale, setDraftListStale] = useState<StalePreset>(
@@ -200,11 +202,9 @@ export function BoardPageClient() {
     enabled: boardView === "board",
   });
 
-  const listFilterKey = useMemo(
+  const listQueryFilters = useMemo(
     () => ({
       projectId,
-      listPage,
-      listPageSize,
       listSortKey,
       listSortDir,
       listStale,
@@ -216,8 +216,6 @@ export function BoardPageClient() {
     }),
     [
       projectId,
-      listPage,
-      listPageSize,
       listSortKey,
       listSortDir,
       listStale,
@@ -230,7 +228,14 @@ export function BoardPageClient() {
   );
 
   const listQ = useQuery({
-    queryKey: ["tasks", projectId, "board-list", listFilterKey],
+    queryKey: [
+      "tasks",
+      projectId,
+      "board-list",
+      listQueryFilters,
+      listPage,
+      listPageSize,
+    ],
     queryFn: async () => {
       const params: Record<string, string> = {
         projectId,
@@ -249,33 +254,28 @@ export function BoardPageClient() {
       return res.data;
     },
     enabled: boardView === "list",
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {
-    const id = window.setTimeout(() => {
-      setListPage(1);
-    }, 0);
-    return () => window.clearTimeout(id);
-  }, [
-    search,
-    appliedAssignee,
-    appliedPriority,
-    appliedTag,
-    appliedSprint,
-    listSortKey,
-    listSortDir,
-    listStale,
-    listPageSize,
-    boardView,
-  ]);
+    setListPage(1);
+  }, [listQueryFilters]);
 
-  useEffect(() => {
-    const p = listQ.data?.meta.pages ?? 1;
-    const id = window.setTimeout(() => {
-      setListPage((cur) => (cur > p ? Math.max(1, p) : cur));
-    }, 0);
-    return () => window.clearTimeout(id);
-  }, [listQ.data?.meta?.pages]);
+  useClampListPage(listQ.data?.meta?.pages, setListPage);
+
+  const handleListPageSizeChange = useCallback((next: ListPageSize) => {
+    setListPageSize(next);
+    setListPage(1);
+  }, []);
+
+  const handleListSortChange = useCallback(
+    (sortKey: TaskListSortKey, sortDir: "asc" | "desc") => {
+      setListSortKey(sortKey);
+      setListSortDir(sortDir);
+      setListPage(1);
+    },
+    [],
+  );
 
   const membersQ = useQuery({
     queryKey: ["project-members", projectId],
@@ -596,7 +596,10 @@ export function BoardPageClient() {
               variant={boardView === "list" ? "secondary" : "ghost"}
               size="sm"
               className="gap-1 px-2"
-              onClick={() => setBoardView("list")}
+              onClick={() => {
+                if (boardView !== "list") setListPage(1);
+                setBoardView("list");
+              }}
             >
               <List className="h-3.5 w-3.5" />
               List
@@ -739,10 +742,10 @@ export function BoardPageClient() {
               </div>
             ) : null}
             <BoardListSortFilterFields
-              sortKey={draftListSortKey}
+              sortKey={draftListSortKey as ListSortKey}
               sortDir={draftListSortDir}
               stale={draftListStale}
-              onSortKeyChange={setDraftListSortKey}
+              onSortKeyChange={(v) => setDraftListSortKey(v)}
               onSortDirChange={setDraftListSortDir}
               onStaleChange={setDraftListStale}
             />
@@ -840,13 +843,18 @@ export function BoardPageClient() {
               onToggleSelectAll={toggleListSelectAll}
               allPageSelected={allListPageSelected}
               onOpenTask={openTaskDetail}
+              serverSort={{
+                sortKey: listSortKey,
+                sortDir: listSortDir,
+                onSortChange: handleListSortChange,
+              }}
             />
             <ListPaginationBar
               total={listMeta.total}
               page={listPage}
               pageSize={listPageSize}
               onPageChange={setListPage}
-              onPageSizeChange={setListPageSize}
+              onPageSizeChange={handleListPageSizeChange}
               disabled={listQ.isFetching}
             />
           </div>

@@ -1011,6 +1011,185 @@ export class TasksService {
     };
   }
 
+  /**
+   * Daftar task yang user laporkan (reporterId) untuk tab "Task Terkait".
+   * Hanya admin & pm; scope proyek sama dengan listMyTasks.
+   */
+  async listMyRelatedTasks(
+    userId: string,
+    role: string,
+    q: {
+      projectIds?: string;
+      dueFrom?: string;
+      dueTo?: string;
+      search?: string;
+      page?: string;
+      take?: string;
+      status?: string;
+      statuses?: string;
+      priority?: string;
+      sortBy?: string;
+      sortDir?: string;
+      stalePreset?: string;
+      kanban?: string;
+      kanbanColumn?: string;
+    },
+  ) {
+    const effectiveRole = await resolveEffectiveRole(this.prisma, userId, role);
+    if (effectiveRole !== 'admin' && effectiveRole !== 'pm') {
+      throw new ForbiddenException();
+    }
+
+    const kanbanBulk = q.kanban === '1' || q.kanban === 'true';
+    const kanbanColumnRaw = (q.kanbanColumn ?? '').trim();
+    if (kanbanBulk && kanbanColumnRaw.length > 0) {
+      if (!parseKanbanColumnKey(kanbanColumnRaw)) {
+        throw new BadRequestException('Invalid kanbanColumn query value');
+      }
+    }
+    const kanbanColumn =
+      kanbanBulk && kanbanColumnRaw.length > 0
+        ? parseKanbanColumnKey(kanbanColumnRaw)
+        : null;
+    const kanbanColumnMode = Boolean(kanbanColumn);
+    const take = kanbanColumnMode
+      ? Math.min(50, Math.max(1, parseInt(q.take || '5', 10) || 5))
+      : kanbanBulk
+        ? Math.min(
+            2000,
+            Math.max(1, parseInt(q.take || '2000', 10) || 2000),
+          )
+        : parseListPageSize(q.take);
+    const page = parseListPage(q.page);
+    const parsedStatuses = q.statuses
+      ? q.statuses.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
+
+    let projectIn: string[] | null = null;
+
+    if (effectiveRole !== 'admin') {
+      const memberships = await this.prisma.projectMember.findMany({
+        where: { userId },
+        select: { projectId: true },
+      });
+      projectIn = memberships.map((m) => m.projectId);
+      if (q.projectIds?.trim()) {
+        const wanted = new Set(
+          q.projectIds.split(',').map((s) => s.trim()).filter(Boolean),
+        );
+        projectIn = projectIn.filter((id) => wanted.has(id));
+      }
+    } else if (q.projectIds?.trim()) {
+      projectIn = q.projectIds.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+
+    if (projectIn !== null && projectIn.length === 0) {
+      return {
+        data: [] as TaskListRowWithEpic[],
+        meta: {
+          total: 0,
+          page,
+          take,
+          pages: 1,
+          mode: 'offset' as const,
+        },
+      };
+    }
+
+    const where: Prisma.TaskWhereInput = {};
+    if (projectIn !== null) {
+      where.projectId = { in: projectIn };
+    }
+
+    if (parsedStatuses?.length) {
+      where.status = {
+        in: parsedStatuses,
+        mode: Prisma.QueryMode.insensitive,
+      };
+    } else if (q.status) {
+      where.status = {
+        equals: q.status,
+        mode: Prisma.QueryMode.insensitive,
+      };
+    }
+
+    if (q.priority?.trim()) {
+      where.priority = q.priority.trim();
+    }
+
+    if (q.search?.trim()) {
+      where.title = { contains: q.search.trim(), mode: 'insensitive' };
+    }
+
+    if (q.dueFrom?.trim() || q.dueTo?.trim()) {
+      const due: Prisma.DateTimeNullableFilter = {};
+      if (q.dueFrom?.trim()) {
+        const d = new Date(q.dueFrom.trim());
+        if (!Number.isNaN(d.getTime())) due.gte = d;
+      }
+      if (q.dueTo?.trim()) {
+        const d = new Date(q.dueTo.trim());
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(23, 59, 59, 999);
+          due.lte = d;
+        }
+      }
+      if (due.gte !== undefined || due.lte !== undefined) {
+        where.dueDate = due;
+      }
+    }
+
+    where.reporterId = userId;
+    where.deletedAt = null;
+
+    let whereFiltered = this.mergeStalePresetIntoWhere(where, q.stalePreset);
+
+    if (kanbanColumnMode && kanbanColumn) {
+      whereFiltered = {
+        AND: [
+          whereFiltered,
+          prismaWhereStatusMatchesKanbanColumn(kanbanColumn),
+        ],
+      };
+    }
+
+    const orderBy = kanbanColumnMode
+      ? ([
+          { updatedAt: 'desc' },
+          { id: 'desc' },
+        ] as Prisma.TaskOrderByWithRelationInput[])
+      : this.buildTaskOrderBy(q.sortBy, q.sortDir);
+    const skip =
+      kanbanBulk && !kanbanColumnMode ? 0 : (page - 1) * take;
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.task.count({ where: whereFiltered }),
+      this.prisma.task.findMany({
+        where: whereFiltered,
+        select: taskListSelect,
+        orderBy,
+        skip,
+        take,
+      }),
+    ]);
+    const data = await this.attachEpicTitles(rows);
+    return {
+      data,
+      meta: {
+        total,
+        page: kanbanBulk && !kanbanColumnMode ? 1 : page,
+        take,
+        pages:
+          kanbanBulk && !kanbanColumnMode
+            ? 1
+            : Math.ceil(total / take) || 1,
+        mode: 'offset' as const,
+        ...(kanbanColumnMode && kanbanColumn
+          ? { kanbanColumn }
+          : {}),
+      },
+    };
+  }
+
   async create(
     session: { id: string; name: string; role: string },
     dto: CreateTaskDto,

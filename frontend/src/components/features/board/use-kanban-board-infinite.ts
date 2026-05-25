@@ -43,7 +43,7 @@ export type KanbanColumnInfiniteConfig = {
 function useKanbanColumnInfinite(opts: {
   column: BoardColumnStatus;
   queryKeyBase: readonly unknown[];
-  url: "/api/tasks" | "/api/tasks/my";
+  url: "/api/tasks" | "/api/tasks/my" | "/api/tasks/my/related";
   baseParams: Record<string, string>;
   enabled: boolean;
 }): UseInfiniteQueryResult<
@@ -339,10 +339,20 @@ export function useMyTasksBoardKanbanInfinite(opts: {
   baseParams: Record<string, string>;
   enabled: boolean;
 }) {
+  return useCrossProjectMyTasksKanbanInfinite("/api/tasks/my", opts);
+}
+
+export function useCrossProjectMyTasksKanbanInfinite(
+  url: "/api/tasks/my" | "/api/tasks/my/related",
+  opts: {
+    baseParams: Record<string, string>;
+    enabled: boolean;
+  },
+) {
   const { baseParams, enabled } = opts;
   const queryKeyBase = useMemo(
-    () => ["tasks", "my", "kanban-col", baseParams] as const,
-    [baseParams],
+    () => ["tasks", url === "/api/tasks/my" ? "my" : "my-related", "kanban-col", baseParams] as const,
+    [url, baseParams],
   );
   const [throughIndex, setThroughIndex] = useKanbanColumnBatchIndex(
     enabled,
@@ -353,63 +363,63 @@ export function useMyTasksBoardKanbanInfinite(opts: {
   const qBacklog = useKanbanColumnInfinite({
     column: "backlog",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(0),
   });
   const qTodo = useKanbanColumnInfinite({
     column: "todo",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(1),
   });
   const qInProgress = useKanbanColumnInfinite({
     column: "in_progress",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(2),
   });
   const qAwaiting = useKanbanColumnInfinite({
     column: "awaiting_approval",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(3),
   });
   const qOnCheck = useKanbanColumnInfinite({
     column: "on_check",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(4),
   });
   const qNeedRev = useKanbanColumnInfinite({
     column: "need_revision",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(5),
   });
   const qCompleted = useKanbanColumnInfinite({
     column: "completed",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(6),
   });
   const qOnHold = useKanbanColumnInfinite({
     column: "on_hold",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(7),
   });
   const qCancelled = useKanbanColumnInfinite({
     column: "cancelled",
     queryKeyBase,
-    url: "/api/tasks/my",
+    url,
     baseParams,
     enabled: colOn(8),
   });

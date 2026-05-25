@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
   Building2,
   CalendarDays,
@@ -108,6 +108,7 @@ import {
   DEFAULT_LIST_PAGE_SIZE,
   type ListPageSize,
 } from "@/lib/list-pagination";
+import { useClampListPage } from "@/lib/hooks/use-clamp-list-page";
 import { toast } from "sonner";
 import {
   FormDraftKeys,
@@ -318,6 +319,7 @@ export function ClientsPageClient() {
       });
       return res.data;
     },
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {
@@ -348,10 +350,7 @@ export function ClientsPageClient() {
   const rows = q.data?.data ?? [];
   const total = meta?.total ?? 0;
 
-  useEffect(() => {
-    const p = meta?.pages ?? 1;
-    setPage((cur) => (cur > p ? Math.max(1, p) : cur));
-  }, [meta?.pages]);
+  useClampListPage(meta?.pages, setPage);
 
   function openClientDetail(c: ClientRow, listOrdinal: number) {
     setDetailClient(c);

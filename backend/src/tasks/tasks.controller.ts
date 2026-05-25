@@ -182,6 +182,47 @@ export class TasksController {
     });
   }
 
+  /** Task yang user laporkan (reporterId) — admin & pm saja. */
+  @Get('my/related')
+  listMyRelated(
+    @Session() session: UserSession<typeof auth>,
+    @Query('projectIds') projectIds?: string,
+    @Query('dueFrom') dueFrom?: string,
+    @Query('dueTo') dueTo?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('take') take?: string,
+    @Query('status') status?: string,
+    @Query('statuses') statuses?: string,
+    @Query('priority') priority?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
+    @Query('stalePreset') stalePreset?: string,
+    @Query('kanban') kanban?: string,
+    @Query('kanbanColumn') kanbanColumn?: string,
+  ) {
+    return this.tasks.listMyRelatedTasks(
+      session.user.id,
+      session.user.role as string,
+      {
+        projectIds,
+        dueFrom,
+        dueTo,
+        search,
+        page,
+        take,
+        status,
+        statuses,
+        priority,
+        sortBy,
+        sortDir,
+        stalePreset,
+        kanban,
+        kanbanColumn,
+      },
+    );
+  }
+
   @Post()
   create(
     @Session() session: UserSession<typeof auth>,

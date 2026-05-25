@@ -28,6 +28,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import type { KanbanTask } from "./KanbanBoard";
 import {
+  boardListColumnToSortKey,
+  boardListSortKeyToColumn,
+  type TaskListSortKey,
+} from "./board-task-utils";
+import {
   formatKanbanTaskPublicId,
   formatLastUpdated,
   formatTaskOpenDuration,
@@ -80,6 +85,12 @@ type Props = {
   onToggleSelectAll?: (on: boolean) => void;
   allPageSelected?: boolean;
   onOpenTask: (id: string) => void;
+  /** When set, column sort drives server-side list pagination instead of client re-sort. */
+  serverSort?: {
+    sortKey: TaskListSortKey;
+    sortDir: SortDirection;
+    onSortChange: (sortKey: TaskListSortKey, sortDir: SortDirection) => void;
+  };
 };
 
 export function BoardTaskListView({
@@ -91,15 +102,22 @@ export function BoardTaskListView({
   onToggleSelectAll,
   allPageSelected = false,
   onOpenTask,
+  serverSort,
 }: Props) {
-  const [sortCol, setSortCol] = useState<string>("taskNo");
-  const [sortDir, setSortDir] = useState<SortDirection>("asc");
+  const [localSortCol, setLocalSortCol] = useState<string>("taskNo");
+  const [localSortDir, setLocalSortDir] = useState<SortDirection>("asc");
+
+  const sortCol = serverSort
+    ? (boardListSortKeyToColumn(serverSort.sortKey) ?? "taskNo")
+    : localSortCol;
+  const sortDir = serverSort ? serverSort.sortDir : localSortDir;
 
   const sorted = useMemo(() => {
-    const dir = sortDir;
+    if (serverSort) return tasks;
+    const dir = localSortDir;
     const rows = [...tasks];
     rows.sort((a, b) => {
-      switch (sortCol) {
+      switch (localSortCol) {
         case "title":
           return cmpOptionalStringDir(a.title, b.title, dir);
         case "status":
@@ -128,12 +146,21 @@ export function BoardTaskListView({
       }
     });
     return rows;
-  }, [tasks, sortCol, sortDir]);
+  }, [tasks, localSortCol, localSortDir, serverSort]);
 
   function onSort(key: string) {
-    const next = toggleColumnSort(sortCol, sortDir, key);
-    setSortCol(next.key);
-    setSortDir(next.dir);
+    if (serverSort) {
+      const apiKey = boardListColumnToSortKey(key);
+      if (!apiKey) return;
+      const next = toggleColumnSort(sortCol, sortDir, key);
+      const nextApiKey = boardListColumnToSortKey(next.key);
+      if (!nextApiKey) return;
+      serverSort.onSortChange(nextApiKey, next.dir);
+      return;
+    }
+    const next = toggleColumnSort(localSortCol, localSortDir, key);
+    setLocalSortCol(next.key);
+    setLocalSortDir(next.dir);
   }
 
   return (

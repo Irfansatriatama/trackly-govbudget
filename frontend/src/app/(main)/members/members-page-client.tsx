@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import {
   Eye,
   Building2,
@@ -89,6 +89,7 @@ import {
   DEFAULT_LIST_PAGE_SIZE,
   type ListPageSize,
 } from "@/lib/list-pagination";
+import { useClampListPage } from "@/lib/hooks/use-clamp-list-page";
 
 const ROLES = ["admin", "pm", "developer", "viewer", "client"] as const;
 const STATUSES = ["active", "inactive", "invited"] as const;
@@ -221,6 +222,7 @@ export function MembersPageClient() {
       });
       return res.data;
     },
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {
@@ -231,10 +233,7 @@ export function MembersPageClient() {
   const rows = q.data?.data ?? [];
   const total = meta?.total ?? 0;
 
-  useEffect(() => {
-    const p = meta?.pages ?? 1;
-    setPage((cur) => (cur > p ? Math.max(1, p) : cur));
-  }, [meta?.pages]);
+  useClampListPage(meta?.pages, setPage);
 
   const MEMBERS_COMPANY_ITEMS = useMemo(() => {
     const opts = companiesQ.data ?? [];
