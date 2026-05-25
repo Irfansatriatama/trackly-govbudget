@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
 import { Session } from '@thallesp/nestjs-better-auth';
 import type { UserSession } from '@thallesp/nestjs-better-auth';
 import { auth } from '../auth/auth';
@@ -116,6 +116,44 @@ export class ReportsDashboardController {
       projectId,
       page,
       limit,
+    );
+  }
+
+  @Get('member-tasks/:memberId')
+  dashboardMemberTasks(
+    @Session() session: UserSession<typeof auth>,
+    @Param('memberId') memberId: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string | string[],
+    @Query('priority') priority?: string | string[],
+    @Query('projectId') projectId?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reports.dashboardMemberTasks(
+      session.user.id,
+      session.user.role as string,
+      memberId,
+      {
+        search,
+        status,
+        priority,
+        projectId,
+        sortBy,
+        sortDir,
+        page,
+        limit,
+      },
+    );
+  }
+
+  @Get('reminders')
+  dashboardReminders(@Session() session: UserSession<typeof auth>) {
+    return this.reports.dashboardReminders(
+      session.user.id,
+      session.user.role as string,
     );
   }
 }

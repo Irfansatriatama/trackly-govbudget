@@ -19,7 +19,11 @@ import {
   taskWhereDeveloperAssignedOnly,
   taskWhereDeveloperGanttInvolved,
 } from '../lib/task-developer-scope';
-import { KANBAN_COLUMN_DB_STATUSES } from '../tasks/kanban-column';
+import {
+  KANBAN_COLUMN_DB_STATUSES,
+  parseKanbanColumnKey,
+  prismaWhereStatusMatchesKanbanColumn,
+} from '../tasks/kanban-column';
 import {
   buildDashboardMeta,
   dashboardSkipForPage,
@@ -76,6 +80,46 @@ function eachDayInclusive(start: Date, end: Date, maxDays = 90): Date[] {
 }
 
 const NON_TERMINAL_PROJECT_STATUSES = ['completed', 'cancelled', 'archived'] as const;
+
+const PRIORITY_SORT_RANK: Record<string, number> = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+const REMINDER_EXCLUDED_STATUSES = [
+  ...KANBAN_COLUMN_DB_STATUSES.completed,
+  ...KANBAN_COLUMN_DB_STATUSES.cancelled,
+  ...KANBAN_COLUMN_DB_STATUSES.on_hold,
+];
+
+const insensitiveMode = Prisma.QueryMode.insensitive;
+
+function parseQueryStringArray(raw?: string | string[]): string[] {
+  if (!raw) return [];
+  const arr = Array.isArray(raw) ? raw : [raw];
+  return [
+    ...new Set(
+      arr
+        .flatMap((s) => s.split(','))
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function startOfLocalDay(d: Date): Date {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+function addLocalDays(d: Date, days: number): Date {
+  const x = new Date(d);
+  x.setDate(x.getDate() + days);
+  return x;
+}
 
 /** Pecah WHERE task dashboard (harus menyertakan `deletedAt: null`). */
 function taskDashboardScopeParts(where: Prisma.TaskWhereInput): {
@@ -1331,5 +1375,267 @@ export class ReportsService {
       ],
       emptyMessage: 'Tidak ada task.',
     });
+  }
+
+  private mapDashboardTaskReminderItem(
+    t: {
+      id: string;
+      title: string;
+      status: string;
+      priority: string;
+      dueDate: Date | null;
+      project: { id: string; name: string; coverColor: string | null };
+    },
+    today: Date,
+  ) {
+    const due = t.dueDate ? new Date(t.dueDate) : null;
+    let overdueDays: number | null = null;
+    if (due) {
+      const d = startOfLocalDay(due);
+      if (d < today) {
+        overdueDays = Math.ceil(
+          (today.getTime() - d.getTime()) / (24 * 60 * 60 * 1000),
+        );
+      }
+    }
+    return {
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      priority: t.priority,
+      dueDate: t.dueDate,
+      overdueDays,
+      project: t.project,
+    };
+  }
+
+  /** Task aktif (Run-in Pipeline) milik member — hanya admin/PM. */
+  async dashboardMemberTasks(
+    userId: string,
+    actorRole: string,
+    memberId: string,
+    query: {
+      search?: string;
+      status?: string | string[];
+      priority?: string | string[];
+      projectId?: string;
+      sortBy?: string;
+      sortDir?: string;
+      page?: string;
+      limit?: string;
+    },
+  ) {
+    const r = actorRole.toLowerCase();
+    if (r !== 'admin' && r !== 'pm') {
+      throw new ForbiddenException();
+    }
+
+    const page = parseDashboardPage(query.page);
+    const take = parseDashboardLimit(
+      query.limit,
+      dashboardTakeForPage(page),
+    );
+    const skip = dashboardSkipForPage(page);
+    const sortBy = query.sortBy === 'priority' ? 'priority' : 'dueDate';
+    const sortDir = query.sortDir === 'desc' ? 'desc' : 'asc';
+
+    const projectFilter = this.projectWhereForDashboard(userId, actorRole);
+    let projectScope: Prisma.ProjectWhereInput = projectFilter;
+    if (query.projectId?.trim()) {
+      await this.assertDashboardProjectRead(
+        userId,
+        actorRole,
+        query.projectId.trim(),
+      );
+      projectScope = {
+        AND: [this.activeProjectWhere(), { id: query.projectId.trim() }],
+      };
+    }
+
+    const andParts: Prisma.TaskWhereInput[] = [
+      { deletedAt: null },
+      {
+        status: {
+          notIn: PARKING_LOT_DB_STATUSES,
+          mode: insensitiveMode,
+        },
+      },
+      { assignees: { some: { userId: memberId } } },
+      { project: projectScope },
+    ];
+
+    const search = query.search?.trim();
+    if (search) {
+      andParts.push({
+        OR: [
+          { title: { contains: search, mode: insensitiveMode } },
+          {
+            project: {
+              name: { contains: search, mode: insensitiveMode },
+            },
+          },
+        ],
+      });
+    }
+
+    const statusCols = parseQueryStringArray(query.status)
+      .map((s) => parseKanbanColumnKey(s))
+      .filter((s): s is string => Boolean(s));
+    if (statusCols.length) {
+      andParts.push({
+        OR: statusCols.map((col) =>
+          prismaWhereStatusMatchesKanbanColumn(col),
+        ),
+      });
+    }
+
+    const priorities = parseQueryStringArray(query.priority);
+    if (priorities.length) {
+      andParts.push({
+        priority: { in: priorities, mode: insensitiveMode },
+      });
+    }
+
+    const where: Prisma.TaskWhereInput = { AND: andParts };
+    const today = startOfLocalDay(new Date());
+
+    const taskSelect = {
+      id: true,
+      title: true,
+      status: true,
+      priority: true,
+      dueDate: true,
+      project: { select: { id: true, name: true, coverColor: true } },
+    } satisfies Prisma.TaskSelect;
+
+    const [total, rows] = await this.prisma.$transaction(async (tx) => {
+      const count = await tx.task.count({ where });
+
+      if (sortBy === 'priority') {
+        const all = await tx.task.findMany({
+          where,
+          select: {
+            id: true,
+            priority: true,
+            dueDate: true,
+            title: true,
+          },
+        });
+        const rank = (p: string) =>
+          PRIORITY_SORT_RANK[(p || 'medium').toLowerCase()] ?? 0;
+        all.sort((a, b) => {
+          const diff = rank(a.priority) - rank(b.priority);
+          const priCmp = sortDir === 'desc' ? -diff : diff;
+          if (priCmp !== 0) return priCmp;
+          const aDue = a.dueDate ? new Date(a.dueDate).getTime() : Infinity;
+          const bDue = b.dueDate ? new Date(b.dueDate).getTime() : Infinity;
+          if (aDue !== bDue) return aDue - bDue;
+          return a.title.localeCompare(b.title);
+        });
+        const pageIds = all.slice(skip, skip + take).map((x) => x.id);
+        if (!pageIds.length) return [count, []] as const;
+        const fetched = await tx.task.findMany({
+          where: { id: { in: pageIds } },
+          select: taskSelect,
+        });
+        const byId = new Map(fetched.map((row) => [row.id, row]));
+        const ordered = pageIds
+          .map((id) => byId.get(id))
+          .filter((row): row is NonNullable<typeof row> => Boolean(row));
+        return [count, ordered] as const;
+      }
+
+      const fetched = await tx.task.findMany({
+        where,
+        select: taskSelect,
+        orderBy: [{ dueDate: sortDir }, { title: 'asc' }],
+        skip,
+        take,
+      });
+      return [count, fetched] as const;
+    });
+
+    const items = rows.map((t) =>
+      this.mapDashboardTaskReminderItem(t, today),
+    );
+
+    return {
+      items,
+      meta: buildDashboardMeta(total, page, items.length),
+    };
+  }
+
+  /** Pengingat task untuk modal dashboard / my-tasks. */
+  async dashboardReminders(userId: string, role: string) {
+    const projectFilter = this.projectWhereForDashboard(userId, role);
+    const today = startOfLocalDay(new Date());
+    const h3End = addLocalDays(today, 3);
+    h3End.setHours(23, 59, 59, 999);
+
+    const taskSelect = {
+      id: true,
+      title: true,
+      status: true,
+      priority: true,
+      dueDate: true,
+      project: { select: { id: true, name: true, coverColor: true } },
+    } satisfies Prisma.TaskSelect;
+
+    const baseScope: Prisma.TaskWhereInput = {
+      deletedAt: null,
+      project: projectFilter,
+    };
+
+    const [deadlineRaw, awaitingRaw] = await Promise.all([
+      this.prisma.task.findMany({
+        where: {
+          ...baseScope,
+          assignees: { some: { userId } },
+          dueDate: { not: null, lte: h3End },
+          status: {
+            notIn: REMINDER_EXCLUDED_STATUSES,
+            mode: insensitiveMode,
+          },
+        },
+        select: taskSelect,
+      }),
+      this.prisma.task.findMany({
+        where: {
+          ...baseScope,
+          reporterId: userId,
+          OR: [
+            prismaWhereStatusMatchesKanbanColumn('awaiting_approval'),
+          ],
+        },
+        select: taskSelect,
+      }),
+    ]);
+
+    deadlineRaw.sort((a, b) => {
+      const aDue = a.dueDate ? startOfLocalDay(new Date(a.dueDate)) : today;
+      const bDue = b.dueDate ? startOfLocalDay(new Date(b.dueDate)) : today;
+      const aOver = aDue < today;
+      const bOver = bDue < today;
+      if (aOver !== bOver) return aOver ? -1 : 1;
+      const tDiff = aDue.getTime() - bDue.getTime();
+      if (tDiff !== 0) return tDiff;
+      return a.title.localeCompare(b.title);
+    });
+
+    awaitingRaw.sort((a, b) => {
+      const aDue = a.dueDate ? new Date(a.dueDate).getTime() : Infinity;
+      const bDue = b.dueDate ? new Date(b.dueDate).getTime() : Infinity;
+      if (aDue !== bDue) return aDue - bDue;
+      return a.title.localeCompare(b.title);
+    });
+
+    return {
+      deadlineTasks: deadlineRaw.map((t) =>
+        this.mapDashboardTaskReminderItem(t, today),
+      ),
+      awaitingTasks: awaitingRaw.map((t) =>
+        this.mapDashboardTaskReminderItem(t, today),
+      ),
+    };
   }
 }

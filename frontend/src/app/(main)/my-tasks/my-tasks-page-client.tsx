@@ -15,6 +15,11 @@ import {
 import { useMyTasksBoardKanbanInfinite } from "@/components/features/board/use-kanban-board-infinite";
 import { BoardTaskListView } from "@/components/features/board/BoardTaskListView";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
+import { ReminderModal } from "@/components/features/dashboard/reminder-modal";
+import {
+  useReminderModal,
+  type ReminderTaskItem,
+} from "@/lib/hooks/use-reminder-modal";
 import {
   isParkingLotBoardStatus,
   ParkingLotReasonModal,
@@ -87,6 +92,8 @@ export function MyTasksPageClient() {
   const readOnly = isMyTasksBoardReadOnlyRole(role);
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
   const isAdmin = role === "admin";
+
+  const reminder = useReminderModal();
 
   /** Deskripsi memakai role dari session; di SSR session kosong sehingga must defer untuk hindari hydration mismatch. */
   const [subtitleReady, setSubtitleReady] = useState(false);
@@ -271,6 +278,7 @@ export function MyTasksPageClient() {
     } else {
       void listQ.refetch();
     }
+    void reminder.refetch();
   }
 
   const projectsQ = useQuery({
@@ -509,6 +517,12 @@ export function MyTasksPageClient() {
       taskRowByBoardKey(boardKey, listRows);
     setDetailProjectId(t?.project?.id ?? null);
     setDetailTaskId(boardKey);
+    setDetailOpen(true);
+  }
+
+  function openReminderTask(task: ReminderTaskItem) {
+    setDetailProjectId(task.project.id);
+    setDetailTaskId(task.id);
     setDetailOpen(true);
   }
 
@@ -846,6 +860,16 @@ export function MyTasksPageClient() {
         />
       ) : null}
 
+      <ReminderModal
+        isOpen={reminder.isOpen}
+        onClose={reminder.onClose}
+        onSnooze={reminder.onSnooze}
+        deadlineTasks={reminder.deadlineTasks}
+        awaitingTasks={reminder.awaitingTasks}
+        isLoading={reminder.isLoading}
+        onOpenTask={openReminderTask}
+      />
+
       {detailTaskId ? (
         <TaskDetailSheet
           taskId={detailTaskId}
@@ -856,6 +880,7 @@ export function MyTasksPageClient() {
             if (!o) {
               setDetailTaskId(null);
               setDetailProjectId(null);
+              void reminder.refetch();
             }
           }}
           onUpdated={() => refetchTasks()}

@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -40,6 +40,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
+import {
+  MemberTasksModal,
+  type MemberTaskItem,
+} from "@/components/features/dashboard/member-tasks-modal";
+import { ReminderModal } from "@/components/features/dashboard/reminder-modal";
+import { useReminderModal } from "@/lib/hooks/use-reminder-modal";
 import { useSession } from "@/lib/auth-client";
 import { canOpenTaskFormEditor } from "@/lib/project-detail-permissions";
 
@@ -193,7 +199,12 @@ export function DashboardExperience({
   const qc = useQueryClient();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
+  const roleNorm = role.trim().toLowerCase();
+  const isAdminOrPm = roleNorm === "admin" || roleNorm === "pm";
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
+
+  const reminder = useReminderModal();
+  const refetchReminders = reminder.refetch;
 
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
@@ -201,16 +212,47 @@ export function DashboardExperience({
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
   const [editProjectId, setEditProjectId] = useState<string | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [memberTasksMember, setMemberTasksMember] = useState<
+    DashboardExperienceData["teamWorkload"][number] | null
+  >(null);
 
   const refreshDashboard = useCallback(() => {
     router.refresh();
     void qc.invalidateQueries({ queryKey: ["dashboard"] });
-  }, [router, qc]);
+    void refetchReminders();
+  }, [router, qc, refetchReminders]);
 
   function openTaskDetail(taskId: string, projectId: string) {
     setDetailTaskId(taskId);
     setDetailProjectId(projectId);
     setDetailOpen(true);
+  }
+
+  function openMemberTaskDetail(task: MemberTaskItem) {
+    openTaskDetail(task.id, task.project.id);
+  }
+
+  function renderWorkloadMemberTrigger(
+    member: DashboardExperienceData["teamWorkload"][number],
+    className: string,
+    children: ReactNode,
+  ) {
+    if (isAdminOrPm) {
+      return (
+        <button
+          type="button"
+          className={className}
+          onClick={() => setMemberTasksMember(member)}
+        >
+          {children}
+        </button>
+      );
+    }
+    return (
+      <UserProfileTrigger userId={member.userId} className={className}>
+        {children}
+      </UserProfileTrigger>
+    );
   }
 
   function openEditFromDetail() {
@@ -639,7 +681,9 @@ export function DashboardExperience({
                       key={w.userId}
                       className="flex items-center gap-3 px-4 py-3"
                     >
-                      <UserProfileTrigger userId={w.userId} className="shrink-0">
+                      {renderWorkloadMemberTrigger(
+                        w,
+                        "shrink-0",
                         <Avatar className="size-9">
                           {w.image ? (
                             <AvatarImage src={w.image} alt="" />
@@ -647,14 +691,16 @@ export function DashboardExperience({
                           <AvatarFallback className="text-[10px]">
                             {w.name.slice(0, 2).toUpperCase()}
                           </AvatarFallback>
-                        </Avatar>
-                      </UserProfileTrigger>
+                        </Avatar>,
+                      )}
                       <div className="min-w-0 flex-1">
-                        <UserProfileTrigger userId={w.userId} className="block max-w-full rounded-sm">
+                        {renderWorkloadMemberTrigger(
+                          w,
+                          "block max-w-full rounded-sm",
                           <p className="truncate text-sm font-medium text-zinc-900">
                             {w.name}
-                          </p>
-                        </UserProfileTrigger>
+                          </p>,
+                        )}
                         <div className="mt-1.5 flex items-center gap-2">
                           <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100">
                             <div
@@ -702,6 +748,26 @@ export function DashboardExperience({
         />
       ) : null}
 
+      <MemberTasksModal
+        open={memberTasksMember != null}
+        onOpenChange={(o) => {
+          if (!o) setMemberTasksMember(null);
+        }}
+        member={memberTasksMember}
+        projects={data.accessibleProjects}
+        onOpenTask={openMemberTaskDetail}
+      />
+
+      <ReminderModal
+        isOpen={reminder.isOpen}
+        onClose={reminder.onClose}
+        onSnooze={reminder.onSnooze}
+        deadlineTasks={reminder.deadlineTasks}
+        awaitingTasks={reminder.awaitingTasks}
+        isLoading={reminder.isLoading}
+        onOpenTask={(t) => openTaskDetail(t.id, t.project.id)}
+      />
+
       {detailTaskId ? (
         <TaskDetailSheet
           taskId={detailTaskId}
@@ -712,6 +778,7 @@ export function DashboardExperience({
             if (!o) {
               setDetailTaskId(null);
               setDetailProjectId(null);
+              void reminder.refetch();
             }
           }}
           onUpdated={refreshDashboard}
