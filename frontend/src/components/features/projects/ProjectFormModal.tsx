@@ -28,10 +28,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  ProjectMemberPickerList,
+  type ProjectMemberPickerUser,
+} from "@/components/features/projects/ProjectMemberPickerList";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { canPickProjectMembersInProjectForm } from "@/lib/project-detail-permissions";
@@ -72,12 +73,7 @@ type FormValues = z.infer<typeof schema>;
 
 type ClientRow = { id: string; companyName: string };
 type ProjectOption = { id: string; name: string; code: string };
-type UserRow = {
-  id: string;
-  name: string;
-  image: string | null;
-  role: string;
-  position: string | null;
+type UserRow = ProjectMemberPickerUser & {
   /** Client org id when `role === "client"`; used to hide users auto-linked to the project client. */
   clientId: string | null;
 };
@@ -1060,112 +1056,41 @@ export function ProjectFormModal({
                       Hanya <strong>Admin</strong> dan <strong>PM</strong> yang dapat
                       menambah atau mengubah anggota tim dan anggota client pada proyek ini.
                     </p>
-                  ) : !canPickMembers ? (
+                  ) : usersQ.isError ? (
                     <p className="text-sm text-muted-foreground">
-                      {usersQ.isError
-                        ? "Direktori anggota tidak dimuat. Pembuat proyek tetap ditambahkan otomatis."
-                        : "No members found. Add users in the Members section first."}
+                      Direktori anggota tidak dimuat. Pembuat proyek tetap
+                      ditambahkan otomatis.
                     </p>
                   ) : (
-                    <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-1">
-                      {teamMemberChoices.map((u) => {
-                        const checked = selectedMemberIds.includes(u.id);
-                        return (
-                          <div
-                            key={u.id}
-                            className={cn(
-                              "flex flex-wrap items-center gap-2 rounded-md px-2 py-2 sm:flex-nowrap",
-                              checked && "bg-muted/50",
-                            )}
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(v) =>
-                                setMemberChecked(u.id, Boolean(v))
-                              }
-                              className="shrink-0"
-                            />
-                            <UserProfileTrigger userId={u.id} className="shrink-0">
-                              <Avatar className="size-8">
-                                {u.image ? (
-                                  <AvatarImage src={u.image} alt="" />
-                                ) : null}
-                                <AvatarFallback className="text-[10px]">
-                                  {u.name.slice(0, 2).toUpperCase()}
-                                </AvatarFallback>
-                              </Avatar>
-                            </UserProfileTrigger>
-                            <div className="min-w-0 flex-1">
-                              <UserProfileTrigger userId={u.id} className="block max-w-full rounded-sm">
-                                <p className="truncate text-sm font-medium">
-                                  {u.name}
-                                </p>
-                              </UserProfileTrigger>
-                              <p className="truncate text-xs text-muted-foreground">
-                                {u.position || u.role}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <ProjectMemberPickerList
+                      users={teamMemberChoices}
+                      selectedIds={selectedMemberIds}
+                      onCheckedChange={setMemberChecked}
+                    />
                   )}
                 </section>
 
-                {canPickMembersForProjectForm &&
-                  projectClientId &&
-                  clientMemberChoices.length > 0 && (
+                {canPickMembersForProjectForm && projectClientId ? (
                   <section className="space-y-3">
                     <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                       Client Members
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Pilih pengguna dari client ini yang akan menjadi member project.
+                      Pilih pengguna dari client ini yang akan menjadi member
+                      project.
                     </p>
-                    <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border p-1">
-                      {clientMemberChoices.map((u) => {
-                        const checked = selectedClientMemberIds.includes(u.id);
-                        return (
-                          <div
-                            key={u.id}
-                            className={cn(
-                              "flex flex-wrap items-center gap-2 rounded-md px-2 py-2 sm:flex-nowrap",
-                              checked && "bg-violet-50 dark:bg-violet-950/20",
-                            )}
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(v) =>
-                                setClientMemberChecked(u.id, Boolean(v))
-                              }
-                              className="shrink-0"
-                            />
-                            <UserProfileTrigger userId={u.id} className="shrink-0">
-                              <Avatar className="size-8">
-                                {u.image ? (
-                                  <AvatarImage src={u.image} alt="" />
-                                ) : null}
-                                <AvatarFallback className="bg-violet-100 text-[10px] text-violet-700">
-                                  {u.name.slice(0, 2).toUpperCase()}
-                                </AvatarFallback>
-                              </Avatar>
-                            </UserProfileTrigger>
-                            <div className="min-w-0 flex-1">
-                              <UserProfileTrigger userId={u.id} className="block max-w-full rounded-sm">
-                                <p className="truncate text-sm font-medium">
-                                  {u.name}
-                                </p>
-                              </UserProfileTrigger>
-                              <p className="truncate text-xs text-muted-foreground">
-                                {u.position || "Client"}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    {usersQ.isError ? null : (
+                      <ProjectMemberPickerList
+                        users={clientMemberChoices}
+                        selectedIds={selectedClientMemberIds}
+                        onCheckedChange={setClientMemberChecked}
+                        maxHeightClassName="max-h-40"
+                        checkedRowClassName="bg-violet-50 dark:bg-violet-950/20"
+                        avatarFallbackClassName="bg-violet-100 text-violet-700"
+                      />
+                    )}
                   </section>
-                )}
+                ) : null}
               </div>
 
               <DialogFooter className="m-0 shrink-0 rounded-none border-t bg-muted/30 px-6 py-4 sm:justify-end">
