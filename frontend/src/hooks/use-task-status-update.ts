@@ -5,6 +5,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api/client";
 import { isParkingLotBoardStatus } from "@/components/features/tasks/ParkingLotReasonModal";
+import {
+  canChangeTaskStatus,
+  notifyTaskStatusChangeBlocked,
+} from "@/lib/task-status-restrictions";
 
 type PendingMove = {
   taskId: string;
@@ -14,11 +18,14 @@ type PendingMove = {
 type Options = {
   onSuccess?: () => void;
   invalidateQueryKeys?: unknown[][];
+  userRole?: string;
+  getTaskStatus?: (taskId: string) => string | undefined;
 };
 
 export function useTaskStatusUpdate(options: Options = {}) {
   const qc = useQueryClient();
   const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
+  const { userRole, getTaskStatus } = options;
 
   const mutate = useMutation({
     mutationFn: async ({
@@ -54,13 +61,21 @@ export function useTaskStatusUpdate(options: Options = {}) {
 
   const requestStatusChange = useCallback(
     (taskId: string, newStatus: string) => {
+      const currentStatus = getTaskStatus?.(taskId);
+      if (
+        currentStatus &&
+        !canChangeTaskStatus(userRole, currentStatus, newStatus)
+      ) {
+        notifyTaskStatusChangeBlocked(userRole, currentStatus, newStatus);
+        return;
+      }
       if (isParkingLotBoardStatus(newStatus)) {
         setPendingMove({ taskId, status: newStatus });
         return;
       }
       mutate.mutate({ id: taskId, status: newStatus });
     },
-    [mutate],
+    [getTaskStatus, mutate, userRole],
   );
 
   const confirmParkingLotMove = useCallback(

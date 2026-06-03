@@ -32,6 +32,10 @@ import {
   ParkingLotReasonModal,
 } from "@/components/features/tasks/ParkingLotReasonModal";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
+import {
+  canChangeTaskStatus,
+  notifyTaskStatusChangeBlocked,
+} from "@/lib/task-status-restrictions";
 import { BoardListSortFilterFields } from "@/components/features/board/board-list-sort-filter-fields";
 import {
   DEFAULT_LIST_SORT_DIR,
@@ -195,6 +199,11 @@ export function MyTasksPageClient() {
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
   const [editProjectId, setEditProjectId] = useState<string | null>(null);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createProjectId, setCreateProjectId] = useState<string | null>(null);
+  const [followUpReferenceTaskIds, setFollowUpReferenceTaskIds] = useState<
+    string[]
+  >([]);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
@@ -854,11 +863,29 @@ export function MyTasksPageClient() {
   });
 
   function requestBoardStatusChange(taskId: string, newStatus: string) {
+    const currentStatus =
+      boardTasks.find((t) => t.id === taskId)?.status ??
+      relatedBoardTasks.find((t) => t.id === taskId)?.status ??
+      listRows.find((t) => t.id === taskId)?.status ??
+      relatedListRows.find((t) => t.id === taskId)?.status;
+    if (
+      currentStatus &&
+      !canChangeTaskStatus(role, currentStatus, newStatus)
+    ) {
+      notifyTaskStatusChangeBlocked(role, currentStatus, newStatus);
+      return;
+    }
     if (isParkingLotBoardStatus(newStatus)) {
       setPendingParkingMove({ taskId, status: newStatus });
       return;
     }
     mutate.mutate({ id: taskId, status: newStatus });
+  }
+
+  function openFollowUpTask(referenceTaskId: string, sourceProjectId: string) {
+    setFollowUpReferenceTaskIds([referenceTaskId]);
+    setCreateProjectId(sourceProjectId);
+    setCreateModalOpen(true);
   }
 
   function confirmParkingLotMove(reason: string) {
@@ -1463,6 +1490,23 @@ export function MyTasksPageClient() {
         />
       ) : null}
 
+      {createProjectId && canOpenTaskEditor ? (
+        <TaskFormSheet
+          mode="create"
+          open={createModalOpen}
+          onOpenChange={(o) => {
+            setCreateModalOpen(o);
+            if (!o) {
+              setCreateProjectId(null);
+              setFollowUpReferenceTaskIds([]);
+            }
+          }}
+          projectId={createProjectId}
+          initialReferenceTaskIds={followUpReferenceTaskIds}
+          onSuccess={() => refetchTasks()}
+        />
+      ) : null}
+
       <ReminderModal
         isOpen={reminder.isOpen}
         onClose={reminder.onClose}
@@ -1489,6 +1533,9 @@ export function MyTasksPageClient() {
           onUpdated={() => refetchTasks()}
           presentation="trackly"
           onRequestEdit={canOpenTaskEditor ? openEditFromDetail : undefined}
+          onRequestCreateFollowUp={
+            canOpenTaskEditor ? openFollowUpTask : undefined
+          }
         />
       ) : null}
 

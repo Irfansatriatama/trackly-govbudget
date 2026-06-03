@@ -164,6 +164,9 @@ export function BoardPageClient() {
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [formDefaultStatus, setFormDefaultStatus] = useState<string>("backlog");
+  const [followUpReferenceTaskIds, setFollowUpReferenceTaskIds] = useState<
+    string[]
+  >([]);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
   const [listPage, setListPage] = useState(1);
@@ -555,9 +558,19 @@ export function BoardPageClient() {
     isPending: statusUpdatePending,
   } = useTaskStatusUpdate({
     invalidateQueryKeys: [["tasks", projectId]],
+    userRole: role,
+    getTaskStatus: (taskId) =>
+      kanbanBoard.tasks.find((t) => t.id === taskId)?.status,
   });
 
   function openNewTask() {
+    setFollowUpReferenceTaskIds([]);
+    setFormDefaultStatus("backlog");
+    setCreateModalOpen(true);
+  }
+
+  function openFollowUpTask(referenceTaskId: string) {
+    setFollowUpReferenceTaskIds([referenceTaskId]);
     setFormDefaultStatus("backlog");
     setCreateModalOpen(true);
   }
@@ -784,9 +797,13 @@ export function BoardPageClient() {
       <TaskFormSheet
         mode="create"
         open={createModalOpen}
-        onOpenChange={setCreateModalOpen}
+        onOpenChange={(o) => {
+          setCreateModalOpen(o);
+          if (!o) setFollowUpReferenceTaskIds([]);
+        }}
         projectId={projectId}
         defaultValues={{ status: formDefaultStatus }}
+        initialReferenceTaskIds={followUpReferenceTaskIds}
         onSuccess={() =>
           void qc.invalidateQueries({ queryKey: ["tasks", projectId] })
         }
@@ -822,6 +839,9 @@ export function BoardPageClient() {
         syncBoardDeepLink
         onRequestEdit={
           canOpenTaskEditor ? openEditFromDetail : undefined
+        }
+        onRequestCreateFollowUp={
+          canCreateTask ? openFollowUpTask : undefined
         }
         onDuplicated={(newTaskId) => replaceBoardTaskQuery(newTaskId)}
       />

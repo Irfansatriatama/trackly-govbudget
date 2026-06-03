@@ -386,6 +386,35 @@ export class TasksService {
     }
   }
 
+  /** Task selesai (kolom completed) hanya admin yang boleh mengubah statusnya. */
+  private assertCompletedStatusChangeAllowed(
+    effectiveRole: string,
+    existingStatus: string,
+    newStatus: string | undefined,
+  ) {
+    if (newStatus === undefined || newStatus === existingStatus) return;
+    if (taskStatusToKanbanColumn(existingStatus) !== 'completed') return;
+    if (isAdminRole(effectiveRole)) return;
+    throw new ForbiddenException(
+      'Task yang sudah completed tidak dapat diubah statusnya',
+    );
+  }
+
+  /** Developer tidak boleh memindahkan task ke Need Revision atau Completed. */
+  private assertDeveloperStatusTargetAllowed(
+    effectiveRole: string,
+    newStatus: string | undefined,
+  ) {
+    if (newStatus === undefined) return;
+    if (effectiveRole !== 'developer') return;
+    const targetCol = taskStatusToKanbanColumn(newStatus);
+    if (targetCol === 'need_revision' || targetCol === 'completed') {
+      throw new ForbiddenException(
+        'Developer tidak dapat memindahkan task ke status Need Revision atau Completed',
+      );
+    }
+  }
+
   /**
    * Ubah id internal atau shareToken dependensi menjadi id task dalam proyek.
    * Dipakai sebelum validasi blocker / mengganti baris TaskDependency.
@@ -1575,13 +1604,24 @@ export class TasksService {
     });
     if (!existing) throw new NotFoundException();
     const internalTaskId = existing.id;
-    await assertProjectAccess(this.prisma, session.id, session.role, existing.projectId);
+    const effectiveRole = await assertProjectAccess(
+      this.prisma,
+      session.id,
+      session.role,
+      existing.projectId,
+    );
     if (session.role === 'developer') {
       await this.assertDeveloperAssignee(internalTaskId, session.id);
       this.assertDeveloperTaskPatchAllowed(dto);
     } else {
       this.assertPlanningMutableRole(session.role);
     }
+    this.assertCompletedStatusChangeAllowed(
+      effectiveRole,
+      existing.status,
+      dto.status,
+    );
+    this.assertDeveloperStatusTargetAllowed(effectiveRole, dto.status);
     let resolvedDependsOnTaskIds: string[] | undefined;
     if (dto.dependsOnIds !== undefined) {
       resolvedDependsOnTaskIds = await this.resolveDependsOnLookupKeysInProject(
@@ -2032,6 +2072,24 @@ export class TasksService {
       where: { id: { in: body.ids }, deletedAt: null },
       select: { id: true, title: true, status: true, priority: true, sprintId: true },
     });
+
+    if (body.status !== undefined) {
+      const effectiveRole = await resolveEffectiveRole(
+        this.prisma,
+        session.id,
+        session.role,
+      );
+      if (!isAdminRole(effectiveRole)) {
+        const hasCompleted = affectedTasks.some(
+          (t) => taskStatusToKanbanColumn(t.status) === 'completed',
+        );
+        if (hasCompleted) {
+          throw new ForbiddenException(
+            'Task yang sudah completed tidak dapat diubah statusnya',
+          );
+        }
+      }
+    }
 
     let bulkSoftDeletedCount = 0;
     await this.prisma.$transaction(async (tx) => {

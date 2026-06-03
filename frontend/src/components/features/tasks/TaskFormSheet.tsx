@@ -209,6 +209,8 @@ export type Props = {
   mode: "create" | "edit";
   taskId?: string;
   defaultValues?: Partial<Values>;
+  /** Pre-fill referensi task saat mode create (mis. follow-up dari task completed). */
+  initialReferenceTaskIds?: string[];
   onSuccess?: () => void;
 };
 
@@ -243,6 +245,7 @@ export function TaskFormSheet({
   mode,
   taskId,
   defaultValues,
+  initialReferenceTaskIds,
   onSuccess,
 }: Props) {
   const qc = useQueryClient();
@@ -563,7 +566,10 @@ export function TaskFormSheet({
       return;
     }
     applyEmptyCreateFromDefaults();
-  }, [open, mode, projectId, applyEmptyCreateFromDefaults, defaultValues, form, taskDraftKey]);
+    if (initialReferenceTaskIds?.length) {
+      setRefIds([...new Set(initialReferenceTaskIds)]);
+    }
+  }, [open, mode, projectId, applyEmptyCreateFromDefaults, defaultValues, form, taskDraftKey, initialReferenceTaskIds]);
 
   useEffect(() => {
     if (!open || mode !== "edit" || !taskDetail || !taskId) return;

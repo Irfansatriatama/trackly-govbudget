@@ -76,6 +76,16 @@ import {
   canParticipateInDiscussion,
   canRunFullTaskListOpsInProject,
 } from "@/lib/project-detail-permissions";
+import {
+  canChangeTaskStatus,
+  notifyTaskStatusChangeBlocked,
+  isDeveloperRole,
+  isDeveloperForbiddenTargetStatus,
+  DEVELOPER_FORBIDDEN_STATUS_TOOLTIP,
+  COMPLETED_STATUS_BANNER_MESSAGE,
+  COMPLETED_STATUS_FINAL_TOOLTIP,
+  isWorkspaceAdminRole,
+} from "@/lib/task-status-restrictions";
 import { TaskTransferConfirmDialog } from "@/components/features/tasks/TaskTransferModals";
 import {
   isParkingLotBoardStatus,
@@ -211,6 +221,8 @@ type Props = {
   onUpdated?: () => void;
   presentation?: "default" | "trackly";
   onRequestEdit?: () => void;
+  /** Buka form buat task baru dengan referensi ke task ini (follow-up dari task completed). */
+  onRequestCreateFollowUp?: (referenceTaskId: string, sourceProjectId: string) => void;
   /** Jika true: task dimuat dari deep link board proyek lain → redirect ke board proyek tugas. */
   syncBoardDeepLink?: boolean;
   /** Setelah duplikasi (mis. pembaruan query `task` di URL board). */
@@ -423,6 +435,7 @@ export function TaskDetailSheet({
   onOpenChange,
   onUpdated,
   onRequestEdit,
+  onRequestCreateFollowUp,
   syncBoardDeepLink = false,
   onDuplicated,
 }: Props) {
@@ -601,6 +614,13 @@ export function TaskDetailSheet({
   });
 
   function requestStatusChange(newStatus: string) {
+    if (
+      t &&
+      !canChangeTaskStatus(role, t.status, newStatus)
+    ) {
+      notifyTaskStatusChangeBlocked(role, t.status, newStatus);
+      return;
+    }
     if (isParkingLotBoardStatus(newStatus)) {
       setPendingParkingStatus(newStatus);
       return;
@@ -1222,6 +1242,11 @@ export function TaskDetailSheet({
     role === "viewer" ||
     role === "client";
 
+  const isAdmin = isWorkspaceAdminRole(role);
+  const isDeveloper = isDeveloperRole(role);
+  const isCompletedStatusLocked =
+    Boolean(boardColumn === "completed" && canMutate && !isAdmin);
+
   async function copyBoardTaskLink() {
     const pid = t?.projectId ?? projectId;
     const linkKey = (t?.shareToken ?? t?.id) ?? rowId ?? taskId;
@@ -1427,6 +1452,26 @@ export function TaskDetailSheet({
                 )}
               </div>
 
+              {isCompletedStatusLocked ? (
+                <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm text-emerald-900">
+                  <p className="leading-relaxed">{COMPLETED_STATUS_BANNER_MESSAGE}</p>
+                  {onRequestCreateFollowUp && rowId ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="mt-3 h-8 gap-1.5"
+                      onClick={() => {
+                        onRequestCreateFollowUp(rowId, t?.projectId ?? projectId);
+                        handleOpenChange(false);
+                      }}
+                    >
+                      <Plus className="size-3.5" />
+                      Buat Task Baru
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+
               {/* Action row */}
               {canMutate && (
                 <div className="mt-3 flex flex-col items-stretch gap-3">
@@ -1445,12 +1490,18 @@ export function TaskDetailSheet({
                           requestStatusChange(v);
                         }}
                         items={TASK_BOARD_COLUMN_SELECT_ITEMS}
+                        disabled={isCompletedStatusLocked}
                       >
                         <SelectTrigger
                           id="task-detail-board-column"
                           size="sm"
                           className="h-8 w-full max-w-xs border-zinc-200 bg-white"
-                          disabled={updateStatus.isPending}
+                          disabled={updateStatus.isPending || isCompletedStatusLocked}
+                          title={
+                            isCompletedStatusLocked
+                              ? COMPLETED_STATUS_FINAL_TOOLTIP
+                              : undefined
+                          }
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -1464,7 +1515,15 @@ export function TaskDetailSheet({
                                 disabled={
                                   col.value === boardColumn ||
                                   (blockedDeps.length > 0 &&
-                                    STATUSES_REQUIRING_DEPS_CLEAR.has(col.value))
+                                    STATUSES_REQUIRING_DEPS_CLEAR.has(col.value)) ||
+                                  (isDeveloper &&
+                                    isDeveloperForbiddenTargetStatus(col.value))
+                                }
+                                title={
+                                  isDeveloper &&
+                                  isDeveloperForbiddenTargetStatus(col.value)
+                                    ? DEVELOPER_FORBIDDEN_STATUS_TOOLTIP
+                                    : undefined
                                 }
                               >
                                 {col.label}
@@ -1495,7 +1554,10 @@ export function TaskDetailSheet({
                       Diblokir: {blockedDeps.map((d) => d.dependsOn.title).join(", ")}
                     </div>
                   )}
-                  {nextStatus && !isParked && boardColumn !== "completed" && (
+                  {nextStatus &&
+                    !isParked &&
+                    boardColumn !== "completed" &&
+                    !(isDeveloper && isDeveloperForbiddenTargetStatus(nextStatus.value)) && (
                     <Button
                       size="sm"
                       className="h-7 gap-1 px-3 text-xs"
@@ -2412,12 +2474,19 @@ export function TaskDetailSheet({
                 {/* Status */}
                 <div className="pb-4">
                   <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Status</p>
-                  <span className={cn(
+                  <span
+                    className={cn(
                     "inline-flex rounded-full px-3 py-1 text-xs font-semibold",
                     isParked
                       ? t.status === "on_hold" ? "bg-orange-100 text-orange-700" : "bg-red-100 text-red-700"
                       : currentPipelineIdx >= 0 ? "bg-primary/10 text-primary" : "bg-zinc-100 text-zinc-600"
-                  )}>
+                  )}
+                    title={
+                      isCompletedStatusLocked
+                        ? COMPLETED_STATUS_FINAL_TOOLTIP
+                        : undefined
+                    }
+                  >
                     {STATUS_LABEL_MAP[t.status] ?? t.status}
                   </span>
                 </div>

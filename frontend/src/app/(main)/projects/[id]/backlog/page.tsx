@@ -165,6 +165,9 @@ export default function BacklogPage() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetMode, setSheetMode] = useState<"create" | "edit">("create");
   const [editTaskId, setEditTaskId] = useState<string | undefined>();
+  const [followUpReferenceTaskIds, setFollowUpReferenceTaskIds] = useState<
+    string[]
+  >([]);
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
@@ -405,6 +408,13 @@ export default function BacklogPage() {
     if (groupByEpic) items.push({ id: "epic", label: "Group by epic" });
     return items;
   }, [statusF, priorityF, paginationMode, groupByEpic]);
+
+  function openFollowUpTask(referenceTaskId: string) {
+    setFollowUpReferenceTaskIds([referenceTaskId]);
+    setSheetMode("create");
+    setEditTaskId(undefined);
+    setSheetOpen(true);
+  }
 
   function removeBacklogChip(id: string) {
     if (id === "status") {
@@ -674,11 +684,15 @@ export default function BacklogPage() {
         open={sheetOpen && (sheetMode === "create" || canMutateTasksFully)}
         onOpenChange={(open) => {
           setSheetOpen(open);
-          if (!open) setEditTaskId(undefined);
+          if (!open) {
+            setEditTaskId(undefined);
+            setFollowUpReferenceTaskIds([]);
+          }
         }}
         projectId={projectId}
         mode={sheetMode}
         taskId={editTaskId}
+        initialReferenceTaskIds={followUpReferenceTaskIds}
         onSuccess={() => void q.refetch()}
       />
 
@@ -691,6 +705,9 @@ export default function BacklogPage() {
           if (!o) setDetailTaskId(null);
         }}
         onUpdated={() => void q.refetch()}
+        onRequestCreateFollowUp={
+          canCreateTask ? openFollowUpTask : undefined
+        }
       />
 
       {hasSelection && canMutateTasksFully ? (

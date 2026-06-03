@@ -40,6 +40,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { TaskDetailSheet } from "@/components/features/tasks/TaskDetailSheet";
 import { TaskFormSheet } from "@/components/features/tasks/TaskFormSheet";
+import { canOpenTaskFormEditor } from "@/lib/project-detail-permissions";
 import {
   MemberTasksModal,
   type MemberTaskItem,
@@ -47,7 +48,6 @@ import {
 import { ReminderModal } from "@/components/features/dashboard/reminder-modal";
 import { useReminderModal } from "@/lib/hooks/use-reminder-modal";
 import { useSession } from "@/lib/auth-client";
-import { canOpenTaskFormEditor } from "@/lib/project-detail-permissions";
 
 const DashboardGanttChart = dynamic(
   () =>
@@ -220,6 +220,11 @@ export function DashboardExperience({
   const [editTaskId, setEditTaskId] = useState<string | null>(null);
   const [editProjectId, setEditProjectId] = useState<string | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createProjectId, setCreateProjectId] = useState<string | null>(null);
+  const [followUpReferenceTaskIds, setFollowUpReferenceTaskIds] = useState<
+    string[]
+  >([]);
   const [memberTasksMember, setMemberTasksMember] = useState<
     DashboardExperienceData["teamWorkload"][number] | null
   >(null);
@@ -272,6 +277,12 @@ export function DashboardExperience({
       setEditProjectId(pid);
       setEditModalOpen(true);
     }
+  }
+
+  function openFollowUpTask(referenceTaskId: string, sourceProjectId: string) {
+    setFollowUpReferenceTaskIds([referenceTaskId]);
+    setCreateProjectId(sourceProjectId);
+    setCreateModalOpen(true);
   }
 
   const displayName = userName?.trim() || "there";
@@ -768,6 +779,23 @@ export function DashboardExperience({
         />
       ) : null}
 
+      {createProjectId && canOpenTaskEditor ? (
+        <TaskFormSheet
+          mode="create"
+          open={createModalOpen}
+          onOpenChange={(o) => {
+            setCreateModalOpen(o);
+            if (!o) {
+              setCreateProjectId(null);
+              setFollowUpReferenceTaskIds([]);
+            }
+          }}
+          projectId={createProjectId}
+          initialReferenceTaskIds={followUpReferenceTaskIds}
+          onSuccess={refreshDashboard}
+        />
+      ) : null}
+
       <MemberTasksModal
         open={memberTasksMember != null}
         onOpenChange={(o) => {
@@ -804,6 +832,9 @@ export function DashboardExperience({
           onUpdated={refreshDashboard}
           presentation="trackly"
           onRequestEdit={canOpenTaskEditor ? openEditFromDetail : undefined}
+          onRequestCreateFollowUp={
+            canOpenTaskEditor ? openFollowUpTask : undefined
+          }
         />
       ) : null}
     </div>

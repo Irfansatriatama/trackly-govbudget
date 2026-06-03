@@ -65,6 +65,10 @@ import {
   canCreateSprintInProject,
   isTaskAndPlanningReadOnlyRole,
 } from "@/lib/project-detail-permissions";
+import {
+  canChangeTaskStatus,
+  notifyTaskStatusChangeBlocked,
+} from "@/lib/task-status-restrictions";
 
 type SprintRow = {
   id: string;
@@ -654,6 +658,20 @@ export function SprintPageClient() {
               tasks={activeBoardTasks}
               readOnly={readOnly}
               onMove={(taskId, newStatus) => {
+                const currentStatus = activeBoardTasks.find(
+                  (t) => t.id === taskId,
+                )?.status;
+                if (
+                  currentStatus &&
+                  !canChangeTaskStatus(role, currentStatus, newStatus)
+                ) {
+                  notifyTaskStatusChangeBlocked(
+                    role,
+                    currentStatus,
+                    newStatus,
+                  );
+                  return;
+                }
                 patchTask.mutate(
                   { id: taskId, body: { status: newStatus } },
                   { onSuccess: () => toast.success("Status diperbarui") },
