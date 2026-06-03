@@ -93,12 +93,13 @@ type TaskRow = {
   createdAt: string;
   updatedAt: string;
   project?: { id: string; code: string };
-  parentTask?: {
-    id: string;
-    taskNumber: number;
-    title: string;
-    project: { code: string };
-  } | null;
+  references?: {
+    reference: {
+      taskNumber: number;
+      title: string;
+      project: { code: string };
+    };
+  }[];
   assignees: { user: { id: string; name: string; image: string | null } }[];
   sprint?: { id: string; name: string } | null;
   _count?: { comments: number; checklistItems: number };
@@ -215,13 +216,17 @@ function formatTaskPublicId(code: string | undefined, taskNumber: number) {
   return `${code}-${String(taskNumber).padStart(4, "0")}`;
 }
 
-function parentTaskReferenceLabel(t: TaskRow) {
-  const p = t.parentTask;
-  if (!p) return "—";
-  const refId = formatTaskPublicId(p.project?.code, p.taskNumber);
-  if (refId === "—") return "—";
-  if (!p.title?.trim()) return refId;
-  return `${refId} — ${p.title}`;
+function taskReferencesLabel(t: TaskRow) {
+  const refs = t.references ?? [];
+  if (!refs.length) return "—";
+  return refs
+    .map((r) => {
+      const ref = r.reference;
+      const id = formatTaskPublicId(ref.project?.code, ref.taskNumber);
+      if (id === "—") return ref.title?.trim() || "—";
+      return ref.title?.trim() ? `${id} — ${ref.title}` : id;
+    })
+    .join("; ");
 }
 
 // ─── Summary card ──────────────────────────────────────────────────────────
@@ -495,7 +500,7 @@ export function ProjectReportsPageClient() {
     const rows = all.map((t, i) => ({
       No: i + 1,
       "ID Task": formatTaskPublicId(t.project?.code, t.taskNumber),
-      Referensi: parentTaskReferenceLabel(t),
+      Referensi: taskReferencesLabel(t),
       Judul: t.title,
       Status: statusLabel(t.status),
       Prioritas: priorityLabel(t.priority),
@@ -571,7 +576,7 @@ export function ProjectReportsPageClient() {
     const rows = all.map((t, i) => ({
       No: i + 1,
       "ID Task": formatTaskPublicId(t.project?.code, t.taskNumber),
-      Referensi: parentTaskReferenceLabel(t),
+      Referensi: taskReferencesLabel(t),
       Judul: t.title,
       Status: statusLabel(t.status),
       Prioritas: priorityLabel(t.priority),
@@ -1056,8 +1061,8 @@ export function ProjectReportsPageClient() {
                         {formatTaskPublicId(t.project?.code, t.taskNumber)}
                       </TableCell>
                       <TableCell className="max-w-[200px] text-xs text-muted-foreground">
-                        <span className="line-clamp-2" title={parentTaskReferenceLabel(t)}>
-                          {parentTaskReferenceLabel(t)}
+                        <span className="line-clamp-2" title={taskReferencesLabel(t)}>
+                          {taskReferencesLabel(t)}
                         </span>
                       </TableCell>
                       <TableCell className="max-w-[260px]">

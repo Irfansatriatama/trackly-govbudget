@@ -1256,12 +1256,17 @@ export class ReportsService {
         pmReporterId: true,
         clientUserId: true,
         project: { select: { code: true, name: true } },
-        parentTask: {
-          where: { deletedAt: null },
+        references: {
+          where: { reference: { deletedAt: null } },
+          orderBy: { createdAt: 'asc' },
           select: {
-            taskNumber: true,
-            title: true,
-            project: { select: { code: true } },
+            reference: {
+              select: {
+                taskNumber: true,
+                title: true,
+                project: { select: { code: true } },
+              },
+            },
           },
         },
         assignees: {
@@ -1306,12 +1311,18 @@ export class ReportsService {
     const formatTaskPublicId = (code: string, taskNumber: number) =>
       `${code}-${String(taskNumber).padStart(4, '0')}`;
 
-    const parentRefPlain = (
-      p: NonNullable<(typeof rows)[0]['parentTask']> | null,
+    const referencesPlain = (
+      refs: (typeof rows)[0]['references'],
     ): string => {
-      if (!p?.project?.code || !p.taskNumber) return '—';
-      const id = formatTaskPublicId(p.project.code, p.taskNumber);
-      return p.title ? `${id} — ${pdfPlain(p.title, 90)}` : id;
+      if (!refs?.length) return '—';
+      const parts = refs.map((r) => {
+        const ref = r.reference;
+        const code = ref.project?.code;
+        if (!code || !ref.taskNumber) return pdfPlain(ref.title, 40);
+        const id = formatTaskPublicId(code, ref.taskNumber);
+        return ref.title ? `${id} — ${pdfPlain(ref.title, 50)}` : id;
+      });
+      return pdfPlain(parts.join('; '), 120);
     };
 
     const headers: string[] = [
@@ -1346,7 +1357,7 @@ export class ReportsService {
       );
       return [
         idStr,
-        parentRefPlain(t.parentTask),
+        referencesPlain(t.references),
         pdfPlain(t.title, 70),
         pdfPlain(t.description, 260),
         pdfPlain(t.status, 22),

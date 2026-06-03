@@ -30,6 +30,7 @@ import {
 } from './dto/checklist.dto';
 import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
+import { CreateTaskReferenceDto } from './dto/reference.dto';
 import {
   AddTaskAttachmentDto,
   PatchTaskAttachmentDto,
@@ -506,6 +507,32 @@ export class TasksController {
       { id: session.user.id, role: session.user.role as string },
       id,
       dto,
+    );
+  }
+
+  @Post(':id/references')
+  addRef(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Body() dto: CreateTaskReferenceDto,
+  ) {
+    return this.tasks.addReference(
+      { id: session.user.id, role: session.user.role as string },
+      id,
+      dto,
+    );
+  }
+
+  @Delete(':id/references/:referenceId')
+  delRef(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Param('referenceId') referenceId: string,
+  ) {
+    return this.tasks.removeReference(
+      { id: session.user.id, role: session.user.role as string },
+      id,
+      referenceId,
     );
   }
 

@@ -71,6 +71,7 @@ model User {
   budgetApprovalLogs    BudgetApprovalLog[] @relation("BudgetApprovalActor")
   budgetsCreated        Budget[]            @relation("BudgetCreator")
   budgetAllocationLogs  BudgetAllocationLog[] @relation("BudgetAllocationActor")
+  taskReferencesCreated TaskReference[]       @relation("TaskReferenceCreator")
   // Links client-role users to Client master; used for auto project membership.
   clientId              String?
   clientOrg             Client?            @relation(fields: [clientId], references: [id], onDelete: SetNull)
@@ -294,6 +295,8 @@ model Task {
   checklistItems    TaskChecklistItem[]
   dependsOn    TaskDependency[] @relation("TaskDependant")
   dependedOnBy TaskDependency[] @relation("TaskDependency")
+  references     TaskReference[] @relation("TaskReferences")
+  referencedBy   TaskReference[] @relation("TaskReferencedBy")
   statusLogs   TaskStatusLog[]
 
   @@index([projectId])
@@ -429,6 +432,24 @@ model TaskDependency {
   @@unique([taskId, dependsOnId])
   @@index([taskId])
   @@index([dependsOnId])
+}
+
+/// Referensi informatif antar task (bukan blocking seperti TaskDependency).
+model TaskReference {
+  id          String   @id @default(cuid())
+  taskId      String
+  referenceId String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  task      Task @relation("TaskReferences", fields: [taskId], references: [id], onDelete: Cascade)
+  reference Task @relation("TaskReferencedBy", fields: [referenceId], references: [id], onDelete: Cascade)
+  createdBy User @relation("TaskReferenceCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, referenceId])
+  @@index([taskId])
+  @@index([referenceId])
+  @@index([createdById])
 }
 
 model Maintenance {

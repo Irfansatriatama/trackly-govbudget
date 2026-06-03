@@ -21,9 +21,9 @@ import {
   Bug,
   Calendar,
   CheckSquare,
-  CornerDownRight,
   Database,
   Layers,
+  FileText,
   Link2,
   MessageSquare,
   RefreshCw,
@@ -72,15 +72,7 @@ export type KanbanTask = {
   updatedAt?: string;
   assignees: { user: { id: string; name: string; image: string | null } }[];
   sprint?: { id: string; name: string } | null;
-  _count?: { comments: number; checklistItems: number };
-  /** Task induk (referensi); dari API list board. */
-  parentTaskId?: string | null;
-  parentTask?: {
-    id: string;
-    taskNumber: number;
-    title: string;
-    project?: { code: string } | null;
-  } | null;
+  _count?: { comments: number; checklistItems: number; references?: number };
   /** Dependensi aktif (task harus selesai dulu). */
   dependsOn?: { dependsOnId: string }[];
 };
@@ -116,23 +108,8 @@ function kanbanActiveDepCount(task: KanbanTask): number {
   return task.dependsOn?.length ?? 0;
 }
 
-function kanbanParentRefLine(task: KanbanTask): {
-  short: string;
-  title: string;
-} | null {
-  if (!task.parentTaskId?.trim()) return null;
-  const p = task.parentTask;
-  if (p) {
-    const pub = formatKanbanTaskPublicId({
-      id: p.id,
-      taskNumber: p.taskNumber,
-      project: p.project ?? task.project,
-    });
-    const short =
-      pub !== "—" ? `${pub} — ${p.title}` : p.title;
-    return { short, title: `${pub !== "—" ? `${pub} · ` : ""}${p.title}` };
-  }
-  return { short: "Referensi task", title: "Task induk (detail tidak dimuat)" };
+function kanbanReferenceCount(task: KanbanTask): number {
+  return task._count?.references ?? 0;
 }
 
 function priorityOrder(p: string): number {
@@ -216,7 +193,7 @@ function BoardTaskDragPreview({
       ? (task.project?.name?.trim() || task.project?.code)
       : null;
   const depCount = kanbanActiveDepCount(task);
-  const parentRef = kanbanParentRefLine(task);
+  const refCount = kanbanReferenceCount(task);
   return (
     <div
       className={cn(
@@ -245,23 +222,24 @@ function BoardTaskDragPreview({
         </span>
       </div>
       <p className="line-clamp-2 font-medium text-zinc-900">{task.title}</p>
-      {depCount > 0 || parentRef ? (
+      {depCount > 0 || refCount > 0 ? (
         <div className="mt-2 space-y-1 rounded-md border border-zinc-100 bg-zinc-50/50 px-2 py-1.5 text-[10px] leading-snug">
+          {refCount > 0 ? (
+            <p
+              className="flex items-start gap-1 font-medium text-sky-800/95"
+              title={`${refCount} referensi task`}
+            >
+              <FileText className="size-3 shrink-0 opacity-90" aria-hidden />
+              <span>{refCount} referensi</span>
+            </p>
+          ) : null}
           {depCount > 0 ? (
             <p
               className="flex items-start gap-1 font-medium text-amber-800/95"
               title="Task ini punya dependensi yang memblokir progres sampai task tersebut selesai."
             >
               <Link2 className="size-3 shrink-0 opacity-90" aria-hidden />
-              <span>
-                {depCount} dependensi
-              </span>
-            </p>
-          ) : null}
-          {parentRef ? (
-            <p className="flex items-start gap-1 text-zinc-600" title={parentRef.title}>
-              <CornerDownRight className="size-3 shrink-0 opacity-90" aria-hidden />
-              <span className="line-clamp-2">Referensi: {parentRef.short}</span>
+              <span>{depCount} dependensi</span>
             </p>
           ) : null}
         </div>
@@ -456,6 +434,7 @@ function BoardTaskCard({
 
   const checks = task._count?.checklistItems ?? 0;
   const comments = task._count?.comments ?? 0;
+  const refCount = kanbanReferenceCount(task);
   const assignees = task.assignees ?? [];
   const showAssignees = assignees.slice(0, 3);
   const extraA = Math.max(0, assignees.length - 3);
@@ -465,7 +444,6 @@ function BoardTaskCard({
       ? (task.project?.name?.trim() || task.project?.code)
       : null;
   const depCount = kanbanActiveDepCount(task);
-  const parentRef = kanbanParentRefLine(task);
   const linkKey = taskBoardLinkKey(task);
 
   return (
@@ -523,26 +501,24 @@ function BoardTaskCard({
       <p className="mb-2 line-clamp-3 text-sm font-medium leading-snug text-zinc-900">
         {task.title}
       </p>
-      {depCount > 0 || parentRef ? (
+      {depCount > 0 || refCount > 0 ? (
         <div className="mb-2 space-y-1 rounded-md border border-zinc-100 bg-zinc-50/50 px-2 py-1.5 text-[10px] leading-snug">
+          {refCount > 0 ? (
+            <p
+              className="flex items-start gap-1 font-medium text-sky-800/95"
+              title={`${refCount} referensi task`}
+            >
+              <FileText className="size-3 shrink-0 opacity-90" aria-hidden />
+              <span>{refCount} referensi</span>
+            </p>
+          ) : null}
           {depCount > 0 ? (
             <p
               className="flex items-start gap-1 font-medium text-amber-800/95"
               title="Task ini punya dependensi yang memblokir progres sampai task tersebut selesai."
             >
               <Link2 className="size-3 shrink-0 opacity-90" aria-hidden />
-              <span>
-                {depCount} dependensi
-              </span>
-            </p>
-          ) : null}
-          {parentRef ? (
-            <p
-              className="flex items-start gap-1 text-zinc-600"
-              title={parentRef.title}
-            >
-              <CornerDownRight className="size-3 shrink-0 opacity-90" aria-hidden />
-              <span className="line-clamp-2">Referensi: {parentRef.short}</span>
+              <span>{depCount} dependensi</span>
             </p>
           ) : null}
         </div>

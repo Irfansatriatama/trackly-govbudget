@@ -42,6 +42,7 @@ import {
   Link2,
   CopyPlus,
   History,
+  FileText,
 } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
@@ -101,6 +102,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { formatKanbanTaskPublicId } from "@/components/features/board/board-task-utils";
 
 export type TaskDetailPayload = {
   id: string;
@@ -151,6 +153,20 @@ export type TaskDetailPayload = {
     id: string;
     type: string;
     dependsOn: { id: string; title: string; status: string };
+  }[];
+  references?: {
+    id: string;
+    referenceId: string;
+    createdById: string;
+    createdAt: string;
+    reference: {
+      id: string;
+      taskNumber: number;
+      title: string;
+      status: string;
+      priority: string;
+      project: { id: string; name: string; code: string };
+    };
   }[];
   statusLogs?: {
     id: string;
@@ -447,7 +463,6 @@ export function TaskDetailSheet({
 
   const rowId = taskQ.data?.id ?? null;
   const commentTaskKey = rowId ?? taskId;
-
   useEffect(() => {
     if (!syncBoardDeepLink || !open || !taskQ.isSuccess || !taskQ.data) return;
     const loaded = taskQ.data;
@@ -999,6 +1014,7 @@ export function TaskDetailSheet({
     mutationFn: async (src: TaskDetailPayload) => {
       const assigneeIds = src.assignees?.map((a) => a.user.id) ?? [];
       const dependsOnIds = src.dependsOn?.map((d) => d.dependsOn.id) ?? [];
+      const referenceIds = (src.references ?? []).map((r) => r.reference.id);
 
       const payload: Record<string, unknown> = {
         projectId: src.projectId,
@@ -1013,13 +1029,11 @@ export function TaskDetailSheet({
         assigneeIds,
         tags: src.tags?.length ? [...src.tags] : undefined,
         ...(dependsOnIds.length ? { dependsOnIds } : {}),
+        ...(referenceIds.length ? { referenceIds } : {}),
         ...(src.clientUserId?.trim() ? { clientUserId: src.clientUserId } : {}),
         ...(src.pmReporterId?.trim() ? { pmReporterId: src.pmReporterId } : {}),
         ...(src.sprintId?.trim() ? { sprintId: src.sprintId } : {}),
         ...(src.epicId?.trim() ? { epicId: src.epicId } : {}),
-        ...(src.parentTaskId?.trim()
-          ? { parentTaskId: src.parentTaskId }
-          : {}),
       };
 
       const res = await api.post<{ id: string }>("/api/tasks", payload);
@@ -2444,10 +2458,43 @@ export function TaskDetailSheet({
                 </div>
               ) : null}
 
+                {/* Referensi task (informatif; dikelola di form add/edit) */}
+                {(t.references ?? []).length > 0 && (
+                  <div className="py-4">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">
+                      Referensi task
+                    </p>
+                    <div className="space-y-1.5">
+                      {(t.references ?? []).map((ref) => {
+                        const rt = ref.reference;
+                        const pub = formatKanbanTaskPublicId({
+                          id: rt.id,
+                          taskNumber: rt.taskNumber,
+                          project: rt.project,
+                        });
+                        return (
+                          <div
+                            key={ref.id}
+                            className="flex items-start gap-2 rounded-lg bg-sky-50/80 px-2.5 py-2 text-xs text-sky-900"
+                          >
+                            <FileText className="size-3.5 shrink-0 opacity-90" aria-hidden />
+                            <div className="min-w-0">
+                              <span className="font-mono text-[10px] text-sky-700/90">
+                                {pub}
+                              </span>
+                              <p className="truncate font-medium">{rt.title}</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Dependencies */}
                 {t.dependsOn.length > 0 && (
                   <div className="py-4">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Dependensi</p>
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-zinc-400">Dependensi task</p>
                     <div className="space-y-1.5">
                       {t.dependsOn.map((d) => {
                         const done = ["completed", "done"].includes(d.dependsOn.status);

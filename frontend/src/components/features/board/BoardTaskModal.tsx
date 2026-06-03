@@ -118,6 +118,7 @@ type TaskEditPayload = {
   clientUser?: { id: string; name: string } | null;
   assignees: { user: { id: string; name: string; image?: string | null } }[];
   dependsOn: { dependsOn: { id: string } }[];
+  references?: { reference: { id: string; title: string; taskNumber: number; project?: { code: string } } }[];
 };
 
 type BaseProps = {
@@ -209,9 +210,10 @@ export function BoardTaskModal({
 
   const [depIds, setDepIds] = useState<string[]>([]);
   const [depOpen, setDepOpen] = useState(false);
+  const [refIds, setRefIds] = useState<string[]>([]);
+  const [refOpen, setRefOpen] = useState(false);
+  const [refSearch, setRefSearch] = useState("");
   const [depSearch, setDepSearch] = useState("");
-  const [parentRefOpen, setParentRefOpen] = useState(false);
-  const [parentRefSearch, setParentRefSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [pendingLinks, setPendingLinks] = useState<{ url: string; name: string }[]>(
     [],
@@ -380,24 +382,28 @@ export function BoardTaskModal({
     return allTasks.filter((t) => getTaskLabel(t).toLowerCase().includes(q));
   }, [allTasks, depSearch]);
 
-  const filteredParentRefTasks = useMemo(() => {
-    const q = parentRefSearch.toLowerCase().trim();
+  const filteredRefTasks = useMemo(() => {
+    const q = refSearch.toLowerCase();
     if (!q) return allTasks;
     return allTasks.filter((t) => getTaskLabel(t).toLowerCase().includes(q));
-  }, [allTasks, parentRefSearch]);
+  }, [allTasks, refSearch]);
 
   const depTriggerLabel = useMemo(() => {
     if (depIds.length === 0) return "Pilih task dependensi…";
     return `${depIds.length} task dipilih`;
   }, [depIds]);
 
+  const refTriggerLabel = useMemo(() => {
+    if (refIds.length === 0) return "Pilih referensi task…";
+    return `${refIds.length} task dipilih`;
+  }, [refIds]);
+
   function toggleDep(id: string) {
     setDepIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
-  function toggleParentRef(id: string) {
-    const cur = (form.getValues("parentTaskId") ?? "").trim();
-    form.setValue("parentTaskId", cur === id ? "" : id, { shouldDirty: true });
+  function toggleRef(id: string) {
+    setRefIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   const boardTaskDraftKey =
@@ -411,14 +417,6 @@ export function BoardTaskModal({
 
   const wf = form.watch();
 
-  const parentRefTriggerLabel = useMemo(() => {
-    const pid = (wf.parentTaskId ?? "").trim();
-    if (!pid) return "Pilih referensi task…";
-    const t = allTasks.find((x) => x.id === pid);
-    if (t) return getTaskLabel(t);
-    return "Referensi task (tidak di daftar)";
-  }, [wf.parentTaskId, allTasks]);
-
   useEffect(() => {
     if (!open) return;
     if (mode !== "create") return;
@@ -431,6 +429,7 @@ export function BoardTaskModal({
         extras?: {
           assigneeIds?: string[];
           depIds?: string[];
+          refIds?: string[];
           pendingLinks?: { url: string; name: string }[];
         };
       };
@@ -438,8 +437,8 @@ export function BoardTaskModal({
       setAssigneeOpen(false);
       setDepSearch("");
       setDepOpen(false);
-      setParentRefSearch("");
-      setParentRefOpen(false);
+      setRefSearch("");
+      setRefOpen(false);
       setPendingFiles([]);
       setPendingLinks(
         Array.isArray(p.extras?.pendingLinks) ? p.extras!.pendingLinks! : [],
@@ -465,6 +464,7 @@ export function BoardTaskModal({
       } else {
         setAssigneeIds([]);
         setDepIds([]);
+        setRefIds([]);
         form.reset({
           title: "",
           description: "",
@@ -482,16 +482,18 @@ export function BoardTaskModal({
       }
       setAssigneeIds(Array.isArray(p.extras?.assigneeIds) ? p.extras!.assigneeIds! : []);
       setDepIds(Array.isArray(p.extras?.depIds) ? p.extras!.depIds! : []);
+      setRefIds(Array.isArray(p.extras?.refIds) ? p.extras!.refIds! : []);
       return;
     }
     setAssigneeIds([]);
     setAssigneeSearch("");
     setAssigneeOpen(false);
     setDepIds([]);
+    setRefIds([]);
     setDepSearch("");
     setDepOpen(false);
-    setParentRefSearch("");
-    setParentRefOpen(false);
+    setRefSearch("");
+    setRefOpen(false);
     setPendingFiles([]);
     setPendingLinks([]);
     setLinkUrlDraft("");
@@ -521,6 +523,7 @@ export function BoardTaskModal({
         extras?: {
           assigneeIds?: string[];
           depIds?: string[];
+          refIds?: string[];
           pendingLinks?: { url: string; name: string }[];
         };
       };
@@ -551,6 +554,11 @@ export function BoardTaskModal({
             ? p.extras!.depIds!
             : t.dependsOn.map((d) => d.dependsOn.id),
         );
+        setRefIds(
+          Array.isArray(p.extras?.refIds)
+            ? p.extras!.refIds!
+            : (t.references ?? []).map((r) => r.reference.id),
+        );
         setPendingLinks(
           Array.isArray(p.extras?.pendingLinks) ? p.extras!.pendingLinks! : [],
         );
@@ -565,6 +573,7 @@ export function BoardTaskModal({
     setLinkNameDraft("");
     setAssigneeIds(t.assignees.map((a) => a.user.id));
     setDepIds(t.dependsOn.map((d) => d.dependsOn.id));
+    setRefIds((t.references ?? []).map((r) => r.reference.id));
     form.reset({
       title: t.title,
       description: t.description ?? "",
@@ -592,8 +601,8 @@ export function BoardTaskModal({
         !!(values.tagsInput ?? "").trim() ||
         assigneeIds.length > 0 ||
         depIds.length > 0 ||
+        refIds.length > 0 ||
         !!(values.sprintId ?? "").trim() ||
-        !!(values.parentTaskId ?? "").trim() ||
         !!(values.pmReporterId ?? "").trim() ||
         !!(values.clientUserId ?? "").trim() ||
         !!(values.startDate ?? "").trim() ||
@@ -603,10 +612,10 @@ export function BoardTaskModal({
       if (!hasContent) return undefined;
       return {
         values: form.getValues(),
-        extras: { assigneeIds, depIds, pendingLinks },
+        extras: { assigneeIds, depIds, refIds, pendingLinks },
       };
     },
-    [wf, assigneeIds, depIds, pendingFiles, pendingLinks],
+    [wf, assigneeIds, depIds, refIds, pendingFiles, pendingLinks],
   );
 
   useEffect(() => {
@@ -694,7 +703,7 @@ export function BoardTaskModal({
           assigneeIds: assigneeIds.length ? assigneeIds : undefined,
           tags: tags.length ? tags : undefined,
           dependsOnIds: depIds.length ? depIds : undefined,
-          parentTaskId: values.parentTaskId?.trim() || undefined,
+          referenceIds: refIds.length ? refIds : undefined,
           pmReporterId: values.pmReporterId?.trim() || undefined,
           clientUserId: values.clientUserId?.trim() || undefined,
         });
@@ -713,7 +722,7 @@ export function BoardTaskModal({
           assigneeIds,
           tags,
           dependsOnIds: depIds,
-          parentTaskId: values.parentTaskId?.trim() || undefined,
+          referenceIds: refIds,
           pmReporterId: values.pmReporterId?.trim() || undefined,
           clientUserId: values.clientUserId?.trim() || undefined,
         });
@@ -1107,10 +1116,10 @@ export function BoardTaskModal({
                   ) : null}
                 </div>
 
-                {/* Reference Task */}
+                {/* Referensi task */}
                 <div className="space-y-2">
-                  <Label>Referensi Task (Turunan dari)</Label>
-                  <Popover open={parentRefOpen} onOpenChange={setParentRefOpen}>
+                  <Label>Referensi task</Label>
+                  <Popover open={refOpen} onOpenChange={setRefOpen}>
                     <PopoverTrigger
                       type="button"
                       render={
@@ -1121,28 +1130,28 @@ export function BoardTaskModal({
                         />
                       }
                     >
-                      <span className="truncate text-left">{parentRefTriggerLabel}</span>
+                      <span className="truncate text-left">{refTriggerLabel}</span>
                       <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
                     </PopoverTrigger>
                     <PopoverContent align="start" className="w-80 p-2">
                       <Input
                         placeholder="Cari task…"
-                        value={parentRefSearch}
-                        onChange={(e) => setParentRefSearch(e.target.value)}
+                        value={refSearch}
+                        onChange={(e) => setRefSearch(e.target.value)}
                         className="mb-2 h-8"
                       />
                       <div className="max-h-52 overflow-y-auto">
-                        {filteredParentRefTasks.length === 0 ? (
+                        {filteredRefTasks.length === 0 ? (
                           <p className="py-2 text-center text-xs text-zinc-500">Tidak ada task</p>
                         ) : (
-                          filteredParentRefTasks.map((t) => (
+                          filteredRefTasks.map((t) => (
                             <label
                               key={t.id}
                               className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-50"
                             >
                               <Checkbox
-                                checked={(wf.parentTaskId ?? "") === t.id}
-                                onCheckedChange={() => toggleParentRef(t.id)}
+                                checked={refIds.includes(t.id)}
+                                onCheckedChange={() => toggleRef(t.id)}
                               />
                               <span className="text-sm">{getTaskLabel(t)}</span>
                             </label>
@@ -1151,11 +1160,14 @@ export function BoardTaskModal({
                       </div>
                     </PopoverContent>
                   </Popover>
+                  <p className="text-xs text-zinc-500">
+                    Acuan informatif; tidak memblokir progres
+                  </p>
                 </div>
 
-                {/* Dependencies */}
+                {/* Dependensi task */}
                 <div className="space-y-2">
-                  <Label>Dependensi</Label>
+                  <Label>Dependensi task</Label>
                   <Popover open={depOpen} onOpenChange={setDepOpen}>
                     <PopoverTrigger
                       type="button"

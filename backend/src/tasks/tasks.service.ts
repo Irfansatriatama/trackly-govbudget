@@ -21,6 +21,8 @@ import {
 } from '../common/services/notification.service';
 import {
   assertProjectAccess,
+  isAdminRole,
+  isPmRole,
   resolveEffectiveRole,
 } from '../lib/project-access';
 import { taskWhereDeveloperGanttInvolved } from '../lib/task-developer-scope';
@@ -41,6 +43,7 @@ import {
 } from './dto/checklist.dto';
 import { LogTimeDto } from './dto/log-time.dto';
 import { CreateDependencyDto } from './dto/dependency.dto';
+import { CreateTaskReferenceDto } from './dto/reference.dto';
 import { PatchTaskAttachmentDto } from './dto/attachment.dto';
 import {
   isParkingLotKanbanColumn,
@@ -98,14 +101,17 @@ const taskListSelect = {
   clientUserId: true,
   pmReporterId: true,
   project: { select: { id: true, code: true, name: true } },
-  /** Parent / sprint yang sudah soft-delete tidak ikut di relasi (export & list konsisten). */
-  parentTask: {
-    where: { deletedAt: null },
+  references: {
+    where: { reference: { deletedAt: null } },
+    orderBy: { createdAt: 'asc' as const },
     select: {
-      id: true,
-      taskNumber: true,
-      title: true,
-      project: { select: { code: true } },
+      reference: {
+        select: {
+          taskNumber: true,
+          title: true,
+          project: { select: { code: true } },
+        },
+      },
     },
   },
   assignees: {
@@ -119,6 +125,7 @@ const taskListSelect = {
     select: {
       comments: { where: { deletedAt: null } },
       checklistItems: { where: { deletedAt: null } },
+      references: true,
     },
   },
   dependsOn: {
@@ -127,6 +134,23 @@ const taskListSelect = {
       dependsOn: { deletedAt: null },
     },
     select: { dependsOnId: true },
+  },
+} as const;
+
+const taskReferenceDetailSelect = {
+  id: true,
+  referenceId: true,
+  createdById: true,
+  createdAt: true,
+  reference: {
+    select: {
+      id: true,
+      taskNumber: true,
+      title: true,
+      status: true,
+      priority: true,
+      project: { select: { id: true, name: true, code: true } },
+    },
   },
 } as const;
 
@@ -348,6 +372,7 @@ export class TasksService {
       'tags',
       'assigneeIds',
       'dependsOnIds',
+      'referenceIds',
       'clientUserId',
       'pmReporterId',
     ] as const;
@@ -450,6 +475,82 @@ export class TasksService {
           },
         });
       }
+    }
+  }
+
+  /**
+   * Ubah id / shareToken menjadi id task acuan; user harus punya akses proyek task acuan.
+   */
+  private async resolveReferenceLookupKeys(
+    session: { id: string; role: string },
+    lookupKeys: string[],
+  ): Promise<string[]> {
+    const uniqueInputs = [...new Set(lookupKeys)];
+    const out: string[] = [];
+    for (const key of uniqueInputs) {
+      const row = await this.prisma.task.findFirst({
+        where: {
+          deletedAt: null,
+          OR: [{ id: key }, { shareToken: key }],
+        },
+        select: { id: true, projectId: true },
+      });
+      if (!row) {
+        throw new BadRequestException(
+          'Referensi tidak valid atau task terkait telah dihapus',
+        );
+      }
+      await assertProjectAccess(
+        this.prisma,
+        session.id,
+        session.role,
+        row.projectId,
+      );
+      out.push(row.id);
+    }
+    return [...new Set(out)];
+  }
+
+  /** Ganti seluruh referensi informatif task (hard delete yang dihapus, buat yang baru). */
+  private async replaceTaskReferences(
+    tx: Prisma.TransactionClient,
+    params: {
+      taskId: string;
+      referenceTaskIds: string[];
+      createdById: string;
+    },
+  ) {
+    const { taskId, referenceTaskIds, createdById } = params;
+    const unique = [...new Set(referenceTaskIds)];
+    if (unique.includes(taskId)) {
+      throw new BadRequestException(
+        'Task tidak dapat mereferensikan diri sendiri',
+      );
+    }
+    if (unique.length > 0) {
+      const n = await tx.task.count({
+        where: { id: { in: unique }, deletedAt: null },
+      });
+      if (n !== unique.length) {
+        throw new BadRequestException(
+          'Referensi tidak valid atau task terkait telah dihapus',
+        );
+      }
+      await tx.taskReference.deleteMany({
+        where: { taskId, referenceId: { notIn: unique } },
+      });
+      for (const referenceId of unique) {
+        const ex = await tx.taskReference.findUnique({
+          where: { taskId_referenceId: { taskId, referenceId } },
+        });
+        if (!ex) {
+          await tx.taskReference.create({
+            data: { taskId, referenceId, createdById },
+          });
+        }
+      }
+    } else {
+      await tx.taskReference.deleteMany({ where: { taskId } });
     }
   }
 
@@ -1246,6 +1347,17 @@ export class TasksService {
           dependsOnTaskIds,
         });
       }
+      if (dto.referenceIds?.length) {
+        const referenceTaskIds = await this.resolveReferenceLookupKeys(
+          session,
+          dto.referenceIds,
+        );
+        await this.replaceTaskReferences(tx, {
+          taskId: t.id,
+          referenceTaskIds,
+          createdById: session.id,
+        });
+      }
       await this.activityLog.log(tx, {
         projectId: t.projectId,
         entityType: 'task',
@@ -1375,6 +1487,11 @@ export class TasksService {
             },
           },
         },
+        references: {
+          where: { reference: { deletedAt: null } },
+          orderBy: { createdAt: 'asc' as const },
+          select: taskReferenceDetailSelect,
+        },
         statusLogs: {
           orderBy: { createdAt: 'desc' },
           select: {
@@ -1453,6 +1570,7 @@ export class TasksService {
           where: { deletedAt: null, dependsOn: { deletedAt: null } },
           select: { dependsOnId: true },
         },
+        references: { select: { referenceId: true } },
       },
     });
     if (!existing) throw new NotFoundException();
@@ -1469,6 +1587,13 @@ export class TasksService {
       resolvedDependsOnTaskIds = await this.resolveDependsOnLookupKeysInProject(
         existing.projectId,
         dto.dependsOnIds,
+      );
+    }
+    let resolvedReferenceTaskIds: string[] | undefined;
+    if (dto.referenceIds !== undefined) {
+      resolvedReferenceTaskIds = await this.resolveReferenceLookupKeys(
+        session,
+        dto.referenceIds,
       );
     }
     const progressStatuses = ['in_progress', 'awaiting_approval', 'on_check', 'need_revision', 'completed'];
@@ -1530,6 +1655,13 @@ export class TasksService {
           taskId: internalTaskId,
           projectId: existing.projectId,
           dependsOnTaskIds: resolvedDependsOnTaskIds,
+        });
+      }
+      if (dto.referenceIds !== undefined && resolvedReferenceTaskIds) {
+        await this.replaceTaskReferences(tx, {
+          taskId: internalTaskId,
+          referenceTaskIds: resolvedReferenceTaskIds,
+          createdById: session.id,
         });
       }
       const t = await tx.task.update({
@@ -1680,6 +1812,16 @@ export class TasksService {
           changedFields.dependsOnIds = {
             before: beforeDepIds,
             after: afterDepIds,
+          };
+        }
+      }
+      if (dto.referenceIds !== undefined && resolvedReferenceTaskIds) {
+        const beforeRefIds = existing.references.map((r) => r.referenceId);
+        const afterRefIds = resolvedReferenceTaskIds;
+        if (sortedIds(beforeRefIds) !== sortedIds(afterRefIds)) {
+          changedFields.referenceIds = {
+            before: beforeRefIds,
+            after: afterRefIds,
           };
         }
       }
@@ -2956,6 +3098,130 @@ export class TasksService {
       where: { id: depId },
       data: { deletedAt: new Date() },
     });
+    return { ok: true };
+  }
+
+  async listReferences(taskId: string) {
+    return this.prisma.taskReference.findMany({
+      where: {
+        taskId,
+        reference: { deletedAt: null },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: taskReferenceDetailSelect,
+    });
+  }
+
+  async addReference(
+    session: { id: string; role: string },
+    taskLookup: string,
+    dto: CreateTaskReferenceDto,
+  ) {
+    const t = await this.resolveTaskForScopedRoutes(taskLookup);
+    if (!t) throw new NotFoundException();
+    const taskId = t.id;
+    const effectiveRole = await assertProjectAccess(
+      this.prisma,
+      session.id,
+      session.role,
+      t.projectId,
+    );
+    await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+
+    const refKey = dto.referenceId.trim();
+    if (!refKey) {
+      throw new BadRequestException('referenceId wajib diisi');
+    }
+
+    const refTask = await this.prisma.task.findFirst({
+      where: {
+        deletedAt: null,
+        OR: [{ id: refKey }, { shareToken: refKey }],
+      },
+      select: { id: true, projectId: true },
+    });
+    if (!refTask) {
+      throw new BadRequestException(
+        'Task referensi tidak valid atau telah dihapus',
+      );
+    }
+    const referenceInternalId = refTask.id;
+    if (referenceInternalId === taskId) {
+      throw new BadRequestException('Task tidak dapat mereferensikan diri sendiri');
+    }
+
+    await assertProjectAccess(
+      this.prisma,
+      session.id,
+      session.role,
+      refTask.projectId,
+    );
+
+    const dup = await this.prisma.taskReference.findUnique({
+      where: {
+        taskId_referenceId: { taskId, referenceId: referenceInternalId },
+      },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new BadRequestException('Referensi ini sudah ditambahkan');
+    }
+
+    return this.prisma.taskReference.create({
+      data: {
+        taskId,
+        referenceId: referenceInternalId,
+        createdById: session.id,
+      },
+      select: taskReferenceDetailSelect,
+    });
+  }
+
+  async removeReference(
+    session: { id: string; role: string },
+    taskLookup: string,
+    referenceIdParam: string,
+  ) {
+    const resolved = await this.resolveTaskForScopedRoutes(taskLookup);
+    if (!resolved) throw new NotFoundException();
+    const taskId = resolved.id;
+    const effectiveRole = await assertProjectAccess(
+      this.prisma,
+      session.id,
+      session.role,
+      resolved.projectId,
+    );
+    await this.assertCollaborativeTaskMutation(session, taskId, effectiveRole);
+
+    const refKey = referenceIdParam.trim();
+    const refTask = await this.prisma.task.findFirst({
+      where: {
+        deletedAt: null,
+        OR: [{ id: refKey }, { shareToken: refKey }],
+      },
+      select: { id: true },
+    });
+    if (!refTask) throw new NotFoundException();
+
+    const row = await this.prisma.taskReference.findUnique({
+      where: {
+        taskId_referenceId: { taskId, referenceId: refTask.id },
+      },
+      select: { id: true, createdById: true },
+    });
+    if (!row) throw new NotFoundException();
+
+    const canRemove =
+      row.createdById === session.id ||
+      isAdminRole(effectiveRole) ||
+      isPmRole(effectiveRole);
+    if (!canRemove) {
+      throw new ForbiddenException(
+        'Hanya pembuat referensi atau admin/PM yang dapat menghapus',
+      );
+    }
+
+    await this.prisma.taskReference.delete({ where: { id: row.id } });
     return { ok: true };
   }
 }

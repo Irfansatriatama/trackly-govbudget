@@ -197,6 +197,9 @@ type TaskDetail = {
   tags: string[];
   project?: { code: string };
   dependsOn: { dependsOn: { id: string; title: string; status?: string } }[];
+  references?: {
+    reference: { id: string; title: string; taskNumber: number; project?: { code: string } };
+  }[];
 };
 
 export type Props = {
@@ -255,8 +258,9 @@ export function TaskFormSheet({
   const [depIds, setDepIds] = useState<string[]>([]);
   const [depOpen, setDepOpen] = useState(false);
   const [depSearch, setDepSearch] = useState("");
-  const [parentRefOpen, setParentRefOpen] = useState(false);
-  const [parentRefSearch, setParentRefSearch] = useState("");
+  const [refIds, setRefIds] = useState<string[]>([]);
+  const [refOpen, setRefOpen] = useState(false);
+  const [refSearch, setRefSearch] = useState("");
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [pendingLinks, setPendingLinks] = useState<{ url: string; name: string }[]>(
     [],
@@ -310,16 +314,16 @@ export function TaskFormSheet({
     enabled: formReady,
   });
 
-  const parentRefPickQ = useTaskPickerInfinite({
-    projectId,
-    search: parentRefSearch,
-    enabled: formReady && parentRefOpen,
-  });
-
   const depPickQ = useTaskPickerInfinite({
     projectId,
     search: depSearch,
     enabled: formReady && depOpen,
+  });
+
+  const refPickQ = useTaskPickerInfinite({
+    projectId,
+    search: refSearch,
+    enabled: formReady && refOpen,
   });
 
   const { data: taskDetail, isFetching: taskLoading } = useQuery({
@@ -362,22 +366,6 @@ export function TaskFormSheet({
 
   const sprints = useMemo(() => sprintsQ.data ?? [], [sprintsQ.data]);
 
-  const parentRefPickerTasks = useMemo(() => {
-    const rows = (parentRefPickQ.data?.pages.flatMap((p) => p.data) ?? []).filter(
-      (t) => t.id !== taskId,
-    );
-    const pt = taskDetail?.parentTask;
-    if (pt?.id && !rows.some((r) => r.id === pt.id)) {
-      rows.unshift({
-        id: pt.id,
-        title: pt.title,
-        taskNumber: pt.taskNumber,
-        project: pt.project,
-      });
-    }
-    return rows;
-  }, [parentRefPickQ.data, taskId, taskDetail?.parentTask]);
-
   /** Termasuk dependensi terpilih yang belum termuat di halaman berikutnya. */
   const tasksForDepsPicker = useMemo(() => {
     const rows = (depPickQ.data?.pages.flatMap((p) => p.data) ?? []).filter(
@@ -399,6 +387,27 @@ export function TaskFormSheet({
     }
     return rows;
   }, [depPickQ.data, depIds, taskId, taskDetail?.dependsOn, taskDetail?.project]);
+
+  const tasksForRefsPicker = useMemo(() => {
+    const rows = (refPickQ.data?.pages.flatMap((p) => p.data) ?? []).filter(
+      (t) => t.id !== taskId,
+    );
+    const seen = new Set(rows.map((r) => r.id));
+    for (const refTaskId of refIds) {
+      if (seen.has(refTaskId)) continue;
+      seen.add(refTaskId);
+      const fromDetail = taskDetail?.references?.find(
+        (r) => r.reference.id === refTaskId,
+      );
+      rows.push({
+        id: refTaskId,
+        title: fromDetail?.reference.title ?? "Task referensi",
+        taskNumber: fromDetail?.reference.taskNumber ?? 0,
+        project: fromDetail?.reference.project ?? taskDetail?.project,
+      });
+    }
+    return rows;
+  }, [refPickQ.data, refIds, taskId, taskDetail?.references, taskDetail?.project]);
 
   function getTaskLabel(t: TaskPickRow) {
     if (t.taskNumber && t.project?.code)
@@ -487,6 +496,7 @@ export function TaskFormSheet({
   const applyEmptyCreateFromDefaults = useCallback(() => {
     setAssigneeIds([]);
     setDepIds([]);
+    setRefIds([]);
     setPendingFiles([]);
     setPendingLinks([]);
     setLinkUrlDraft("");
@@ -519,6 +529,7 @@ export function TaskFormSheet({
         extras?: {
           assigneeIds?: string[];
           depIds?: string[];
+          refIds?: string[];
           pendingLinks?: { url: string; name: string }[];
         };
       };
@@ -548,6 +559,7 @@ export function TaskFormSheet({
       } else applyEmptyCreateFromDefaults();
       setAssigneeIds(Array.isArray(p.extras?.assigneeIds) ? p.extras!.assigneeIds! : []);
       setDepIds(Array.isArray(p.extras?.depIds) ? p.extras!.depIds! : []);
+      setRefIds(Array.isArray(p.extras?.refIds) ? p.extras!.refIds! : []);
       return;
     }
     applyEmptyCreateFromDefaults();
@@ -563,6 +575,7 @@ export function TaskFormSheet({
         extras?: {
           assigneeIds?: string[];
           depIds?: string[];
+          refIds?: string[];
           pendingLinks?: { url: string; name: string }[];
         };
       };
@@ -592,6 +605,11 @@ export function TaskFormSheet({
             ? p.extras!.depIds!
             : taskDetail.dependsOn.map((d) => d.dependsOn.id),
         );
+        setRefIds(
+          Array.isArray(p.extras?.refIds)
+            ? p.extras!.refIds!
+            : (taskDetail.references ?? []).map((r) => r.reference.id),
+        );
         setPendingLinks(
           Array.isArray(p.extras?.pendingLinks) ? p.extras!.pendingLinks! : [],
         );
@@ -605,6 +623,7 @@ export function TaskFormSheet({
     setLinkNameDraft("");
     setAssigneeIds(taskDetail.assignees.map((a) => a.user.id));
     setDepIds(taskDetail.dependsOn.map((d) => d.dependsOn.id));
+    setRefIds((taskDetail.references ?? []).map((r) => r.reference.id));
     form.reset({
       title: taskDetail.title,
       description: taskDetail.description ?? "",
@@ -632,8 +651,8 @@ export function TaskFormSheet({
         !!(values.tagsInput ?? "").trim() ||
         assigneeIds.length > 0 ||
         depIds.length > 0 ||
+        refIds.length > 0 ||
         !!(values.sprintId ?? "").trim() ||
-        !!(values.parentTaskId ?? "").trim() ||
         !!(values.pmReporterId ?? "").trim() ||
         !!(values.clientUserId ?? "").trim() ||
         !!(values.startDate ?? "").trim() ||
@@ -643,10 +662,10 @@ export function TaskFormSheet({
       if (!hasContent) return undefined;
       return {
         values: form.getValues(),
-        extras: { assigneeIds, depIds, pendingLinks },
+        extras: { assigneeIds, depIds, refIds, pendingLinks },
       };
     },
-    [wf, assigneeIds, depIds, pendingFiles, pendingLinks],
+    [wf, assigneeIds, depIds, refIds, pendingFiles, pendingLinks],
   );
 
   function toggleAssignee(id: string) {
@@ -655,10 +674,8 @@ export function TaskFormSheet({
   function toggleDep(id: string) {
     setDepIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   }
-
-  function toggleParentRef(id: string) {
-    const cur = (form.getValues("parentTaskId") ?? "").trim();
-    form.setValue("parentTaskId", cur === id ? "" : id, { shouldDirty: true });
+  function toggleRef(id: string) {
+    setRefIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   }
 
   const assigneeTriggerLabel = useMemo(() => {
@@ -671,16 +688,10 @@ export function TaskFormSheet({
 
   const depTriggerLabel = useMemo(() => depIds.length ? `${depIds.length} task dipilih` : "Pilih dependensi…", [depIds]);
 
-  const parentRefTriggerLabel = useMemo(() => {
-    const pid = (wf.parentTaskId ?? "").trim();
-    if (!pid) return "Pilih referensi task…";
-    const t = parentRefPickerTasks.find((x) => x.id === pid);
-    if (t) return getTaskLabel(t);
-    if (taskDetail?.parentTask?.id === pid) {
-      return getTaskLabel(taskDetail.parentTask as TaskPickRow);
-    }
-    return "Referensi task (tidak di daftar)";
-  }, [wf.parentTaskId, parentRefPickerTasks, taskDetail?.parentTask]);
+  const refTriggerLabel = useMemo(
+    () => (refIds.length ? `${refIds.length} task dipilih` : "Pilih referensi task…"),
+    [refIds],
+  );
 
   async function onSubmit(values: Values) {
     if (submitLockRef.current) return;
@@ -695,11 +706,12 @@ export function TaskFormSheet({
         status: values.status || "backlog", priority: values.priority || "medium",
         type: values.type || "task",
         startDate: values.startDate || undefined, dueDate: values.dueDate || undefined,
-        sprintId: values.sprintId || undefined, parentTaskId: values.parentTaskId || undefined,
+        sprintId: values.sprintId || undefined,
         pmReporterId: values.pmReporterId || undefined, clientUserId: values.clientUserId || undefined,
         assigneeIds: assigneeIds.length ? assigneeIds : undefined,
         tags: tags.length ? tags : undefined,
         dependsOnIds: depIds.length ? depIds : undefined,
+        referenceIds: refIds.length ? refIds : undefined,
       };
 
       if (mode === "create") {
@@ -714,6 +726,7 @@ export function TaskFormSheet({
           // Always send assigneeIds (including []) so clearing all assignees is persisted.
           assigneeIds,
           dependsOnIds: depIds,
+          referenceIds: refIds,
         });
         savedTaskId = taskId;
         toast.success("Tugas berhasil diperbarui");
@@ -1102,37 +1115,51 @@ export function TaskFormSheet({
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1">
-                      <Label className="text-xs font-medium text-zinc-500">Referensi Task</Label>
-                      <FieldTooltip text="Referensi Task adalah task induk. Task ini menjadi sub-task dari task tersebut. Bersifat informatif, tidak memblokir progres." />
+                      <Label className="text-xs font-medium text-zinc-500">Referensi task</Label>
+                      <FieldTooltip text="Task lain sebagai acuan informatif (mis. desain, requirement). Tidak memblokir progres." />
                     </div>
-                    <Popover open={parentRefOpen} onOpenChange={setParentRefOpen}>
+                    <Popover open={refOpen} onOpenChange={setRefOpen}>
                       <PopoverTrigger
                         type="button"
                         render={<Button type="button" variant="outline" className="h-9 w-full justify-between font-normal text-sm" />}
                       >
-                        <span className="truncate text-left text-zinc-600">{parentRefTriggerLabel}</span>
+                        <span className="truncate text-left text-zinc-600">{refTriggerLabel}</span>
                         <ChevronDownIcon className="ml-2 size-3.5 shrink-0 text-zinc-400" />
                       </PopoverTrigger>
                       <PopoverContent className="w-72 p-2" align="start">
                         <Input
                           placeholder="Cari task…"
-                          value={parentRefSearch}
-                          onChange={(e) => setParentRefSearch(e.target.value)}
+                          value={refSearch}
+                          onChange={(e) => setRefSearch(e.target.value)}
                           className="mb-2 h-8 text-xs"
                         />
                         <TaskPickerInfiniteList
-                          query={parentRefPickQ}
-                          tasks={parentRefPickerTasks}
+                          query={refPickQ}
+                          tasks={tasksForRefsPicker}
                           getLabel={getTaskLabel}
-                          isSelected={(id) => (wf.parentTaskId ?? "") === id}
-                          onToggle={toggleParentRef}
+                          isSelected={(id) => refIds.includes(id)}
+                          onToggle={toggleRef}
                         />
                       </PopoverContent>
                     </Popover>
+                    {refIds.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {refIds.map((id) => {
+                          const row = tasksForRefsPicker.find((x) => x.id === id);
+                          const label = row ? getTaskLabel(row) : id;
+                          return (
+                            <Badge key={id} variant="outline" className="max-w-[200px] gap-1 truncate text-xs text-sky-800">
+                              <span className="truncate">{label}</span>
+                              <button type="button" onClick={() => toggleRef(id)} className="shrink-0 opacity-50 hover:opacity-100"><X className="size-3" /></button>
+                            </Badge>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1">
-                      <Label className="text-xs font-medium text-zinc-500">Dependensi</Label>
+                      <Label className="text-xs font-medium text-zinc-500">Dependensi task</Label>
                       <FieldTooltip text="Task yang HARUS selesai sebelum task ini bisa maju ke In Progress. Memblokir progres secara otomatis." />
                     </div>
                     <Popover open={depOpen} onOpenChange={setDepOpen}>
@@ -1154,49 +1181,23 @@ export function TaskFormSheet({
                         />
                       </PopoverContent>
                     </Popover>
+                    {depIds.length > 0 ? (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {depIds.map((id) => {
+                          const t = tasksForDepsPicker.find((x) => x.id === id);
+                          const label = t ? getTaskLabel(t) : id;
+                          return (
+                            <Badge key={id} variant="outline" className="max-w-[200px] gap-1 truncate text-xs text-amber-700">
+                              <span className="truncate">{label}</span>
+                              <button type="button" onClick={() => toggleDep(id)} className="shrink-0 opacity-50 hover:opacity-100"><X className="size-3" /></button>
+                            </Badge>
+                          );
+                        })}
+                        <p className="w-full text-[11px] text-amber-600/80">⚠ Memblokir progres jika dependensi belum selesai</p>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-                {((wf.parentTaskId ?? "").trim()) && (
-                  <div className="flex flex-wrap items-center gap-1 pt-1">
-                    {(() => {
-                      const id = (wf.parentTaskId ?? "").trim();
-                      const t = parentRefPickerTasks.find((x) => x.id === id);
-                      const label = t
-                        ? getTaskLabel(t)
-                        : taskDetail?.parentTask?.id === id
-                          ? getTaskLabel(taskDetail.parentTask as TaskPickRow)
-                          : "Referensi task (tidak di daftar)";
-                      return (
-                        <Badge key={id} variant="secondary" className="max-w-[220px] gap-1 truncate text-xs">
-                          <span className="truncate">Induk: {label}</span>
-                          <button
-                            type="button"
-                            onClick={() => form.setValue("parentTaskId", "", { shouldDirty: true })}
-                            className="shrink-0 opacity-50 hover:opacity-100"
-                            aria-label="Hapus referensi task"
-                          >
-                            <X className="size-3" />
-                          </button>
-                        </Badge>
-                      );
-                    })()}
-                  </div>
-                )}
-                {depIds.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {depIds.map((id) => {
-                      const t = tasksForDepsPicker.find((x) => x.id === id);
-                      const label = t ? getTaskLabel(t) : id;
-                      return (
-                        <Badge key={id} variant="outline" className="max-w-[200px] gap-1 truncate text-xs text-amber-700">
-                          <span className="truncate">{label}</span>
-                          <button type="button" onClick={() => toggleDep(id)} className="shrink-0 opacity-50 hover:opacity-100"><X className="size-3" /></button>
-                        </Badge>
-                      );
-                    })}
-                    <p className="w-full text-[11px] text-amber-600/80">⚠ Memblokir progres jika dependensi belum selesai</p>
-                  </div>
-                )}
               </div>
 
               {/* Lampiran */}

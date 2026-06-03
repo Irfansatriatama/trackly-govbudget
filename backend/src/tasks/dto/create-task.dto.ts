@@ -74,6 +74,12 @@ export class CreateTaskDto {
   @IsString({ each: true })
   dependsOnIds?: string[];
 
+  /** Task acuan informatif (bukan dependensi blocking). */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  referenceIds?: string[];
+
   @IsOptional()
   @IsString()
   clientUserId?: string;
