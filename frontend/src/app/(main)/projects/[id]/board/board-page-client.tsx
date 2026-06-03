@@ -125,6 +125,12 @@ export function BoardPageClient() {
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
   const canTransferTasks = canRunFullTaskListOpsInProject(role);
 
+  /** Session/role dari client; di SSR kosong — defer UI bergantung role untuk hindari hydration mismatch. */
+  const [clientReady, setClientReady] = useState(false);
+  useEffect(() => {
+    setClientReady(true);
+  }, []);
+
   const [search, setSearch] = useState("");
   const [listSelected, setListSelected] = useState<Set<string>>(new Set());
   const [transferPickOpen, setTransferPickOpen] = useState(false);
@@ -617,7 +623,7 @@ export function BoardPageClient() {
               Swimlane
             </Button>
           ) : null}
-          {canCreateTask ? (
+          {clientReady && canCreateTask ? (
             <Button
               type="button"
               size="sm"
@@ -866,7 +872,7 @@ export function BoardPageClient() {
             Adjust filters or create a task. Parking-lot statuses (on hold,
             cancelled) appear in the lower section.
           </p>
-          {canCreateTask ? (
+          {clientReady && canCreateTask ? (
             <Button
               type="button"
               size="sm"

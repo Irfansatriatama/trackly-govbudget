@@ -2534,7 +2534,7 @@ export class TasksService {
   }
 
   async updateChecklistGroup(
-    session: { id: string; role: string },
+    session: { id: string; name: string; role: string },
     taskLookup: string,
     groupId: string,
     dto: UpdateChecklistGroupDto,
@@ -2544,7 +2544,11 @@ export class TasksService {
     const taskId = resolved.id;
     const row = await this.prisma.taskChecklistGroup.findFirst({
       where: { id: groupId, taskId, deletedAt: null },
-      select: { task: { select: { projectId: true } } },
+      select: {
+        title: true,
+        order: true,
+        task: { select: { projectId: true } },
+      },
     });
     if (!row) throw new NotFoundException();
     const effectiveRole = await assertProjectAccess(
@@ -2557,12 +2561,54 @@ export class TasksService {
     if (dto.title === undefined && dto.order === undefined) {
       throw new BadRequestException('Tidak ada field untuk diperbarui.');
     }
-    return this.prisma.taskChecklistGroup.update({
-      where: { id: groupId },
-      data: {
-        ...(dto.title !== undefined && { title: dto.title.trim() }),
-        ...(dto.order !== undefined && { order: dto.order }),
-      },
+
+    const nextTitle =
+      dto.title !== undefined ? dto.title.trim() : undefined;
+    if (nextTitle !== undefined && !nextTitle) {
+      throw new BadRequestException('Nama checklist tidak boleh kosong.');
+    }
+
+    const titleChanged =
+      nextTitle !== undefined && nextTitle !== row.title;
+    const orderChanged =
+      dto.order !== undefined && dto.order !== row.order;
+
+    if (!titleChanged && !orderChanged) {
+      return this.prisma.taskChecklistGroup.findFirst({
+        where: { id: groupId },
+      });
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.taskChecklistGroup.update({
+        where: { id: groupId },
+        data: {
+          ...(nextTitle !== undefined && { title: nextTitle }),
+          ...(dto.order !== undefined && { order: dto.order }),
+        },
+      });
+
+      if (titleChanged && nextTitle !== undefined) {
+        const changes: TaskUpdateActivityChanges = {
+          title: { before: row.title, after: nextTitle },
+        };
+        await this.activityLog.log(tx, {
+          projectId: row.task.projectId,
+          entityType: 'task',
+          entityId: taskId,
+          entityName: nextTitle,
+          action: 'checklist_renamed',
+          actor: this.actor(session),
+          changes: changes as unknown as Prisma.InputJsonValue,
+          metadata: {
+            checklistId: groupId,
+            oldName: row.title,
+            newName: nextTitle,
+          },
+        });
+      }
+
+      return updated;
     });
   }
 

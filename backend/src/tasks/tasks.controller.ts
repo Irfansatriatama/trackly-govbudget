@@ -382,7 +382,11 @@ export class TasksController {
     @Body() dto: UpdateChecklistGroupDto,
   ) {
     return this.tasks.updateChecklistGroup(
-      { id: session.user.id, role: session.user.role as string },
+      {
+        id: session.user.id,
+        name: session.user.name,
+        role: session.user.role as string,
+      },
       id,
       groupId,
       dto,

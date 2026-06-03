@@ -199,6 +199,7 @@ type ActivityLogRow = {
   actorName: string;
   entityName: string | null;
   changes: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
   createdAt: string;
 };
 
@@ -395,6 +396,23 @@ function describeActivity(log: ActivityLogRow): string {
   ) {
     return describeTaskCommentAudit(log);
   }
+  if (log.action === "checklist_renamed") {
+    const meta = log.metadata as
+      | { oldName?: string; newName?: string }
+      | undefined;
+    const ch = log.changes as Record<string, unknown> | undefined;
+    const titleChange = ch?.title;
+    const oldName =
+      meta?.oldName ??
+      (isBeforeAfter(titleChange) ? String(titleChange.before) : null);
+    const newName =
+      meta?.newName ??
+      (isBeforeAfter(titleChange) ? String(titleChange.after) : null);
+    if (oldName && newName) {
+      return `${log.actorName} mengubah nama checklist dari "${oldName}" menjadi "${newName}"`;
+    }
+    return `${log.actorName} mengubah nama checklist`;
+  }
   return `Diperbarui oleh ${log.actorName}`;
 }
 
@@ -431,6 +449,8 @@ export function TaskDetailSheet({
   const [commentPendingFiles, setCommentPendingFiles] = useState<File[]>([]);
   const [newItemByGroup, setNewItemByGroup] = useState<Record<string, string>>({});
   const [deleteChecklistGroupId, setDeleteChecklistGroupId] = useState<string | null>(null);
+  const [editingChecklistGroupId, setEditingChecklistGroupId] = useState<string | null>(null);
+  const [editingChecklistGroupTitle, setEditingChecklistGroupTitle] = useState("");
   const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
   const [editingChecklistText, setEditingChecklistText] = useState("");
   const [attBusy, setAttBusy] = useState(false);
@@ -524,6 +544,8 @@ export function TaskDetailSheet({
       setCommentPendingFiles([]);
       setNewItemByGroup({});
       setDeleteChecklistGroupId(null);
+      setEditingChecklistGroupId(null);
+      setEditingChecklistGroupTitle("");
       setEditingChecklistId(null);
       setEditingChecklistText("");
       setNewLinkUrl("");
@@ -672,11 +694,34 @@ export function TaskDetailSheet({
     },
     onSuccess: () => {
       setDeleteChecklistGroupId(null);
+      setEditingChecklistGroupId(null);
+      setEditingChecklistGroupTitle("");
       setEditingChecklistId(null);
       invalidateTask();
       toast.success("Checklist beserta isinya dihapus");
     },
     onError: () => toast.error("Gagal menghapus checklist"),
+  });
+
+  const updateChecklistGroupTitle = useMutation({
+    mutationFn: async ({
+      groupId,
+      title,
+    }: {
+      groupId: string;
+      title: string;
+    }) => {
+      if (!rowId) return;
+      await api.patch(`/api/tasks/${rowId}/checklist-groups/${groupId}`, {
+        title,
+      });
+    },
+    onSuccess: () => {
+      setEditingChecklistGroupId(null);
+      setEditingChecklistGroupTitle("");
+      invalidateTask();
+    },
+    onError: () => toast.error("Gagal mengubah nama checklist"),
   });
 
   const addCheck = useMutation({
@@ -731,6 +776,33 @@ export function TaskDetailSheet({
       setEditingChecklistText("");
     }
   }, [open]);
+
+  function startEditChecklistGroup(group: { id: string; title: string }) {
+    setEditingChecklistGroupId(group.id);
+    setEditingChecklistGroupTitle(group.title);
+  }
+
+  function cancelEditChecklistGroup() {
+    setEditingChecklistGroupId(null);
+    setEditingChecklistGroupTitle("");
+  }
+
+  function commitEditChecklistGroup(originalTitle: string) {
+    const trimmed = editingChecklistGroupTitle.trim();
+    if (!trimmed) {
+      cancelEditChecklistGroup();
+      return;
+    }
+    if (!rowId || !editingChecklistGroupId) return;
+    if (trimmed === originalTitle.trim()) {
+      cancelEditChecklistGroup();
+      return;
+    }
+    updateChecklistGroupTitle.mutate({
+      groupId: editingChecklistGroupId,
+      title: trimmed,
+    });
+  }
 
   function startEditChecklist(c: { id: string; text: string }) {
     setEditingChecklistId(c.id);
@@ -1580,7 +1652,49 @@ export function TaskDetailSheet({
                     {t.checklistGroups.map((group) => (
                       <div key={group.id} className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
                         <div className="flex items-center justify-between gap-2 border-b border-zinc-100 bg-zinc-50/80 px-3 py-2">
-                          <p className="min-w-0 truncate text-sm font-medium text-zinc-800">{group.title}</p>
+                          {editingChecklistGroupId === group.id ? (
+                            <Input
+                              value={editingChecklistGroupTitle}
+                              onChange={(e) =>
+                                setEditingChecklistGroupTitle(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  (e.target as HTMLInputElement).blur();
+                                }
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  cancelEditChecklistGroup();
+                                }
+                              }}
+                              onBlur={() => commitEditChecklistGroup(group.title)}
+                              onFocus={(e) => e.target.select()}
+                              disabled={updateChecklistGroupTitle.isPending}
+                              className="h-7 min-w-0 flex-1 text-sm font-medium"
+                              autoFocus
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className={cn(
+                                "group/title flex min-w-0 flex-1 items-center gap-1.5 text-left",
+                                canMutate &&
+                                  "cursor-pointer rounded px-1 -mx-1 hover:bg-zinc-100/80",
+                              )}
+                              disabled={!canMutate || updateChecklistGroupTitle.isPending}
+                              onClick={() => {
+                                if (canMutate) startEditChecklistGroup(group);
+                              }}
+                            >
+                              <span className="min-w-0 truncate text-sm font-medium text-zinc-800">
+                                {group.title}
+                              </span>
+                              {canMutate ? (
+                                <Pencil className="size-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover/title:opacity-100" />
+                              ) : null}
+                            </button>
+                          )}
                           {canMutate && (
                             <button
                               type="button"

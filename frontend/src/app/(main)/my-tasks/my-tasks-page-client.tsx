@@ -148,10 +148,10 @@ export function MyTasksPageClient() {
 
   const reminder = useReminderModal();
 
-  /** Deskripsi memakai role dari session; di SSR session kosong sehingga must defer untuk hindari hydration mismatch. */
-  const [subtitleReady, setSubtitleReady] = useState(false);
+  /** Session/role dari client; di SSR kosong — defer UI bergantung role untuk hindari hydration mismatch. */
+  const [clientReady, setClientReady] = useState(false);
   useEffect(() => {
-    setSubtitleReady(true);
+    setClientReady(true);
   }, []);
 
   const [searchInput, setSearchInput] = useState("");
@@ -918,7 +918,7 @@ export function MyTasksPageClient() {
           <div>
             <h2 className="text-lg font-semibold text-zinc-900">My tasks</h2>
             <div className="text-sm text-zinc-600">
-              {!subtitleReady ? (
+              {!clientReady ? (
                 <Skeleton className="mt-0.5 h-4 w-[min(100%,28rem)]" />
               ) : activeTab === "related" ? (
                 "Task yang Anda buat atau Anda jadi PM reporter-nya — pantau progress di semua status."
@@ -929,7 +929,7 @@ export function MyTasksPageClient() {
               )}
             </div>
           </div>
-          {canSeeRelatedTab ? (
+          {clientReady && canSeeRelatedTab ? (
             <Tabs
               value={activeTab}
               onValueChange={(v) => setActiveTab(v as MyTasksTab)}
