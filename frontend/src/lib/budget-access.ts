@@ -22,3 +22,15 @@ export function canAccessBudgetDashboard(role: string | undefined | null) {
 export function canManageBudgetTransactions(role: string | undefined | null) {
   return canAccessBudget(role) && (BUDGET_TRANSACTION_ROLES as readonly string[]).includes(role ?? "");
 }
+
+export function canEditBudgetTransaction(
+  status: string,
+  opts: { isAdmin: boolean },
+) {
+  if (opts.isAdmin) return true;
+  return status === "draft" || status === "rejected";
+}
+
+export function canSubmitBudgetTransaction(status: string) {
+  return status === "draft" || status === "rejected";
+}

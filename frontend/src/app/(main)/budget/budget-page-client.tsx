@@ -93,7 +93,9 @@ import {
 } from "@/lib/budget-constants";
 import type { BudgetMeMeta, BudgetTransactionRow } from "@/lib/budget-types";
 import {
+  canEditBudgetTransaction,
   canManageBudgetTransactions,
+  canSubmitBudgetTransaction,
   isBudgetAdmin,
 } from "@/lib/budget-access";
 import type { ListPageSize } from "@/lib/list-pagination";
@@ -312,6 +314,12 @@ export function BudgetPageClient() {
     setDetailOpen(true);
   };
 
+  const openEdit = async (id: string) => {
+    const res = await api.get<BudgetTransactionRow>(`/api/budget/transactions/${id}`);
+    setEditing(res.data);
+    setFormOpen(true);
+  };
+
   const filterCount = [
     statusFilter,
     categoryFilter,
@@ -511,21 +519,15 @@ export function BudgetPageClient() {
                                 <Eye className="mr-2 size-3.5" />
                                 Lihat detail
                               </DropdownMenuItem>
-                              {tx.status === "draft" ? (
+                              {canEditBudgetTransaction(tx.status, { isAdmin }) ? (
                                 <DropdownMenuItem
-                                  onClick={async () => {
-                                    const res = await api.get<BudgetTransactionRow>(
-                                      `/api/budget/transactions/${tx.id}`,
-                                    );
-                                    setEditing(res.data);
-                                    setFormOpen(true);
-                                  }}
+                                  onClick={() => void openEdit(tx.id)}
                                 >
                                   <Pencil className="mr-2 size-3.5" />
                                   Edit
                                 </DropdownMenuItem>
                               ) : null}
-                              {tx.status === "draft" ? (
+                              {canSubmitBudgetTransaction(tx.status) ? (
                                 <DropdownMenuItem
                                   onClick={() => submitMut.mutate(tx.id)}
                                   disabled={submitMut.isPending}
