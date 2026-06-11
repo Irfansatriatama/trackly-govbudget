@@ -387,18 +387,19 @@ export function MeetingsPageClient() {
   const [histStatus, setHistStatus] = useState<string>("__all");
   const [histType, setHistType] = useState<string>("__all");
   const [histProjectId, setHistProjectId] = useState<string>("__all");
-  const [histPage, setHistPage] = useState(1);
+  const [histDayPage, setHistDayPage] = useState(1);
   const [activeDayPage, setActiveDayPage] = useState(1);
   const [histFilterOpen, setHistFilterOpen] = useState(false);
 
   useEffect(() => {
-    setHistPage(1);
+    setHistDayPage(1);
   }, [
     deferredHistSearch,
     histTimeScope,
     histStatus,
     histType,
     histProjectId,
+    selectedDate,
   ]);
 
   useEffect(() => {
@@ -419,31 +420,24 @@ export function MeetingsPageClient() {
 
   const historyStatusCsv = historyMeetingStatusCsv(histStatus);
 
-  const historyListParams = useMemo(() => {
-    const params: Record<string, string | number> = {
+  const range = useMemo(() => {
+    if (calendarMode === "month") {
+      const start = startOfMonth(monthCursor);
+      const end = endOfMonth(monthCursor);
+      return { from: toYmd(start), to: toYmd(end) };
+    }
+    const anchor = weekAnchor;
+    const ws = startOfWeek(anchor, { weekStartsOn: 0 });
+    const we = endOfWeek(anchor, { weekStartsOn: 0 });
+    return { from: toYmd(ws), to: toYmd(we) };
+  }, [calendarMode, monthCursor, weekAnchor]);
+
+  const historyCalendarParams = useMemo(() => {
+    const params: Record<string, string> = {
+      from: range.from,
+      to: range.to,
       order: "desc",
       status: historyStatusCsv,
-      limit: MEETINGS_LIST_PAGE_SIZE,
-      offset: (histPage - 1) * MEETINGS_LIST_PAGE_SIZE,
-    };
-    if (deferredHistSearch) params.q = deferredHistSearch;
-    if (histType !== "__all") params.type = histType;
-    if (histProjectId !== "__all") params.projectId = histProjectId;
-    if (histTimeScope === "past") params.past = "true";
-    if (histTimeScope === "upcoming") params.upcoming = "true";
-    return params;
-  }, [
-    deferredHistSearch,
-    histPage,
-    histProjectId,
-    histTimeScope,
-    histType,
-    historyStatusCsv,
-  ]);
-
-  const historyCountParams = useMemo(() => {
-    const params: Record<string, string> = {
-      status: historyStatusCsv,
     };
     if (deferredHistSearch) params.q = deferredHistSearch;
     if (histType !== "__all") params.type = histType;
@@ -457,29 +451,20 @@ export function MeetingsPageClient() {
     histTimeScope,
     histType,
     historyStatusCsv,
+    range.from,
+    range.to,
   ]);
 
-  const meetingsHistQ = useQuery({
-    queryKey: ["meetings", "history", historyListParams],
+  const meetingsHistCalendarQ = useQuery({
+    queryKey: ["meetings", "history-calendar", historyCalendarParams],
     queryFn: async () => {
       const res = await api.get<MeetingListRow[]>("/api/meetings", {
-        params: historyListParams,
+        params: historyCalendarParams,
       });
       return res.data;
     },
     enabled: mainTab === "history",
     refetchInterval: 60_000,
-  });
-
-  const meetingsHistCountQ = useQuery({
-    queryKey: ["meetings", "history-count", historyCountParams],
-    queryFn: async () => {
-      const res = await api.get<{ total: number }>("/api/meetings/count", {
-        params: historyCountParams,
-      });
-      return res.data.total;
-    },
-    enabled: mainTab === "history",
   });
 
   const meetingHistTimeSelectItems = useMemo(
@@ -535,18 +520,6 @@ export function MeetingsPageClient() {
     setHistProjectId("__all");
   }
 
-  const range = useMemo(() => {
-    if (calendarMode === "month") {
-      const start = startOfMonth(monthCursor);
-      const end = endOfMonth(monthCursor);
-      return { from: toYmd(start), to: toYmd(end) };
-    }
-    const anchor = weekAnchor;
-    const ws = startOfWeek(anchor, { weekStartsOn: 0 });
-    const we = endOfWeek(anchor, { weekStartsOn: 0 });
-    return { from: toYmd(ws), to: toYmd(we) };
-  }, [calendarMode, monthCursor, weekAnchor]);
-
   const meetingsQ = useQuery({
     queryKey: ["meetings", "active", range.from, range.to],
     queryFn: async () => {
@@ -569,36 +542,67 @@ export function MeetingsPageClient() {
     return rows.filter((m) => isUserInvolvedInMeeting(m, userId));
   }, [isMeetingsAdmin, meetingsQ.data, userId]);
 
-  const visibleHistMeetings = useMemo(() => {
-    const rows = meetingsHistQ.data ?? [];
+  const visibleHistCalendarMeetings = useMemo(() => {
+    const rows = meetingsHistCalendarQ.data ?? [];
     if (isMeetingsAdmin) return rows;
     return rows.filter((m) => isUserInvolvedInMeeting(m, userId));
-  }, [isMeetingsAdmin, meetingsHistQ.data, userId]);
+  }, [isMeetingsAdmin, meetingsHistCalendarQ.data, userId]);
 
-  const byDate = useMemo(() => {
+  function groupMeetingsByDate(rows: MeetingListRow[]) {
     const map = new Map<string, MeetingListRow[]>();
-    for (const m of visibleMeetings) {
+    for (const m of rows) {
       const key = format(new Date(m.date), "yyyy-MM-dd");
       const list = map.get(key) ?? [];
       list.push(m);
       map.set(key, list);
     }
     return map;
-  }, [visibleMeetings]);
+  }
 
-  const dayMeetings = useMemo(() => {
-    const key = toYmd(selectedDate);
-    return (byDate.get(key) ?? []).slice().sort((a, b) => {
+  function sortDayMeetings(list: MeetingListRow[]) {
+    return list.slice().sort((a, b) => {
       const ta = a.startTime.localeCompare(b.startTime);
       if (ta !== 0) return ta;
       return a.title.localeCompare(b.title);
     });
+  }
+
+  const byDate = useMemo(
+    () => groupMeetingsByDate(visibleMeetings),
+    [visibleMeetings],
+  );
+
+  const histByDate = useMemo(
+    () => groupMeetingsByDate(visibleHistCalendarMeetings),
+    [visibleHistCalendarMeetings],
+  );
+
+  const calendarByDate = mainTab === "calendar" ? byDate : histByDate;
+
+  const dayMeetings = useMemo(() => {
+    const key = toYmd(selectedDate);
+    return sortDayMeetings(byDate.get(key) ?? []);
   }, [byDate, selectedDate]);
 
-  const paginatedDayMeetings = useMemo(() => {
-    const start = (activeDayPage - 1) * MEETINGS_LIST_PAGE_SIZE;
-    return dayMeetings.slice(start, start + MEETINGS_LIST_PAGE_SIZE);
-  }, [activeDayPage, dayMeetings]);
+  const histDayMeetings = useMemo(() => {
+    const key = toYmd(selectedDate);
+    return sortDayMeetings(histByDate.get(key) ?? []);
+  }, [histByDate, selectedDate]);
+
+  const currentDayMeetings =
+    mainTab === "calendar" ? dayMeetings : histDayMeetings;
+
+  const currentDayPage = mainTab === "calendar" ? activeDayPage : histDayPage;
+  const setCurrentDayPage =
+    mainTab === "calendar" ? setActiveDayPage : setHistDayPage;
+
+  const currentMeetingsQuery =
+    mainTab === "calendar" ? meetingsQ : meetingsHistCalendarQ;
+
+  const paginatedCurrentDayMeetings = useMemo(() => {
+    const start = (currentDayPage - 1) * MEETINGS_LIST_PAGE_SIZE;
+    return currentDayMeetings.slice(start, start + MEETINGS_LIST_PAGE_SIZE);
+  }, [currentDayMeetings, currentDayPage]);
 
   const deleteMut = useMutation({
     mutationFn: async (id: string) => {
@@ -651,8 +655,6 @@ export function MeetingsPageClient() {
   });
 
   const dowHeaders = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
-
-  const histTotal = meetingsHistCountQ.data ?? 0;
 
   return (
     <div className="meetings-page space-y-6">
@@ -721,46 +723,44 @@ export function MeetingsPageClient() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5"
+            role="group"
+            aria-label="Tampilan kalender"
+          >
+            <Button
+              type="button"
+              variant={calendarMode === "month" ? "default" : "ghost"}
+              size="sm"
+              className="h-8 rounded-md px-3 text-xs"
+              onClick={() => setCalendarMode("month")}
+            >
+              Bulan
+            </Button>
+            <Button
+              type="button"
+              variant={calendarMode === "week" ? "default" : "ghost"}
+              size="sm"
+              className="h-8 rounded-md px-3 text-xs"
+              onClick={() => {
+                setCalendarMode("week");
+                setWeekAnchor(selectedDate);
+              }}
+            >
+              Minggu
+            </Button>
+          </div>
           {mainTab === "calendar" ? (
-            <>
-              <div
-                className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5"
-                role="group"
-                aria-label="Tampilan kalender"
-              >
-                <Button
-                  type="button"
-                  variant={calendarMode === "month" ? "default" : "ghost"}
-                  size="sm"
-                  className="h-8 rounded-md px-3 text-xs"
-                  onClick={() => setCalendarMode("month")}
-                >
-                  Bulan
-                </Button>
-                <Button
-                  type="button"
-                  variant={calendarMode === "week" ? "default" : "ghost"}
-                  size="sm"
-                  className="h-8 rounded-md px-3 text-xs"
-                  onClick={() => {
-                    setCalendarMode("week");
-                    setWeekAnchor(selectedDate);
-                  }}
-                >
-                  Minggu
-                </Button>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => setMainTab("history")}
-              >
-                <History className="h-4 w-4 shrink-0" aria-hidden />
-                Riwayat
-              </Button>
-            </>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => setMainTab("history")}
+            >
+              <History className="h-4 w-4 shrink-0" aria-hidden />
+              Riwayat
+            </Button>
           ) : (
             <Button
               type="button"
@@ -787,7 +787,125 @@ export function MeetingsPageClient() {
         </div>
       </header>
 
-      {mainTab === "calendar" ? (
+      {mainTab === "history" ? (
+        <Dialog open={histFilterOpen} onOpenChange={setHistFilterOpen}>
+          <DialogContent
+            showCloseButton
+            className="max-h-[85vh] max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-md"
+          >
+            <DialogHeader>
+              <DialogTitle>Filter riwayat</DialogTitle>
+              <DialogDescription>
+                Sempitkan daftar menurut tanggal, status, jenis, atau proyek.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-1">
+              <div className="space-y-2">
+                <Label>Tanggal</Label>
+                <Select
+                  value={histTimeScope}
+                  onValueChange={(v) => {
+                    if (v === "all" || v === "past" || v === "upcoming") {
+                      setHistTimeScope(v);
+                    }
+                  }}
+                  items={meetingHistTimeSelectItems}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Rentang waktu" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {meetingHistTimeSelectItems.map((it) => (
+                      <SelectItem key={it.value} value={it.value}>
+                        {it.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Status</Label>
+                <Select
+                  value={histStatus}
+                  onValueChange={(v) => setHistStatus(v ?? "__all")}
+                  items={meetingHistStatusSelectItems}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {meetingHistStatusSelectItems.map((it) => (
+                      <SelectItem key={it.value} value={it.value}>
+                        {it.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Jenis</Label>
+                <Select
+                  value={histType}
+                  onValueChange={(v) => setHistType(v ?? "__all")}
+                  items={meetingHistTypeSelectItems}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Jenis" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {meetingHistTypeSelectItems.map((it) => (
+                      <SelectItem key={it.value} value={it.value}>
+                        {it.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Proyek</Label>
+                <Select
+                  value={histProjectId}
+                  onValueChange={(v) => setHistProjectId(v ?? "__all")}
+                  items={meetingHistProjectSelectItems}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Proyek" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {meetingHistProjectSelectItems.map((it) => (
+                      <SelectItem key={it.value} value={it.value}>
+                        {it.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter className="-mx-4 flex-row flex-wrap gap-2 sm:justify-between">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground"
+                disabled={histActiveFilterCount === 0}
+                onClick={() => {
+                  resetHistFilters();
+                }}
+              >
+                Reset filter
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setHistFilterOpen(false)}
+              >
+                Selesai
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
       <div className="grid gap-6 lg:grid-cols-[minmax(260px,280px)_1fr] lg:items-start">
         <aside className="lg:sticky lg:top-4">
           <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
@@ -835,7 +953,7 @@ export function MeetingsPageClient() {
                         );
                       }
                       const key = toYmd(cell);
-                      const has = (byDate.get(key)?.length ?? 0) > 0;
+                      const has = (calendarByDate.get(key)?.length ?? 0) > 0;
                       const sel = isSameDay(cell, selectedDate);
                       const today = isSameDay(cell, new Date());
                       return (
@@ -918,7 +1036,7 @@ export function MeetingsPageClient() {
                   <div className="grid grid-cols-7 gap-1">
                     {weekDays.map((d) => {
                       const key = toYmd(d);
-                      const count = byDate.get(key)?.length ?? 0;
+                      const count = calendarByDate.get(key)?.length ?? 0;
                       const sel = isSameDay(d, selectedDate);
                       const today = isSameDay(d, new Date());
                       return (
@@ -971,36 +1089,86 @@ export function MeetingsPageClient() {
         </aside>
 
         <section className="min-w-0 space-y-4">
+          {mainTab === "history" ? (
+            <div className="rounded-xl border border-zinc-200 bg-white px-4 py-3 shadow-sm">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor="meet-hist-search" className="sr-only">
+                    Cari riwayat meeting
+                  </Label>
+                  <Input
+                    id="meet-hist-search"
+                    placeholder="Cari judul atau deskripsi…"
+                    value={histSearch}
+                    onChange={(e) => setHistSearch(e.target.value)}
+                    autoComplete="off"
+                    className="h-10"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="shrink-0 gap-2 sm:h-10"
+                  aria-expanded={histFilterOpen}
+                  onClick={() => setHistFilterOpen(true)}
+                >
+                  <ListFilter
+                    className="h-4 w-4 shrink-0 text-zinc-600"
+                    aria-hidden
+                  />
+                  Filter
+                  {histActiveFilterCount > 0 ? (
+                    <span className="inline-flex min-w-[1.25rem] justify-center rounded-md bg-blue-600 px-1.5 text-[11px] font-semibold text-white tabular-nums">
+                      {histActiveFilterCount}
+                    </span>
+                  ) : null}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-col gap-1 border-b border-zinc-200 pb-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 className="text-lg font-semibold text-zinc-900">
                 {format(selectedDate, "EEEE, d MMMM yyyy")}
               </h2>
               <p className="text-sm text-zinc-500">
-                {dayMeetings.length} rapat pada tanggal ini
+                {currentDayMeetings.length} rapat pada tanggal ini
               </p>
             </div>
           </div>
 
-          {meetingsQ.isLoading ? (
+          {currentMeetingsQuery.isLoading ? (
             <p className="text-sm text-zinc-500">Memuat…</p>
-          ) : dayMeetings.length === 0 ? (
+          ) : currentMeetingsQuery.isError ? (
+            <div className="rounded-xl border border-dashed border-rose-200 bg-rose-50/40 px-6 py-10 text-center text-sm text-rose-900">
+              Gagal memuat meeting. Periksa koneksi atau coba lagi.
+            </div>
+          ) : currentDayMeetings.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 px-6 py-12 text-center">
               <p className="text-sm font-medium text-zinc-700">
-                Tidak ada meeting di hari ini
+                {mainTab === "calendar"
+                  ? "Tidak ada meeting di hari ini"
+                  : "Tidak ada riwayat meeting di tanggal ini"}
               </p>
               <p className="mt-1 text-xs text-zinc-500">
-                Pilih tanggal lain atau buat meeting baru.
+                {mainTab === "calendar"
+                  ? "Pilih tanggal lain atau buat meeting baru."
+                  : "Pilih tanggal lain di kalender atau ubah filter pencarian."}
               </p>
             </div>
           ) : (
             <div className="space-y-4">
               <ul className="space-y-3">
-                {paginatedDayMeetings.map((m) => (
+                {paginatedCurrentDayMeetings.map((m) => (
                   <MeetingCardRow
                     key={m.id}
                     m={m}
-                    canEditDelete={canEditDeleteActiveMeeting(m, userId, role)}
+                    canEditDelete={
+                      mainTab === "calendar"
+                        ? canEditDeleteActiveMeeting(m, userId, role)
+                        : canEditDeleteHistoryMeeting(role)
+                    }
                     openEdit={openEdit}
                     openParticipants={openParticipants}
                     setDeleteTarget={setDeleteTarget}
@@ -1008,236 +1176,15 @@ export function MeetingsPageClient() {
                 ))}
               </ul>
               <MeetingsFixedPagination
-                total={dayMeetings.length}
-                page={activeDayPage}
-                onPageChange={setActiveDayPage}
+                total={currentDayMeetings.length}
+                page={currentDayPage}
+                onPageChange={setCurrentDayPage}
+                disabled={currentMeetingsQuery.isFetching}
               />
             </div>
           )}
         </section>
       </div>
-      ) : (
-      <>
-      <Dialog open={histFilterOpen} onOpenChange={setHistFilterOpen}>
-        <DialogContent
-          showCloseButton
-          className="max-h-[85vh] max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-md"
-        >
-          <DialogHeader>
-            <DialogTitle>Filter riwayat</DialogTitle>
-            <DialogDescription>
-              Sempitkan daftar menurut tanggal, status, jenis, atau proyek.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-1">
-            <div className="space-y-2">
-              <Label>Tanggal</Label>
-              <Select
-                value={histTimeScope}
-                onValueChange={(v) => {
-                  if (v === "all" || v === "past" || v === "upcoming") {
-                    setHistTimeScope(v);
-                  }
-                }}
-                items={meetingHistTimeSelectItems}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Rentang waktu" />
-                </SelectTrigger>
-                <SelectContent>
-                  {meetingHistTimeSelectItems.map((it) => (
-                    <SelectItem key={it.value} value={it.value}>
-                      {it.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Status</Label>
-              <Select
-                value={histStatus}
-                onValueChange={(v) => setHistStatus(v ?? "__all")}
-                items={meetingHistStatusSelectItems}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  {meetingHistStatusSelectItems.map((it) => (
-                    <SelectItem key={it.value} value={it.value}>
-                      {it.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Jenis</Label>
-              <Select
-                value={histType}
-                onValueChange={(v) => setHistType(v ?? "__all")}
-                items={meetingHistTypeSelectItems}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Jenis" />
-                </SelectTrigger>
-                <SelectContent>
-                  {meetingHistTypeSelectItems.map((it) => (
-                    <SelectItem key={it.value} value={it.value}>
-                      {it.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Proyek</Label>
-              <Select
-                value={histProjectId}
-                onValueChange={(v) =>
-                  setHistProjectId(v ?? "__all")
-                }
-                items={meetingHistProjectSelectItems}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Proyek" />
-                </SelectTrigger>
-                <SelectContent>
-                  {meetingHistProjectSelectItems.map((it) => (
-                    <SelectItem key={it.value} value={it.value}>
-                      {it.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter className="-mx-4 flex-row flex-wrap gap-2 sm:justify-between">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground"
-              disabled={histActiveFilterCount === 0}
-              onClick={() => {
-                resetHistFilters();
-              }}
-            >
-              Reset filter
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setHistFilterOpen(false)}
-            >
-              Selesai
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <div className="space-y-6">
-          <div className="rounded-xl border border-zinc-200 bg-white px-4 py-3 shadow-sm">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <div className="min-w-0 flex-1">
-                <Label htmlFor="meet-hist-search" className="sr-only">
-                  Cari riwayat meeting
-                </Label>
-                <Input
-                  id="meet-hist-search"
-                  placeholder="Cari judul atau deskripsi…"
-                  value={histSearch}
-                  onChange={(e) => setHistSearch(e.target.value)}
-                  autoComplete="off"
-                  className="h-10"
-                />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                className="shrink-0 gap-2 sm:h-10"
-                aria-expanded={histFilterOpen}
-                onClick={() => setHistFilterOpen(true)}
-              >
-                <ListFilter className="h-4 w-4 shrink-0 text-zinc-600" aria-hidden />
-                Filter
-                {histActiveFilterCount > 0 ? (
-                  <span className="inline-flex min-w-[1.25rem] justify-center rounded-md bg-blue-600 px-1.5 text-[11px] font-semibold text-white tabular-nums">
-                    {histActiveFilterCount}
-                  </span>
-                ) : null}
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1 border-b border-zinc-200 pb-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-zinc-900">
-                Daftar riwayat
-              </h2>
-              <p className="text-sm text-zinc-500">
-                {meetingsHistCountQ.isLoading
-                  ? "Menghitung hasil filter…"
-                  : meetingsHistCountQ.isError
-                    ? "Tidak dapat memuat total hasil."
-                    : histTotal === 0
-                      ? "Tidak ada rapat untuk filter ini"
-                      : histTotal === 1
-                        ? "1 rapat sesuai filter"
-                        : `${histTotal} rapat sesuai filter`}
-                {meetingsHistQ.isSuccess && histTotal > MEETINGS_LIST_PAGE_SIZE ? (
-                  <span className="text-zinc-400">
-                    {" "}
-                    · halaman {histPage} dari{" "}
-                    {Math.max(1, Math.ceil(histTotal / MEETINGS_LIST_PAGE_SIZE))}
-                  </span>
-                ) : null}
-              </p>
-            </div>
-          </div>
-
-          {meetingsHistQ.isLoading ? (
-            <p className="text-sm text-zinc-500">Memuat…</p>
-          ) : meetingsHistQ.isError ? (
-            <div className="rounded-xl border border-dashed border-rose-200 bg-rose-50/40 px-6 py-10 text-center text-sm text-rose-900">
-              Gagal memuat riwayat meeting. Periksa koneksi atau coba lagi.
-            </div>
-          ) : (meetingsHistQ.data?.length ?? 0) === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 px-6 py-12 text-center">
-              <p className="text-sm font-medium text-zinc-700">
-                Tidak ada meeting yang cocok
-              </p>
-              <p className="mt-1 text-xs text-zinc-500">
-                Ubah kata kunci atau filter, atau lengkapi jadwal di kalender.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <ul className="list-none space-y-3">
-                {visibleHistMeetings.map((m) => (
-                  <MeetingCardRow
-                    key={m.id}
-                    m={m}
-                    canEditDelete={canEditDeleteHistoryMeeting(role)}
-                    openEdit={openEdit}
-                    openParticipants={openParticipants}
-                    setDeleteTarget={setDeleteTarget}
-                    showDateLine
-                  />
-                ))}
-              </ul>
-              <MeetingsFixedPagination
-                total={histTotal}
-                page={histPage}
-                onPageChange={setHistPage}
-                disabled={meetingsHistQ.isFetching}
-              />
-            </div>
-          )}
-      </div>
-      </>
-      )}
 
     </div>
   );
