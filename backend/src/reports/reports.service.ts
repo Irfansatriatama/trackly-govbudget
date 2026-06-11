@@ -1090,17 +1090,27 @@ export class ReportsService {
             ...workloadTaskWhere,
           },
         },
-        select: { userId: true },
+        select: {
+          userId: true,
+          task: { select: { status: true } },
+        },
       }),
     ]);
 
     const wlCount = new Map<string, number>();
+    const wlCompleted = new Map<string, number>();
+    const doneStatusSet = new Set<string>(DONE_STATUSES);
     for (const row of assigneeRows) {
       wlCount.set(row.userId, (wlCount.get(row.userId) ?? 0) + 1);
+      const status = (row.task.status ?? '').toLowerCase();
+      if (doneStatusSet.has(status)) {
+        wlCompleted.set(row.userId, (wlCompleted.get(row.userId) ?? 0) + 1);
+      }
     }
     const teamWorkloadRows = [...wlCount.entries()].map(([uid, n]) => ({
       userId: uid,
       n,
+      completed: wlCompleted.get(uid) ?? 0,
     }));
 
     const wlIds = teamWorkloadRows.map((r) => r.userId);
@@ -1118,6 +1128,7 @@ export class ReportsService {
         name: wlMap[r.userId]?.name ?? '—',
         image: wlMap[r.userId]?.image ?? null,
         taskCount: r.n,
+        completedCount: r.completed,
       }))
       .sort((a, b) => b.taskCount - a.taskCount)
       .slice(0, 12);

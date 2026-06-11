@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import { projectDisplayProgressPercent } from "@/lib/project-progress-display";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { UserProfileTrigger } from "@/components/features/users/UserProfileTrigger";
+import { useUserProfileModal } from "@/components/features/users/user-profile-context";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   ProgressOverviewCard,
@@ -93,6 +93,7 @@ export type DashboardExperienceData = {
     name: string;
     image: string | null;
     taskCount: number;
+    completedCount: number;
   }[];
   myTasks: {
     id: string;
@@ -213,6 +214,7 @@ export function DashboardExperience({
 
   const reminder = useReminderModal();
   const refetchReminders = reminder.refetch;
+  const { openUserProfile } = useUserProfileModal();
 
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [detailProjectId, setDetailProjectId] = useState<string | null>(null);
@@ -245,27 +247,14 @@ export function DashboardExperience({
     openTaskDetail(task.id, task.project.id);
   }
 
-  function renderWorkloadMemberTrigger(
+  function openWorkloadMember(
     member: DashboardExperienceData["teamWorkload"][number],
-    className: string,
-    children: ReactNode,
   ) {
     if (isAdminOrPm) {
-      return (
-        <button
-          type="button"
-          className={className}
-          onClick={() => setMemberTasksMember(member)}
-        >
-          {children}
-        </button>
-      );
+      setMemberTasksMember(member);
+    } else {
+      openUserProfile(member.userId);
     }
-    return (
-      <UserProfileTrigger userId={member.userId} className={className}>
-        {children}
-      </UserProfileTrigger>
-    );
   }
 
   function openEditFromDetail() {
@@ -343,11 +332,6 @@ export function DashboardExperience({
           sub: "Belum selesai atau dibatalkan",
         },
       ];
-
-  const maxLoad = Math.max(
-    1,
-    ...data.teamWorkload.map((w) => w.taskCount),
-  );
 
   const myTasksQ = useDashboardInfinite<DashboardMyTaskItem>({
     queryKey: ["dashboard", "my-tasks"],
@@ -707,47 +691,46 @@ export function DashboardExperience({
                 }}
               >
                 <ul className="divide-y divide-zinc-100">
-                  {data.teamWorkload.map((w) => (
-                    <li
-                      key={w.userId}
-                      className="flex items-center gap-3 px-4 py-3"
-                    >
-                      {renderWorkloadMemberTrigger(
-                        w,
-                        "shrink-0",
-                        <Avatar className="size-9">
-                          {w.image ? (
-                            <AvatarImage src={w.image} alt="" />
-                          ) : null}
-                          <AvatarFallback className="text-[10px]">
-                            {w.name.slice(0, 2).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>,
-                      )}
-                      <div className="min-w-0 flex-1">
-                        {renderWorkloadMemberTrigger(
-                          w,
-                          "block max-w-full rounded-sm",
-                          <p className="truncate text-sm font-medium text-zinc-900">
-                            {w.name}
-                          </p>,
-                        )}
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100">
-                            <div
-                              className="h-full rounded-full bg-sky-500"
-                              style={{
-                                width: `${(w.taskCount / maxLoad) * 100}%`,
-                              }}
-                            />
+                  {data.teamWorkload.map((w) => {
+                    const prog = projectDisplayProgressPercent({
+                      pipelineCompleted: w.completedCount,
+                      pipelineTotal: w.taskCount,
+                    });
+                    return (
+                      <li key={w.userId}>
+                        <button
+                          type="button"
+                          className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500"
+                          onClick={() => openWorkloadMember(w)}
+                        >
+                          <Avatar className="size-9 shrink-0">
+                            {w.image ? (
+                              <AvatarImage src={w.image} alt="" />
+                            ) : null}
+                            <AvatarFallback className="text-[10px]">
+                              {w.name.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-zinc-900">
+                              {w.name}
+                            </p>
+                            <div className="mt-1.5 flex items-center gap-2">
+                              <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                                <div
+                                  className="h-full rounded-full bg-sky-500 transition-all"
+                                  style={{ width: `${prog}%` }}
+                                />
+                              </div>
+                              <span className="shrink-0 text-xs font-semibold tabular-nums text-zinc-600">
+                                {w.completedCount}/{w.taskCount}
+                              </span>
+                            </div>
                           </div>
-                          <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-zinc-700">
-                            {w.taskCount}
-                          </span>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
