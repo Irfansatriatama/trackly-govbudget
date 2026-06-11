@@ -529,8 +529,18 @@ export class ReportsService {
     );
     const skip = dashboardSkipForPage(page);
 
+    /** Hanya task aktif (backlog → need revision); exclude completed, on hold, cancelled. */
     let base: Prisma.TaskWhereInput = {
-      AND: [{ projectId }, { deletedAt: null }],
+      AND: [
+        { projectId },
+        { deletedAt: null },
+        {
+          status: {
+            notIn: REMINDER_EXCLUDED_STATUSES,
+            mode: insensitiveMode,
+          },
+        },
+      ],
     };
     const r = role.toLowerCase();
     if (r === 'developer') {
@@ -1143,7 +1153,17 @@ export class ReportsService {
     const base = this.mergeDeveloperGanttDashboardScope(
       role,
       userId,
-      baseRaw,
+      {
+        AND: [
+          ...(Array.isArray(baseRaw.AND) ? baseRaw.AND : [baseRaw]),
+          {
+            status: {
+              notIn: REMINDER_EXCLUDED_STATUSES,
+              mode: insensitiveMode,
+            },
+          },
+        ],
+      },
     );
     const { blocked, projectIds: scopeProjectIds } = taskDashboardScopeParts(base);
     if (blocked) {

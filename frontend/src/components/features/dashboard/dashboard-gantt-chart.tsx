@@ -523,10 +523,6 @@ function DashboardGanttChartInner({
           Overdue
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block size-2.5 rounded-sm bg-green-500" />
-          Selesai
-        </span>
-        <span className="flex items-center gap-1.5">
           <span
             className="inline-block h-4 w-px rounded-full bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.65)]"
             aria-hidden
@@ -558,8 +554,8 @@ function DashboardGanttChartInner({
             {!isDeveloper && assigneeFilter !== "all"
               ? "Tidak ada tugas untuk assignee ini pada proyek terpilih."
               : isDeveloper
-                ? "Belum ada tugas relevan (yang di-assign atau Anda ikuti) dengan jadwal di proyek ini."
-                : "Belum ada tugas dengan jadwal di proyek ini."}
+                ? "Belum ada tugas aktif (yang di-assign atau Anda ikuti) dengan jadwal di proyek ini."
+                : "Belum ada tugas aktif dengan jadwal di proyek ini."}
           </p>
           {!isDeveloper && assigneeFilter !== "all" ? (
             <Button
