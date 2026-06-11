@@ -229,7 +229,7 @@ export function BudgetDashboardClient() {
       isPct: true,
     },
     {
-      label: "Pending approval",
+      label: "Awaiting approval",
       value: summary?.pendingApprovalCount ?? 0,
       icon: Clock,
       sub: "Menunggu persetujuan",

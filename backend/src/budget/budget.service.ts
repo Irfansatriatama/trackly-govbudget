@@ -58,7 +58,7 @@ const BUDGET_CATEGORY_LABELS: Record<string, string> = {
 
 const BUDGET_STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
-  pending_approval: 'Pending Approval',
+  pending_approval: 'Awaiting Approval',
   approved: 'Approved',
   rejected: 'Rejected',
 };

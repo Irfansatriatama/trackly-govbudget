@@ -13,7 +13,7 @@ export const BUDGET_CATEGORIES = [
 
 export const BUDGET_STATUSES = [
   { value: "draft", label: "Draft" },
-  { value: "pending_approval", label: "Pending Approval" },
+  { value: "pending_approval", label: "Awaiting Approval" },
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Rejected" },
 ] as const;
