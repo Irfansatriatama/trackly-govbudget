@@ -151,7 +151,7 @@ export function BudgetApprovalReminderModal({
           </ul>
         )}
 
-        <DialogFooter className="shrink-0 flex-col gap-3 border-t border-zinc-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <DialogFooter className="shrink-0 flex-col gap-3 border-t border-zinc-100 px-5 py-5 pb-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <span className="text-muted-foreground text-xs">Ingatkan lagi:</span>
             <Select
