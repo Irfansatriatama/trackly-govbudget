@@ -64,7 +64,7 @@ export function BudgetTransactionApprovalDialog({
   const [note, setNote] = useState("");
   const [budgetId, setBudgetId] = useState("");
 
-  const { data: allocationsData, isError: allocationsError } = useQuery({
+  const { data: allocationsData, isLoading: allocationsLoading, isError: allocationsError } = useQuery({
     queryKey: ["budget", "allocations", "approval-options"],
     queryFn: async () => {
       const res = await api.get<{
@@ -73,7 +73,7 @@ export function BudgetTransactionApprovalDialog({
       }>("/api/budget/allocations?activeOnly=true&page=1&take=100");
       return res.data;
     },
-    enabled: open,
+    staleTime: 0,
   });
 
   const allocations = allocationsData?.items ?? [];
@@ -173,11 +173,15 @@ export function BudgetTransactionApprovalDialog({
                   onValueChange={(v) => setBudgetId(v ?? "")}
                   items={allocationItems}
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Pilih pos alokasi" />
+                  <SelectTrigger disabled={allocationsLoading}>
+                    <SelectValue placeholder={allocationsLoading ? "Memuat…" : "Pilih pos alokasi"} />
                   </SelectTrigger>
                   <SelectContent>
-                    {allocationItems.length === 0 ? (
+                    {allocationsLoading ? (
+                      <SelectItem value="__loading__" disabled>
+                        Memuat alokasi…
+                      </SelectItem>
+                    ) : allocationItems.length === 0 ? (
                       <SelectItem value="__none__" disabled>
                         {allocationsError
                           ? "Gagal memuat alokasi — muat ulang halaman"
