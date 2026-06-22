@@ -33,14 +33,20 @@ function actor(session: UserSession<typeof auth>): SessionUser {
 export class BudgetController {
   constructor(private readonly budget: BudgetService) {}
 
+  @Get('available-approvers')
+  availableApprovers(@Session() session: UserSession<typeof auth>) {
+    return this.budget.getAvailableApprovers(actor(session));
+  }
+
   @Get('dashboard')
   dashboard(
     @Session() session: UserSession<typeof auth>,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('category') category?: string,
+    @Query('unitId') unitId?: string,
   ) {
-    return this.budget.dashboard(actor(session), { from, to, category });
+    return this.budget.dashboard(actor(session), { from, to, category, unitId });
   }
 
   @Get('meta/me')
