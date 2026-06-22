@@ -54,6 +54,11 @@ export class BudgetController {
     return this.budget.meMeta(actor(session));
   }
 
+  @Get('pending-approvals')
+  pendingApprovals(@Session() session: UserSession<typeof auth>) {
+    return this.budget.listPendingApprovals(actor(session));
+  }
+
   @Get('allocations')
   listAllocations(
     @Session() session: UserSession<typeof auth>,

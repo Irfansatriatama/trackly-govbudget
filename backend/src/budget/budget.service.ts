@@ -25,6 +25,11 @@ import {
 } from '../common/pdf-table-kit';
 import { NotificationService } from '../common/services/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  buildEffectiveUnitAccess,
+  findSameUnitUserIds,
+  getEffectiveUnitIds,
+} from '../users/user-units.util';
 
 type Actor = {
   id: string;
@@ -270,18 +275,23 @@ export class BudgetService {
       return { deletedAt: null };
     }
 
-    const myUnits = await this.prisma.userUnit.findMany({
-      where: { userId: actor.id },
-      select: { unitId: true },
-    });
-    const myUnitIds = myUnits.map((u) => u.unitId);
+    const myUnitIds = await getEffectiveUnitIds(this.prisma, actor.id);
 
-    const sameUnitUsers = await this.prisma.userUnit.findMany({
-      where: { unitId: { in: myUnitIds } },
-      select: { userId: true },
-      distinct: ['userId'],
-    });
-    const sameUnitUserIds = sameUnitUsers.map((u) => u.userId);
+    if (!myUnitIds.length) {
+      return {
+        deletedAt: null,
+        OR: [
+          { requesterId: actor.id },
+          {
+            transactionApprovers: {
+              some: { userId: actor.id },
+            },
+          },
+        ],
+      };
+    }
+
+    const sameUnitUserIds = await findSameUnitUserIds(this.prisma, myUnitIds);
 
     return {
       deletedAt: null,
@@ -338,38 +348,82 @@ export class BudgetService {
         canAccessAllocations: false,
         canExport: false,
         canApprove: false,
+        pendingApprovalCount: 0,
         showRequesterColumn: false,
-        unitAccess: [] as { unitId: string; unit: { id: string; name: string } }[],
+        unitAccess: [] as {
+          unitId: string;
+          unit: { id: string; name: string; code?: string | null };
+          isPrimary: boolean;
+        }[],
+        primaryUnitId: null as string | null,
       };
     }
     const isAdmin = this.isAdmin(actor.role);
-    const unitAccess = await this.prisma.userUnit.findMany({
-      where: { userId: actor.id },
-      select: {
-        unitId: true,
-        unit: { select: { id: true, name: true, code: true } },
-      },
-    });
+    const unitAccess = await buildEffectiveUnitAccess(this.prisma, actor.id);
+    const primaryUnitId =
+      unitAccess.find((u) => u.isPrimary)?.unitId ?? null;
+
+    const pendingApprovalCount =
+      await this.prisma.budgetTransactionApprover.count({
+        where: {
+          userId: actor.id,
+          decision: null,
+          transaction: {
+            deletedAt: null,
+            status: BudgetTransactionStatus.AWAITING_APPROVAL,
+          },
+        },
+      });
+    const isRegisteredApprover = await this.isRegisteredApprover(actor.id);
+
     return {
       isAdmin,
-      isApprover: false,
+      isApprover: isRegisteredApprover || pendingApprovalCount > 0,
       canAccessBudget: true,
       canAccessDashboard: true,
       canAccessAllocations: isAdmin,
       canExport: isAdmin,
-      canApprove: false,
+      canApprove: pendingApprovalCount > 0,
+      pendingApprovalCount,
       showRequesterColumn: isAdmin || unitAccess.length > 0,
       unitAccess,
+      primaryUnitId,
     };
+  }
+
+  async listPendingApprovals(actor: Actor) {
+    this.assertBudgetAccess(actor);
+    const rows = await this.prisma.budgetTransaction.findMany({
+      where: {
+        deletedAt: null,
+        status: BudgetTransactionStatus.AWAITING_APPROVAL,
+        transactionApprovers: {
+          some: { userId: actor.id, decision: null },
+        },
+      },
+      select: {
+        id: true,
+        title: true,
+        transactionNumber: true,
+        requesterName: true,
+        totalAmount: true,
+        transactionDate: true,
+        type: true,
+        status: true,
+        unit: { select: { id: true, name: true, code: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((tx) => ({
+      ...tx,
+      totalAmount: this.toNumber(tx.totalAmount),
+      canApprove: true,
+    }));
   }
 
   async getAvailableApprovers(actor: Actor) {
     this.assertBudgetAccess(actor);
-    const myUnits = await this.prisma.userUnit.findMany({
-      where: { userId: actor.id },
-      select: { unitId: true },
-    });
-    const myUnitIds = myUnits.map((u) => u.unitId);
+    const myUnitIds = await getEffectiveUnitIds(this.prisma, actor.id);
     if (!myUnitIds.length) return [];
 
     return this.prisma.user.findMany({
@@ -378,9 +432,10 @@ export class BudgetService {
         status: 'active',
         role: 'pm',
         id: { not: actor.id },
-        unitAccess: {
-          some: { unitId: { in: myUnitIds } },
-        },
+        OR: [
+          { primaryUnitId: { in: myUnitIds } },
+          { unitAccess: { some: { unitId: { in: myUnitIds } } } },
+        ],
       },
       select: { id: true, name: true, email: true, image: true },
       orderBy: { name: 'asc' },
@@ -391,6 +446,18 @@ export class BudgetService {
     this.assertBudgetAccess(actor);
     if (this.isAdmin(actor.role)) return;
     if (await this.isRegisteredApprover(actor.id)) return;
+    const pendingApprovalCount =
+      await this.prisma.budgetTransactionApprover.count({
+        where: {
+          userId: actor.id,
+          decision: null,
+          transaction: {
+            deletedAt: null,
+            status: BudgetTransactionStatus.AWAITING_APPROVAL,
+          },
+        },
+      });
+    if (pendingApprovalCount > 0) return;
     throw new ForbiddenException();
   }
 
@@ -1191,14 +1258,18 @@ export class BudgetService {
         },
       });
 
-      const notApprovedCount = await tx.budgetTransactionApprover.count({
-        where: {
-          transactionId: id,
-          decision: { not: BudgetApprovalDecision.APPROVED },
-        },
-      });
+      const [approverTotal, approverApproved] = await Promise.all([
+        tx.budgetTransactionApprover.count({ where: { transactionId: id } }),
+        tx.budgetTransactionApprover.count({
+          where: {
+            transactionId: id,
+            decision: BudgetApprovalDecision.APPROVED,
+          },
+        }),
+      ]);
 
-      const allApproved = notApprovedCount === 0;
+      const allApproved =
+        approverTotal > 0 && approverApproved === approverTotal;
       const txBudgetId =
         !lockedBudgetId && resolvedBudgetId ? resolvedBudgetId : undefined;
 
@@ -1232,6 +1303,27 @@ export class BudgetService {
           message: `Transaksi "${existing.title}" Anda telah disetujui`,
         },
       ]);
+    } else {
+      const actorAvatar = await this.resolveActorAvatar(actor.id);
+      const remaining = updated.transactionApprovers.filter(
+        (a) => a.decision === null,
+      );
+      if (remaining.length) {
+        await this.notifications.createMany(
+          this.prisma,
+          remaining.map((a) => ({
+            userId: a.userId,
+            actorId: actor.id,
+            actorName: actor.name,
+            actorAvatar,
+            entityType: 'budget',
+            entityId: id,
+            entityName: existing.title,
+            action: 'pending_approval',
+            message: `${actor.name} telah menyetujui — menunggu persetujuan Anda untuk "${existing.title}"`,
+          })),
+        );
+      }
     }
     return updated;
   }
@@ -1324,19 +1416,16 @@ export class BudgetService {
   async dashboard(actor: Actor, filters: DashboardFilters) {
     this.assertBudgetAccess(actor);
 
-    const myUnits = await this.prisma.userUnit.findMany({
-      where: { userId: actor.id },
-      select: {
-        unitId: true,
-        unit: { select: { id: true, name: true } },
-      },
-    });
+    const myUnits = await buildEffectiveUnitAccess(this.prisma, actor.id);
+    const myUnitIds = myUnits.map((u) => u.unitId);
 
     const unitFilter: Prisma.BudgetTransactionWhereInput = filters.unitId
       ? { unitId: filters.unitId }
       : this.isAdmin(actor.role)
         ? {}
-        : { unitId: { in: myUnits.map((u) => u.unitId) } };
+        : myUnitIds.length
+          ? { unitId: { in: myUnitIds } }
+          : { unitId: null };
 
     const txWhere: Prisma.BudgetTransactionWhereInput = {
       ...this.approvedTxWhere(filters),
