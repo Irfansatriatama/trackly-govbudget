@@ -23,6 +23,9 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
+import {
+  budgetAllocationLabel,
+} from "@/lib/budget-constants";
 import type { BudgetAllocationRow, BudgetTransactionRow } from "@/lib/budget-types";
 
 function fmtMoney(n: number) {
@@ -100,13 +103,18 @@ export function BudgetTransactionApprovalDialog({
 
   const amount = txAmount(transaction);
   const isExpense = transaction.type === "expense";
+  const firstApproverAlreadyActed = !!transaction.budgetId;
+  const lockedAllocation = allocations.find(
+    (a) => a.id === transaction.budgetId,
+  );
 
   const handleApprove = async () => {
-    if (!budgetId) {
+    if (!firstApproverAlreadyActed && !budgetId) {
       toast.error("Pos alokasi wajib dipilih saat approve.");
       return;
     }
     if (
+      !firstApproverAlreadyActed &&
       isExpense &&
       selectedAllocation &&
       amount > selectedAllocation.remaining
@@ -114,7 +122,12 @@ export function BudgetTransactionApprovalDialog({
       toast.error("Sisa alokasi tidak cukup untuk transaksi ini.");
       return;
     }
-    await onApprove({ note: note.trim() || undefined, budgetId });
+    await onApprove({
+      note: note.trim() || undefined,
+      budgetId: firstApproverAlreadyActed
+        ? transaction.budgetId!
+        : budgetId,
+    });
     onOpenChange(false);
   };
 
@@ -139,36 +152,46 @@ export function BudgetTransactionApprovalDialog({
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label>Pos alokasi (wajib saat approve)</Label>
-            <Select
-              value={budgetId || undefined}
-              onValueChange={(v) => setBudgetId(v ?? "")}
-              items={allocationItems}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Pilih pos alokasi" />
-              </SelectTrigger>
-              <SelectContent>
-                {allocationItems.length === 0 ? (
-                  <SelectItem value="__none__" disabled>
-                    Belum ada alokasi aktif
-                  </SelectItem>
-                ) : (
-                  allocationItems.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))
-                )}
-              </SelectContent>
-            </Select>
-            {selectedAllocation ? (
-              <p className="text-muted-foreground text-xs">
-                Alokasi: {fmtMoney(selectedAllocation.allocated)} · Terpakai:{" "}
-                {fmtMoney(selectedAllocation.usedExpense)} · Sisa:{" "}
-                {fmtMoney(selectedAllocation.remaining)}
+            <Label>Pos alokasi {firstApproverAlreadyActed ? "" : "(wajib saat approve)"}</Label>
+            {firstApproverAlreadyActed ? (
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                {lockedAllocation
+                  ? allocationLabel(lockedAllocation)
+                  : budgetAllocationLabel(transaction.budget) || "Alokasi terkunci"}
               </p>
-            ) : null}
+            ) : (
+              <>
+                <Select
+                  value={budgetId || undefined}
+                  onValueChange={(v) => setBudgetId(v ?? "")}
+                  items={allocationItems}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Pilih pos alokasi" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {allocationItems.length === 0 ? (
+                      <SelectItem value="__none__" disabled>
+                        Belum ada alokasi aktif
+                      </SelectItem>
+                    ) : (
+                      allocationItems.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+                {selectedAllocation ? (
+                  <p className="text-muted-foreground text-xs">
+                    Alokasi: {fmtMoney(selectedAllocation.allocated)} · Terpakai:{" "}
+                    {fmtMoney(selectedAllocation.usedExpense)} · Sisa:{" "}
+                    {fmtMoney(selectedAllocation.remaining)}
+                  </p>
+                ) : null}
+              </>
+            )}
           </div>
           <div className="space-y-2">
             <Label>Keterangan</Label>
