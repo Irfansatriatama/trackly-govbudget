@@ -38,7 +38,7 @@ export default function LoginPage() {
       if (role === "viewer" || role === "client") {
         router.push("/projects");
       } else {
-        router.push("/dashboard");
+        router.push("/budget/dashboard");
       }
       router.refresh();
     } finally {
