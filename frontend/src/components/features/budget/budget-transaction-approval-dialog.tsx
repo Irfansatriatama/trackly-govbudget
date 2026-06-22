@@ -64,7 +64,7 @@ export function BudgetTransactionApprovalDialog({
   const [note, setNote] = useState("");
   const [budgetId, setBudgetId] = useState("");
 
-  const { data: allocationsData } = useQuery({
+  const { data: allocationsData, isError: allocationsError } = useQuery({
     queryKey: ["budget", "allocations", "approval-options"],
     queryFn: async () => {
       const res = await api.get<{
@@ -103,18 +103,23 @@ export function BudgetTransactionApprovalDialog({
 
   const amount = txAmount(transaction);
   const isExpense = transaction.type === "expense";
-  const firstApproverAlreadyActed = !!transaction.budgetId;
+  const allocationLocked =
+    !!transaction.budgetId ||
+    (transaction.transactionApprovers?.some(
+      (a) => a.decision === "approved",
+    ) ??
+      false);
   const lockedAllocation = allocations.find(
     (a) => a.id === transaction.budgetId,
   );
 
   const handleApprove = async () => {
-    if (!firstApproverAlreadyActed && !budgetId) {
+    if (!allocationLocked && !budgetId) {
       toast.error("Pos alokasi wajib dipilih saat approve.");
       return;
     }
     if (
-      !firstApproverAlreadyActed &&
+      !allocationLocked &&
       isExpense &&
       selectedAllocation &&
       amount > selectedAllocation.remaining
@@ -124,9 +129,7 @@ export function BudgetTransactionApprovalDialog({
     }
     await onApprove({
       note: note.trim() || undefined,
-      budgetId: firstApproverAlreadyActed
-        ? transaction.budgetId!
-        : budgetId,
+      budgetId: allocationLocked ? transaction.budgetId! : budgetId,
     });
     onOpenChange(false);
   };
@@ -146,14 +149,18 @@ export function BudgetTransactionApprovalDialog({
         <DialogHeader>
           <DialogTitle>Approve / Tolak transaksi</DialogTitle>
           <DialogDescription>
-            Pilih pos alokasi dan berikan keterangan untuk transaksi &quot;
-            {transaction.title}&quot; ({fmtMoney(amount)}).
+            {allocationLocked
+              ? `Alokasi sudah ditentukan. Berikan keterangan untuk transaksi "${transaction.title}" (${fmtMoney(amount)}).`
+              : `Pilih pos alokasi dan berikan keterangan untuk transaksi "${transaction.title}" (${fmtMoney(amount)}).`}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label>Pos alokasi {firstApproverAlreadyActed ? "" : "(wajib saat approve)"}</Label>
-            {firstApproverAlreadyActed ? (
+            <Label>
+              Pos alokasi{" "}
+              {allocationLocked ? "" : "(wajib saat approve pertama)"}
+            </Label>
+            {allocationLocked ? (
               <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
                 {lockedAllocation
                   ? allocationLabel(lockedAllocation)
@@ -172,7 +179,9 @@ export function BudgetTransactionApprovalDialog({
                   <SelectContent>
                     {allocationItems.length === 0 ? (
                       <SelectItem value="__none__" disabled>
-                        Belum ada alokasi aktif
+                        {allocationsError
+                          ? "Gagal memuat alokasi — muat ulang halaman"
+                          : "Belum ada alokasi aktif"}
                       </SelectItem>
                     ) : (
                       allocationItems.map((item) => (

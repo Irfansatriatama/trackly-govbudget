@@ -214,7 +214,6 @@ export function BudgetPageClient() {
   const isAdmin = meMeta?.isAdmin ?? isBudgetAdmin(role);
   const isApprover = meMeta?.isApprover ?? false;
   const canExport = meMeta?.canExport ?? isAdmin;
-  const canApproveActions = meMeta?.canApprove ?? isApprover;
   const showRequesterColumn =
     meMeta?.showRequesterColumn ?? (isAdmin || isApprover);
   const showAllocationColumn = isAdmin;
@@ -482,7 +481,7 @@ export function BudgetPageClient() {
                         {tx.notes?.trim() || "—"}
                       </TableCell>
                       <TableCell>
-                        <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span
                             className={cn(
                               "inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
@@ -532,7 +531,7 @@ export function BudgetPageClient() {
                                   Ajukan approval
                                 </DropdownMenuItem>
                               ) : null}
-                              {tx.canApprove && canApproveActions ? (
+                              {tx.canApprove ? (
                                 <DropdownMenuItem
                                   onClick={() => {
                                     setApprovalTx(tx);

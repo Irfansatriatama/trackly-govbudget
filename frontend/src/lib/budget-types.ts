@@ -58,6 +58,19 @@ export type BudgetTransactionRow = {
   _count?: { items: number };
 };
 
+export type BudgetPendingApprovalRow = {
+  id: string;
+  title: string;
+  transactionNumber: string;
+  requesterName: string;
+  totalAmount: number;
+  transactionDate: string;
+  type: string;
+  status: string;
+  unit?: { id: string; name: string; code?: string | null } | null;
+  canApprove?: boolean;
+};
+
 export type BudgetAllocationRow = {
   id: string;
   name: string;
@@ -152,7 +165,9 @@ export type BudgetDashboardData = {
   unitAccess?: {
     unitId: string;
     unit: { id: string; name: string };
+    isPrimary?: boolean;
   }[];
+  primaryUnitId?: string | null;
 };
 
 export type BudgetMeMeta = {
@@ -163,10 +178,13 @@ export type BudgetMeMeta = {
   canAccessAllocations: boolean;
   canExport: boolean;
   canApprove: boolean;
+  pendingApprovalCount?: number;
   showRequesterColumn: boolean;
+  primaryUnitId?: string | null;
   unitAccess?: {
     unitId: string;
     unit: { id: string; name: string; code?: string | null };
+    isPrimary?: boolean;
   }[];
 };
 
