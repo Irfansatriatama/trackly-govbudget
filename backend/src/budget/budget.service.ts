@@ -9,6 +9,8 @@ import * as XLSX from 'xlsx';
 import {
   BudgetAllocationLogType,
   BudgetApprovalDecision,
+  BudgetAccountType,
+  BudgetNormalBalance,
   BudgetTransactionStatus,
   BudgetTransactionType,
 } from '../common/prisma-enums';
@@ -209,6 +211,12 @@ export class BudgetService {
       ? parseInt(last.transactionNumber.split('-')[2] ?? '0', 10) + 1
       : 1;
     return `${prefix}-${String(seq).padStart(3, '0')}`;
+  }
+
+  async previewNextTransactionNumber(actor: Actor) {
+    this.assertBudgetAccess(actor);
+    const transactionNumber = await this.generateTransactionNumber();
+    return { transactionNumber };
   }
 
   private parseInvoiceFields(body: Record<string, unknown>) {
@@ -430,7 +438,7 @@ export class BudgetService {
       where: {
         deletedAt: null,
         status: 'active',
-        role: 'pm',
+        role: { in: ['pm', 'admin'] },
         id: { not: actor.id },
         OR: [
           { primaryUnitId: { in: myUnitIds } },
@@ -881,7 +889,7 @@ export class BudgetService {
     const title = String(body.title ?? '').trim();
     if (!title) throw new BadRequestException('Judul wajib diisi.');
     const type = String(body.type ?? BudgetTransactionType.EXPENSE);
-    const category = String(body.category ?? 'other');
+    const { accountId, category } = await this.resolveTransactionAccount(body);
     const transactionDate = body.transactionDate
       ? new Date(body.transactionDate as string)
       : new Date();
@@ -902,6 +910,7 @@ export class BudgetService {
         title,
         type,
         category,
+        accountId,
         totalAmount: this.decimal(totalAmount),
         transactionDate,
         requesterId: actor.id,
@@ -1020,6 +1029,10 @@ export class BudgetService {
       body.unitId !== undefined
         ? (body.unitId as string)?.trim() || null
         : undefined;
+    const accountPatch =
+      body.accountId != null || body.category != null
+        ? await this.resolveTransactionAccount(body)
+        : null;
 
     return this.prisma.$transaction(async (tx) => {
       if (items) {
@@ -1049,7 +1062,11 @@ export class BudgetService {
         data: {
           ...(body.title != null ? { title: String(body.title) } : {}),
           ...(body.type != null ? { type: String(body.type) } : {}),
-          ...(body.category != null ? { category: String(body.category) } : {}),
+          ...(accountPatch
+            ? { category: accountPatch.category, accountId: accountPatch.accountId }
+            : body.category != null
+              ? { category: String(body.category) }
+              : {}),
           ...(body.notes != null ? { notes: String(body.notes) } : {}),
           ...(unitId !== undefined ? { unitId } : {}),
           ...(body.transactionDate != null
@@ -1705,5 +1722,230 @@ export class BudgetService {
     });
 
     return { buffer, filename: `${budgetPdfFilename()}.pdf` };
+  }
+
+  // ─── Chart of Accounts (COA) ─────────────────────────────────────────────
+
+  private readonly COA_MAX_LEVEL = 3;
+
+  private readonly ACCOUNT_TYPE_NORMAL: Record<string, string> = {
+    [BudgetAccountType.ASSET]: BudgetNormalBalance.DEBIT,
+    [BudgetAccountType.LIABILITY]: BudgetNormalBalance.CREDIT,
+    [BudgetAccountType.EQUITY]: BudgetNormalBalance.CREDIT,
+    [BudgetAccountType.INCOME]: BudgetNormalBalance.CREDIT,
+    [BudgetAccountType.EXPENSE]: BudgetNormalBalance.DEBIT,
+  };
+
+  private async resolveTransactionAccount(body: Record<string, unknown>) {
+    const accountIdRaw = (body.accountId as string | undefined)?.trim();
+    if (accountIdRaw) {
+      const acc = await this.prisma.budgetAccount.findUnique({
+        where: { id: accountIdRaw },
+      });
+      if (!acc) throw new BadRequestException('Akun tidak ditemukan.');
+      if (!acc.isActive) throw new BadRequestException('Akun tidak aktif.');
+      if (acc.level !== this.COA_MAX_LEVEL) {
+        throw new BadRequestException('Hanya akun level 3 yang dapat diposting.');
+      }
+      return { accountId: acc.id, category: acc.code };
+    }
+
+    const code = String(body.category ?? '').trim();
+    if (code) {
+      const acc = await this.prisma.budgetAccount.findUnique({ where: { code } });
+      if (acc?.isActive && acc.level === this.COA_MAX_LEVEL) {
+        return { accountId: acc.id, category: acc.code };
+      }
+      return { accountId: null, category: code };
+    }
+
+    throw new BadRequestException('Akun wajib dipilih.');
+  }
+
+  async listAccounts(actor: Actor, opts?: { postableOnly?: boolean; accountType?: string }) {
+    this.assertBudgetAccess(actor);
+    const where: Prisma.BudgetAccountWhereInput = {
+      ...(opts?.postableOnly
+        ? { level: this.COA_MAX_LEVEL, isActive: true }
+        : {}),
+      ...(opts?.accountType ? { accountType: opts.accountType } : {}),
+    };
+    return this.prisma.budgetAccount.findMany({
+      where,
+      orderBy: [{ code: 'asc' }],
+      include: { parent: { select: { id: true, code: true, name: true } } },
+    });
+  }
+
+  async listAccountTree(actor: Actor) {
+    this.assertBudgetAccess(actor);
+    const rows = await this.prisma.budgetAccount.findMany({
+      orderBy: [{ code: 'asc' }],
+    });
+    type TreeNode = (typeof rows)[number] & { children: TreeNode[] };
+    const map = new Map<string, TreeNode>();
+    for (const row of rows) {
+      map.set(row.id, { ...row, children: [] });
+    }
+    const roots: TreeNode[] = [];
+    for (const node of map.values()) {
+      if (node.parentId && map.has(node.parentId)) {
+        map.get(node.parentId)!.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+    return roots;
+  }
+
+  async createAccount(
+    actor: Actor,
+    data: {
+      code: string;
+      name: string;
+      parentId?: string | null;
+      accountType?: string;
+      sortOrder?: number;
+    },
+  ) {
+    this.assertAdmin(actor);
+    const code = data.code.trim();
+    const name = data.name.trim();
+    if (!/^\d{4}$/.test(code)) {
+      throw new BadRequestException('Kode akun harus 4 digit angka.');
+    }
+    if (!name) throw new BadRequestException('Nama akun wajib diisi.');
+
+    const existing = await this.prisma.budgetAccount.findUnique({ where: { code } });
+    if (existing) throw new BadRequestException('Kode akun sudah digunakan.');
+
+    let level = 1;
+    let accountType = data.accountType?.trim() ?? '';
+    let normalBalance: string = BudgetNormalBalance.DEBIT;
+
+    if (data.parentId) {
+      const parent = await this.prisma.budgetAccount.findUnique({
+        where: { id: data.parentId },
+      });
+      if (!parent) throw new NotFoundException('Akun induk tidak ditemukan.');
+      if (parent.level >= this.COA_MAX_LEVEL) {
+        throw new BadRequestException('Maksimum 3 level hierarki akun.');
+      }
+      level = parent.level + 1;
+      accountType = parent.accountType;
+      normalBalance = parent.normalBalance;
+    } else {
+      if (!accountType || !(accountType in this.ACCOUNT_TYPE_NORMAL)) {
+        throw new BadRequestException('Tipe akun level 1 wajib diisi.');
+      }
+      normalBalance = this.ACCOUNT_TYPE_NORMAL[accountType] ?? BudgetNormalBalance.DEBIT;
+    }
+
+    return this.prisma.budgetAccount.create({
+      data: {
+        code,
+        name,
+        parentId: data.parentId ?? null,
+        level,
+        accountType,
+        normalBalance,
+        sortOrder: data.sortOrder ?? parseInt(code, 10),
+        isSystem: false,
+        isActive: true,
+      },
+    });
+  }
+
+  async updateAccount(
+    actor: Actor,
+    id: string,
+    data: { name?: string; isActive?: boolean; sortOrder?: number },
+  ) {
+    this.assertAdmin(actor);
+    const acc = await this.prisma.budgetAccount.findUnique({ where: { id } });
+    if (!acc) throw new NotFoundException('Akun tidak ditemukan.');
+    return this.prisma.budgetAccount.update({
+      where: { id },
+      data: {
+        ...(data.name != null ? { name: data.name.trim() } : {}),
+        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+        ...(data.sortOrder !== undefined ? { sortOrder: data.sortOrder } : {}),
+      },
+    });
+  }
+
+  async deleteAccount(actor: Actor, id: string) {
+    this.assertAdmin(actor);
+    const acc = await this.prisma.budgetAccount.findUnique({
+      where: { id },
+      include: { _count: { select: { children: true, transactions: true } } },
+    });
+    if (!acc) throw new NotFoundException('Akun tidak ditemukan.');
+    if (acc.isSystem) {
+      throw new BadRequestException('Akun sistem tidak dapat dihapus.');
+    }
+    if (acc._count.children > 0) {
+      throw new BadRequestException('Hapus sub-akun terlebih dahulu.');
+    }
+    if (acc._count.transactions > 0) {
+      throw new BadRequestException('Akun masih digunakan transaksi.');
+    }
+    await this.prisma.budgetAccount.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  /** Backend-ready summary grouped by account type (for future Neraca / L/R). */
+  async accountReportSummary(actor: Actor) {
+    this.assertBudgetAccess(actor);
+    const accounts = await this.prisma.budgetAccount.findMany({
+      where: { level: this.COA_MAX_LEVEL, isActive: true },
+      orderBy: { code: 'asc' },
+    });
+    const approved = await this.prisma.budgetTransaction.findMany({
+      where: {
+        deletedAt: null,
+        status: BudgetTransactionStatus.APPROVED,
+      },
+      select: {
+        type: true,
+        category: true,
+        accountId: true,
+        totalAmount: true,
+      },
+    });
+
+    const balanceByCode = new Map<string, number>();
+    for (const tx of approved) {
+      const code =
+        accounts.find((a) => a.id === tx.accountId)?.code ?? tx.category;
+      const amount = this.toNumber(tx.totalAmount);
+      const signed =
+        tx.type === BudgetTransactionType.INCOME ? amount : -amount;
+      balanceByCode.set(code, (balanceByCode.get(code) ?? 0) + signed);
+    }
+
+    const byType = new Map<
+      string,
+      { accountType: string; accounts: { code: string; name: string; balance: number }[]; total: number }
+    >();
+
+    for (const acc of accounts) {
+      const balance = balanceByCode.get(acc.code) ?? 0;
+      if (!byType.has(acc.accountType)) {
+        byType.set(acc.accountType, {
+          accountType: acc.accountType,
+          accounts: [],
+          total: 0,
+        });
+      }
+      const group = byType.get(acc.accountType)!;
+      group.accounts.push({ code: acc.code, name: acc.name, balance });
+      group.total += balance;
+    }
+
+    return {
+      generatedAt: new Date().toISOString(),
+      groups: [...byType.values()],
+    };
   }
 }

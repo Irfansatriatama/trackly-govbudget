@@ -267,6 +267,11 @@ export class BudgetController {
     return this.budget.createTransaction(actor(session), body);
   }
 
+  @Get('transactions/next-number')
+  previewNextTransactionNumber(@Session() session: UserSession<typeof auth>) {
+    return this.budget.previewNextTransactionNumber(actor(session));
+  }
+
   @Get('transactions/:id')
   getTransaction(
     @Session() session: UserSession<typeof auth>,
@@ -316,5 +321,61 @@ export class BudgetController {
     @Body() body: { note: string },
   ) {
     return this.budget.rejectTransaction(actor(session), id, body.note);
+  }
+
+  // ─── Chart of Accounts (COA) ──────────────────────────────────────────
+
+  @Get('accounts')
+  listAccounts(
+    @Session() session: UserSession<typeof auth>,
+    @Query('postableOnly') postableOnly?: string,
+    @Query('accountType') accountType?: string,
+  ) {
+    return this.budget.listAccounts(actor(session), {
+      postableOnly: postableOnly === 'true',
+      accountType,
+    });
+  }
+
+  @Get('accounts/tree')
+  listAccountTree(@Session() session: UserSession<typeof auth>) {
+    return this.budget.listAccountTree(actor(session));
+  }
+
+  @Get('accounts/report/summary')
+  accountReportSummary(@Session() session: UserSession<typeof auth>) {
+    return this.budget.accountReportSummary(actor(session));
+  }
+
+  @Post('accounts')
+  createAccount(
+    @Session() session: UserSession<typeof auth>,
+    @Body()
+    body: {
+      code: string;
+      name: string;
+      parentId?: string | null;
+      accountType?: string;
+      sortOrder?: number;
+    },
+  ) {
+    return this.budget.createAccount(actor(session), body);
+  }
+
+  @Patch('accounts/:id')
+  updateAccount(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+    @Body() body: { name?: string; isActive?: boolean; sortOrder?: number },
+  ) {
+    return this.budget.updateAccount(actor(session), id, body);
+  }
+
+  @Delete('accounts/:id')
+  deleteAccount(
+    @Session() session: UserSession<typeof auth>,
+    @Param('id') id: string,
+  ) {
+    return this.budget.deleteAccount(actor(session), id);
   }
 }
