@@ -29,6 +29,7 @@ export type BudgetTransactionRow = {
   title: string;
   type: string;
   category: string;
+  accountId?: string | null;
   totalAmount: unknown;
   transactionDate: string;
   requesterId: string;

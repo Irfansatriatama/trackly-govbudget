@@ -39,7 +39,11 @@ export const BUDGET_DASHBOARD_CATEGORY_FILTER_ITEMS = [
   ...BUDGET_CATEGORIES.map((c) => ({ value: c.value, label: c.label })),
 ];
 
-export function budgetCategoryLabel(value: string) {
+export function budgetCategoryLabel(
+  value: string,
+  accountMap?: Map<string, string>,
+) {
+  if (accountMap?.has(value)) return accountMap.get(value)!;
   return BUDGET_CATEGORIES.find((c) => c.value === value)?.label ?? value;
 }
 

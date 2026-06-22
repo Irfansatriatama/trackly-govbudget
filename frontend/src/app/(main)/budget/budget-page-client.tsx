@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 
 import { BudgetTransactionApprovalDialog } from "@/components/features/budget/budget-transaction-approval-dialog";
@@ -77,9 +78,6 @@ import {
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
-  BUDGET_CATEGORIES,
-  BUDGET_CATEGORY_FILTER_ITEMS,
-  BUDGET_DASHBOARD_CATEGORY_FILTER_ITEMS,
   BUDGET_STATUSES,
   BUDGET_STATUS_FILTER_ITEMS,
   BUDGET_TRANSACTION_TYPES,
@@ -99,6 +97,10 @@ import {
 } from "@/lib/budget-access";
 import type { ListPageSize } from "@/lib/list-pagination";
 import { cn } from "@/lib/utils";
+import {
+  buildAccountLabelMap,
+  useBudgetAccounts,
+} from "@/lib/hooks/use-budget-accounts";
 
 function buildFilterChips(args: {
   statusFilter: string;
@@ -106,6 +108,7 @@ function buildFilterChips(args: {
   typeFilter: string;
   fromFilter: string;
   toFilter: string;
+  accountLabelMap?: Map<string, string>;
 }) {
   const chips: { id: string; label: string }[] = [];
   if (args.statusFilter) {
@@ -117,7 +120,7 @@ function buildFilterChips(args: {
   if (args.categoryFilter) {
     chips.push({
       id: "category",
-      label: `Kategori: ${budgetCategoryLabel(args.categoryFilter)}`,
+      label: `Akun: ${budgetCategoryLabel(args.categoryFilter, args.accountLabelMap)}`,
     });
   }
   if (args.typeFilter) {
@@ -178,6 +181,22 @@ export function BudgetPageClient() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [approvalOpen, setApprovalOpen] = useState(false);
   const [approvalTx, setApprovalTx] = useState<BudgetTransactionRow | null>(null);
+
+  const { data: postableAccounts = [] } = useBudgetAccounts({ postableOnly: true });
+  const accountLabelMap = useMemo(
+    () => buildAccountLabelMap(postableAccounts),
+    [postableAccounts],
+  );
+  const accountFilterItems = useMemo(
+    () => [
+      { value: "__all__", label: "Semua akun" },
+      ...postableAccounts.map((a) => ({
+        value: a.code,
+        label: `${a.code} · ${a.name}`,
+      })),
+    ],
+    [postableAccounts],
+  );
 
   const queryParams = useMemo(() => {
     const p = new URLSearchParams();
@@ -416,6 +435,7 @@ export function BudgetPageClient() {
               typeFilter,
               fromFilter,
               toFilter,
+              accountLabelMap,
             })}
             onRemove={(id) => {
               if (id === "status") setStatusFilter("");
@@ -432,7 +452,7 @@ export function BudgetPageClient() {
                 <TableRow>
                   <TableHead>Judul</TableHead>
                   <TableHead>Jenis</TableHead>
-                  <TableHead>Kategori</TableHead>
+                  <TableHead>Akun COA</TableHead>
                   <TableHead>Tanggal</TableHead>
                   {showRequesterColumn ? <TableHead>Pengaju</TableHead> : null}
                   {showAllocationColumn ? (
@@ -446,11 +466,15 @@ export function BudgetPageClient() {
               </TableHeader>
               <TableBody>
                 {isLoading ? (
-                  <TableRow>
-                    <TableCell colSpan={tableColCount} className="text-muted-foreground">
-                      Memuat…
-                    </TableCell>
-                  </TableRow>
+                  Array.from({ length: 5 }).map((_, i) => (
+                    <TableRow key={i}>
+                      {Array.from({ length: tableColCount }).map((__, j) => (
+                        <TableCell key={j}>
+                          <Skeleton className="h-4 w-full" />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))
                 ) : (listData?.items ?? []).length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={tableColCount} className="text-muted-foreground">
@@ -464,7 +488,9 @@ export function BudgetPageClient() {
                         {tx.title}
                       </TableCell>
                       <TableCell>{budgetTypeLabel(tx.type)}</TableCell>
-                      <TableCell>{budgetCategoryLabel(tx.category)}</TableCell>
+                      <TableCell>
+                        {budgetCategoryLabel(tx.category, accountLabelMap)}
+                      </TableCell>
                       <TableCell>{fmtDate(tx.transactionDate)}</TableCell>
                       {showRequesterColumn ? (
                         <TableCell>{tx.requester?.name ?? "—"}</TableCell>
@@ -652,18 +678,17 @@ export function BudgetPageClient() {
               </Select>
             </div>
             <div className={filterSheetFieldClassName}>
-              <Label className={filterSheetLabelClassName}>Kategori</Label>
+              <Label className={filterSheetLabelClassName}>Akun COA</Label>
               <Select
                 value={categoryFilter || "__all__"}
                 onValueChange={(v) => setCategoryFilter(!v || v === "__all__" ? "" : v)}
-                items={BUDGET_CATEGORY_FILTER_ITEMS}
+                items={accountFilterItems}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__all__">Semua</SelectItem>
-                  {BUDGET_CATEGORIES.map((c) => (
+                  {accountFilterItems.map((c) => (
                     <SelectItem key={c.value} value={c.value}>
                       {c.label}
                     </SelectItem>

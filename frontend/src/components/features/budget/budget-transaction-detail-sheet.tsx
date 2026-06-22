@@ -22,7 +22,12 @@ import {
   budgetTypeLabel,
 } from "@/lib/budget-constants";
 import type { BudgetTransactionRow } from "@/lib/budget-types";
+import {
+  buildAccountLabelMap,
+  useBudgetAccounts,
+} from "@/lib/hooks/use-budget-accounts";
 import { cn } from "@/lib/utils";
+import { useMemo } from "react";
 
 function fmtMoney(v: unknown) {
   const n = typeof v === "number" ? v : parseFloat(String(v ?? 0));
@@ -54,6 +59,15 @@ export function BudgetTransactionDetailSheet({
   onOpenChange: (v: boolean) => void;
   transaction: BudgetTransactionRow | null;
 }) {
+  const { data: postableAccounts = [] } = useBudgetAccounts({
+    postableOnly: true,
+    enabled: open && !!transaction,
+  });
+  const accountLabelMap = useMemo(
+    () => buildAccountLabelMap(postableAccounts),
+    [postableAccounts],
+  );
+
   if (!transaction) return null;
 
   return (
@@ -68,14 +82,20 @@ export function BudgetTransactionDetailSheet({
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
           <div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {transaction.transactionNumber ? (
+              <div>
+                <span className="text-muted-foreground">No. Transaksi</span>
+                <p className="font-mono font-medium">{transaction.transactionNumber}</p>
+              </div>
+            ) : null}
             <div>
               <span className="text-muted-foreground">Jenis</span>
               <p className="font-medium">{budgetTypeLabel(transaction.type)}</p>
             </div>
             <div>
-              <span className="text-muted-foreground">Kategori</span>
+              <span className="text-muted-foreground">Akun COA</span>
               <p className="font-medium">
-                {budgetCategoryLabel(transaction.category)}
+                {budgetCategoryLabel(transaction.category, accountLabelMap)}
               </p>
             </div>
             <div>

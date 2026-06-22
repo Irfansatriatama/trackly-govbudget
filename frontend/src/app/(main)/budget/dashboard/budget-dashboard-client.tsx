@@ -61,8 +61,11 @@ import {
   budgetCategoryLabel,
   budgetStatusClass,
   budgetStatusLabel,
-  BUDGET_DASHBOARD_CATEGORY_FILTER_ITEMS,
 } from "@/lib/budget-constants";
+import {
+  buildAccountLabelMap,
+  useBudgetAccounts,
+} from "@/lib/hooks/use-budget-accounts";
 import type {
   BudgetAllocationRow,
   BudgetDashboardData,
@@ -117,6 +120,22 @@ export function BudgetDashboardClient() {
   const [unitId, setUnitId] = useState("");
   const [allocPage, setAllocPage] = useState(1);
   const [recentPage, setRecentPage] = useState(1);
+
+  const { data: postableAccounts = [] } = useBudgetAccounts({ postableOnly: true });
+  const accountLabelMap = useMemo(
+    () => buildAccountLabelMap(postableAccounts),
+    [postableAccounts],
+  );
+  const accountFilterItems = useMemo(
+    () => [
+      { value: "__all__", label: "Semua akun" },
+      ...postableAccounts.map((a) => ({
+        value: a.code,
+        label: `${a.code} · ${a.name}`,
+      })),
+    ],
+    [postableAccounts],
+  );
 
   const filterCount = [from, to, category, unitId].filter(Boolean).length;
 
@@ -273,7 +292,7 @@ export function BudgetDashboardClient() {
           ...(from ? [{ id: "from", label: `Dari: ${from}` }] : []),
           ...(to ? [{ id: "to", label: `Sampai: ${to}` }] : []),
           ...(category
-            ? [{ id: "category", label: `Kategori: ${budgetCategoryLabel(category)}` }]
+            ? [{ id: "category", label: `Akun: ${budgetCategoryLabel(category, accountLabelMap)}` }]
             : []),
           ...(unitId
             ? [{
@@ -318,25 +337,24 @@ export function BudgetDashboardClient() {
               />
             </div>
             <div className={filterSheetFieldClassName}>
-              <Label className={filterSheetLabelClassName}>Kategori</Label>
+              <Label className={filterSheetLabelClassName}>Akun COA</Label>
               <Select
                 value={category || "__all__"}
                 onValueChange={(v) => {
                   setCategory(!v || v === "__all__" ? "" : v);
                   setRecentPage(1);
                 }}
-                items={BUDGET_DASHBOARD_CATEGORY_FILTER_ITEMS}
+                items={accountFilterItems}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Semua" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__all__">Semua kategori</SelectItem>
-                  <SelectItem value="operational">Operasional</SelectItem>
-                  <SelectItem value="assets">Aset & Inventaris</SelectItem>
-                  <SelectItem value="sdm">SDM</SelectItem>
-                  <SelectItem value="travel">Perjalanan Dinas</SelectItem>
-                  <SelectItem value="other">Lain-lain</SelectItem>
+                  {accountFilterItems.map((c) => (
+                    <SelectItem key={c.value} value={c.value}>
+                      {c.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

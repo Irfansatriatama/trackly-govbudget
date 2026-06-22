@@ -17,6 +17,7 @@ import {
 import { FileDropZone } from "@/components/ui/file-drop-zone";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   Select,
   SelectContent,
@@ -28,9 +29,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api/client";
 import { useSession } from "@/lib/auth-client";
 import {
-  BUDGET_CATEGORIES,
   BUDGET_TRANSACTION_TYPES,
 } from "@/lib/budget-constants";
+import { coaAccountTypesForTransaction } from "@/lib/budget-coa-constants";
+import type { BudgetAccountRow } from "@/lib/budget-coa-constants";
+import { useBudgetAccounts } from "@/lib/hooks/use-budget-accounts";
 import type {
   BudgetAvailableApprover,
   BudgetItemRow,
@@ -71,6 +74,8 @@ const emptyInvoice = (): InvoiceForm => ({
 });
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+const EMPTY_ACCOUNTS: BudgetAccountRow[] = [];
 
 const parseRibuan = (s: string) => parseInt(s.replace(/\./g, ""), 10) || 0;
 const formatRibuan = (n: number) => new Intl.NumberFormat("id-ID").format(n);
@@ -132,7 +137,7 @@ export function BudgetTransactionFormDialog({
 
   const [title, setTitle] = useState("");
   const [type, setType] = useState("expense");
-  const [category, setCategory] = useState("operational");
+  const [accountId, setAccountId] = useState("");
   const [transactionDate, setTransactionDate] = useState("");
   const [notes, setNotes] = useState("");
   const [unitId, setUnitId] = useState("");
@@ -152,6 +157,41 @@ export function BudgetTransactionFormDialog({
     editing?.status === "awaiting_approval" ||
     editing?.status === "pending_approval";
 
+  const accountTypes = coaAccountTypesForTransaction(type);
+  const { data: postableAccountsData, isLoading: accountsLoading } =
+    useBudgetAccounts({
+      postableOnly: true,
+      accountType: accountTypes[0],
+      enabled: open,
+    });
+  const postableAccounts = postableAccountsData ?? EMPTY_ACCOUNTS;
+
+  const accountItems = useMemo(
+    () =>
+      postableAccounts.map((a) => ({
+        value: a.id,
+        label: `${a.code} · ${a.name}`,
+      })),
+    [postableAccounts],
+  );
+
+  const { data: nextNumberData, isLoading: nextNumberLoading } = useQuery({
+    queryKey: ["budget", "transactions", "next-number"],
+    queryFn: async () => {
+      const res = await api.get<{ transactionNumber: string }>(
+        "/api/budget/transactions/next-number",
+      );
+      return res.data;
+    },
+    enabled: open && !editing,
+    staleTime: 0,
+  });
+
+  const displayedTransactionNumber =
+    editing?.transactionNumber ??
+    nextNumberData?.transactionNumber ??
+    (nextNumberLoading ? "Memuat…" : "—");
+
   const unitOptions = meMeta?.unitAccess ?? [];
 
   const requesterName =
@@ -165,7 +205,7 @@ export function BudgetTransactionFormDialog({
     if (editing) {
       setTitle(editing.title);
       setType(editing.type);
-      setCategory(editing.category);
+      setAccountId(editing.accountId ?? "");
       setTransactionDate(editing.transactionDate.slice(0, 10));
       setNotes(editing.notes ?? "");
       setUnitId(editing.unitId ?? editing.unit?.id ?? "");
@@ -201,7 +241,7 @@ export function BudgetTransactionFormDialog({
     } else {
       setTitle("");
       setType("expense");
-      setCategory("operational");
+      setAccountId("");
       setTransactionDate(new Date().toISOString().slice(0, 10));
       setNotes("");
       setUnitId("");
@@ -213,7 +253,19 @@ export function BudgetTransactionFormDialog({
       setPendingInvoiceFile(null);
       setApproverPick("");
     }
-  }, [open, editing]);
+  }, [open, editing?.id]);
+
+  useEffect(() => {
+    if (!open || !editing || editing.accountId || !postableAccounts.length) return;
+    const match = postableAccounts.find((a) => a.code === editing.category);
+    if (match) setAccountId(match.id);
+  }, [open, editing?.id, editing?.accountId, editing?.category, postableAccounts]);
+
+  useEffect(() => {
+    if (!open || editing || accountsLoading || !postableAccounts.length) return;
+    if (accountId && postableAccounts.some((a) => a.id === accountId)) return;
+    setAccountId(postableAccounts[0]!.id);
+  }, [open, editing?.id, type, postableAccounts, accountsLoading, accountId]);
 
   useEffect(() => {
     if (!open || editing) return;
@@ -282,6 +334,10 @@ export function BudgetTransactionFormDialog({
       toast.error("Minimal 1 approver wajib dipilih.");
       return;
     }
+    if (!accountId) {
+      toast.error("Akun COA wajib dipilih.");
+      return;
+    }
 
     let attachments = [...existingAttachments];
     if (pendingFiles.length) {
@@ -315,7 +371,7 @@ export function BudgetTransactionFormDialog({
     await onSave({
       title: title.trim(),
       type,
-      category,
+      accountId,
       transactionDate,
       notes: notes.trim() || undefined,
       unitId,
@@ -364,8 +420,8 @@ export function BudgetTransactionFormDialog({
             <Label>Nomor transaksi</Label>
             <Input
               readOnly
-              value={editing?.transactionNumber ?? "-"}
-              className="bg-muted/50"
+              value={displayedTransactionNumber}
+              className="bg-muted/50 font-mono"
             />
           </div>
 
@@ -428,23 +484,18 @@ export function BudgetTransactionFormDialog({
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Kategori</Label>
-              <Select
-                value={category}
-                onValueChange={(v) => v && setCategory(v)}
-                items={[...BUDGET_CATEGORIES]}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {BUDGET_CATEGORIES.map((c) => (
-                    <SelectItem key={c.value} value={c.value}>
-                      {c.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label>Akun COA</Label>
+              <SearchableSelect
+                value={accountId || undefined}
+                onValueChange={setAccountId}
+                items={accountItems}
+                placeholder="Pilih akun"
+                searchPlaceholder="Cari kode atau nama akun…"
+                loading={accountsLoading}
+                loadingMessage="Memuat akun…"
+                emptyMessage="Belum ada akun posting"
+                noResultsMessage="Akun tidak ditemukan"
+              />
             </div>
           </div>
           <div className="space-y-2">
