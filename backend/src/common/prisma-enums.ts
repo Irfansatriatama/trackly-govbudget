@@ -35,6 +35,7 @@ export type BudgetTransactionType =
 export const BudgetTransactionStatus = {
   DRAFT: 'draft',
   PENDING_APPROVAL: 'pending_approval',
+  AWAITING_APPROVAL: 'awaiting_approval',
   APPROVED: 'approved',
   REJECTED: 'rejected',
 } as const;

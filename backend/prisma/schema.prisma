@@ -72,6 +72,8 @@ model User {
   budgetsCreated        Budget[]            @relation("BudgetCreator")
   budgetAllocationLogs  BudgetAllocationLog[] @relation("BudgetAllocationActor")
   taskReferencesCreated TaskReference[]       @relation("TaskReferenceCreator")
+  unitAccess            UserUnit[]
+  transactionApprovals  BudgetTransactionApprover[]
   // Links client-role users to Client master; used for auto project membership.
   clientId              String?
   clientOrg             Client?            @relation(fields: [clientId], references: [id], onDelete: SetNull)
@@ -834,6 +836,32 @@ model NoteFolder {
   @@index([userId])
 }
 
+/// Master unit organisasi.
+model Unit {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String?
+  createdAt DateTime @default(now())
+
+  userUnits          UserUnit[]
+  budgetTransactions BudgetTransaction[]
+
+  @@index([name])
+}
+
+/// Akses unit per user — many-to-many.
+model UserUnit {
+  userId String
+  unitId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@id([userId, unitId])
+  @@index([userId])
+  @@index([unitId])
+}
+
 /// Pos alokasi / dana anggaran.
 model Budget {
   id            String    @id @default(cuid())
@@ -850,9 +878,10 @@ model Budget {
   updatedAt     DateTime  @updatedAt
   deletedAt     DateTime?
 
-  createdBy    User?                 @relation("BudgetCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  logs         BudgetAllocationLog[]
-  transactions BudgetTransaction[]
+  createdBy            User?                       @relation("BudgetCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  logs                 BudgetAllocationLog[]
+  transactions         BudgetTransaction[]
+  transactionApprovers BudgetTransactionApprover[]
 
   @@index([period])
   @@index([year])
@@ -882,34 +911,68 @@ model BudgetAllocationLog {
 
 /// Transaksi pemasukan / pengeluaran anggaran.
 model BudgetTransaction {
-  id              String    @id @default(cuid())
-  title           String
-  type            String
-  category        String
-  totalAmount     Decimal   @db.Decimal(15, 2)
-  transactionDate DateTime
-  requesterId     String
-  budgetId        String?
-  notes           String?
-  status          String    @default("draft")
-  rejectionNote   String?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  deletedAt       DateTime?
+  id                 String    @id @default(cuid())
+  transactionNumber  String    @unique
+  title              String
+  type               String
+  category           String
+  totalAmount        Decimal   @db.Decimal(15, 2)
+  transactionDate    DateTime
+  requesterId        String
+  requesterName      String
+  unitId             String?
+  budgetId           String?
+  notes              String?
+  status             String    @default("draft")
+  rejectionNote      String?
+  invoiceTitle       String?
+  invoiceNumber      String?
+  invoiceDate        DateTime?
+  invoiceDocumentUrl String?
+  taxInvoiceNumber   String?
+  receiptNumber      String?
+  invoiceNotes       String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
 
-  requester    User                        @relation("BudgetRequester", fields: [requesterId], references: [id])
-  budget       Budget?                     @relation(fields: [budgetId], references: [id], onDelete: SetNull)
-  items        BudgetItem[]
-  attachments  BudgetTransactionAttachment[]
-  approvalLogs BudgetApprovalLog[]
+  requester            User                        @relation("BudgetRequester", fields: [requesterId], references: [id])
+  unit                 Unit?                       @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  budget               Budget?                     @relation(fields: [budgetId], references: [id], onDelete: SetNull)
+  items                BudgetItem[]
+  attachments          BudgetTransactionAttachment[]
+  approvalLogs         BudgetApprovalLog[]
+  transactionApprovers BudgetTransactionApprover[]
 
   @@index([status])
   @@index([type])
   @@index([category])
   @@index([requesterId])
   @@index([budgetId])
+  @@index([unitId])
   @@index([transactionDate])
+  @@index([transactionNumber])
   @@index([deletedAt])
+}
+
+/// Approver per transaksi budget — dipilih oleh requester saat membuat transaksi.
+model BudgetTransactionApprover {
+  id            String    @id @default(cuid())
+  transactionId String
+  userId        String
+  decision      String?
+  note          String?
+  budgetId      String?
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  transaction BudgetTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [userId], references: [id])
+  budget      Budget?           @relation(fields: [budgetId], references: [id], onDelete: SetNull)
+
+  @@unique([transactionId, userId])
+  @@index([transactionId])
+  @@index([userId])
 }
 
 /// Baris item dalam satu transaksi budget.
