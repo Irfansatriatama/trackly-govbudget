@@ -33,13 +33,7 @@ export default function LoginPage() {
         toast.error(error.message || "Login gagal");
         return;
       }
-      const { data } = await authClient.getSession();
-      const role = (data?.user as { role?: string } | undefined)?.role;
-      if (role === "viewer" || role === "client") {
-        router.push("/projects");
-      } else {
-        router.push("/budget/dashboard");
-      }
+      router.push("/dashboard");
       router.refresh();
     } finally {
       setLoading(false);
