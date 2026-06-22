@@ -36,6 +36,10 @@ import {
 } from "@/lib/form-draft-storage";
 import { useDebouncedFormDraftSave } from "@/lib/hooks/use-debounced-form-draft-save";
 import { ImageDropZone } from "@/components/ui/image-drop-zone";
+import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
+import { MEMBER_ROLE_OPTIONS } from "@/lib/user-status-badge";
+import type { UnitAccessRow, UnitRow } from "@/lib/unit-types";
 import { toast } from "sonner";
 export type MemberRow = {
   id: string;
@@ -60,15 +64,10 @@ export type MemberRow = {
   linkedin?: string | null;
   github?: string | null;
   lastLogin?: string | null;
+  unitAccess?: UnitAccessRow[];
 };
 
-const ROLE_OPTIONS = [
-  { value: "admin", label: "Admin" },
-  { value: "pm", label: "Project Manager" },
-  { value: "developer", label: "Developer" },
-  { value: "viewer", label: "Viewer" },
-  { value: "client", label: "Client" },
-] as const;
+const ROLE_OPTIONS = MEMBER_ROLE_OPTIONS;
 
 const STATUS_OPTIONS = [
   { value: "active", label: "Active" },
@@ -176,6 +175,36 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [removeAvatar, setRemoveAvatar] = useState(false);
+  const [activeTab, setActiveTab] = useState<"personal" | "units">("personal");
+  const [unitIds, setUnitIds] = useState<string[]>([]);
+
+  const unitsQ = useQuery({
+    queryKey: ["units"],
+    queryFn: async () => {
+      const res = await api.get<UnitRow[]>("/api/units");
+      return res.data;
+    },
+    enabled: open && isEdit,
+  });
+
+  const memberDetailQ = useQuery({
+    queryKey: ["users", member?.id, "detail"],
+    queryFn: async () => {
+      const res = await api.get<MemberRow>(`/api/users/${member!.id}`);
+      return res.data;
+    },
+    enabled: open && isEdit && !!member?.id,
+  });
+
+  useEffect(() => {
+    if (!open) {
+      setActiveTab("personal");
+      return;
+    }
+    if (!isEdit) return;
+    const access = memberDetailQ.data?.unitAccess ?? member?.unitAccess;
+    if (access) setUnitIds(access.map((u) => u.unitId));
+  }, [open, isEdit, memberDetailQ.data, member?.unitAccess]);
 
   useEffect(() => {
     if (!open) return;
@@ -401,7 +430,7 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
         } else if (removeAvatar) {
           patchBody.image = "";
         }
-        await api.patch(`/api/users/${member!.id}`, patchBody);
+        await api.patch(`/api/users/${member!.id}`, { ...patchBody, unitIds });
         if (form.password) {
           await api.patch(`/api/users/${member!.id}/password`, {
             password: form.password,
@@ -451,6 +480,28 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          {isEdit ? (
+            <div className="mb-4 flex gap-1 border-b">
+              {(["personal", "units"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  className={cn(
+                    "border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+                    activeTab === tab
+                      ? "border-primary text-primary"
+                      : "text-muted-foreground hover:text-foreground border-transparent",
+                  )}
+                  onClick={() => setActiveTab(tab)}
+                >
+                  {tab === "personal" ? "Informasi Personal" : "Akses Unit"}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {(!isEdit || activeTab === "personal") ? (
+          <>
           <FormSectionTitle>Identity</FormSectionTitle>
           <FormRow>
             <FormGroup>
@@ -832,6 +883,54 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
               setAvatarPreview(null);
             }}
           />
+          </>
+          ) : null}
+
+          {isEdit && activeTab === "units" ? (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <FormSectionTitle>Akses Unit</FormSectionTitle>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!(unitsQ.data?.length ?? 0)}
+                  onClick={() => setUnitIds((unitsQ.data ?? []).map((u) => u.id))}
+                >
+                  Pilih Semua
+                </Button>
+              </div>
+              {unitsQ.isLoading ? (
+                <p className="text-muted-foreground text-sm">Memuat unit…</p>
+              ) : (unitsQ.data ?? []).length === 0 ? (
+                <p className="text-muted-foreground text-sm">Belum ada unit.</p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {(unitsQ.data ?? []).map((unit) => (
+                    <label
+                      key={unit.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-md border p-3"
+                    >
+                      <Checkbox
+                        checked={unitIds.includes(unit.id)}
+                        onCheckedChange={(checked) => {
+                          setUnitIds((prev) =>
+                            checked
+                              ? [...prev, unit.id]
+                              : prev.filter((id) => id !== unit.id),
+                          );
+                        }}
+                      />
+                      <span className="text-sm">
+                        {unit.name}
+                        {unit.code ? ` (${unit.code})` : ""}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="bg-muted/40 flex shrink-0 justify-end gap-2 border-t px-6 py-4">
