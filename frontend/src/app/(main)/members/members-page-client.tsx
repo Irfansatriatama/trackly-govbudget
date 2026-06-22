@@ -13,6 +13,7 @@ import {
   UserX,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
 import { ResourceListToolbar } from "@/components/features/crud/resource-list-toolbar";
@@ -496,7 +497,17 @@ export function MembersPageClient() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((u) => (
+                {q.isLoading
+                  ? Array.from({ length: 5 }).map((_, i) => (
+                      <tr key={i} className="border-b border-border/80">
+                        {Array.from({ length: 6 }).map((__, j) => (
+                          <td key={j} className="px-4 py-3">
+                            <Skeleton className="h-4 w-full" />
+                          </td>
+                        ))}
+                      </tr>
+                    ))
+                  : rows.map((u) => (
                   <tr
                     key={u.id}
                     className="group border-b border-border/80 transition-colors hover:bg-muted/30"

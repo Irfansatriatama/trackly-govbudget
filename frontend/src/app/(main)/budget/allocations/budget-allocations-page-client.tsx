@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { History, MoreVertical, Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -223,11 +224,15 @@ export function BudgetAllocationsPageClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow>
-                <TableCell colSpan={7} className="text-muted-foreground">
-                  Memuat…
-                </TableCell>
-              </TableRow>
+              Array.from({ length: 4 }).map((_, i) => (
+                <TableRow key={i}>
+                  {Array.from({ length: 7 }).map((__, j) => (
+                    <TableCell key={j}>
+                      <Skeleton className="h-4 w-full" />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
             ) : allocations.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="text-muted-foreground">
