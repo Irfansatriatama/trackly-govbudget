@@ -1,8 +1,75 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { auth } from '../src/auth/auth';
+import { DEFAULT_COA } from './seed-coa';
 
 const prisma = new PrismaClient();
+
+async function seedCoa() {  const idByCode = new Map<string, string>();
+
+  const level1 = DEFAULT_COA.filter((r) => !r.parentCode);
+  const level2 = DEFAULT_COA.filter((r) => r.parentCode && level1.some((l) => l.code === r.parentCode));
+  const level3 = DEFAULT_COA.filter((r) => r.parentCode && level2.some((l) => l.code === r.parentCode));
+
+  for (const row of level1) {
+    const acc = await prisma.budgetAccount.upsert({
+      where: { code: row.code },
+      create: {
+        code: row.code,
+        name: row.name,
+        level: 1,
+        accountType: row.accountType,
+        normalBalance: row.normalBalance,
+        sortOrder: row.sortOrder,
+        isSystem: true,
+        isActive: true,
+      },
+      update: { name: row.name },
+    });
+    idByCode.set(row.code, acc.id);
+  }
+
+  for (const row of level2) {
+    const parentId = idByCode.get(row.parentCode!);
+    if (!parentId) continue;
+    const acc = await prisma.budgetAccount.upsert({
+      where: { code: row.code },
+      create: {
+        code: row.code,
+        name: row.name,
+        parentId,
+        level: 2,
+        accountType: row.accountType,
+        normalBalance: row.normalBalance,
+        sortOrder: row.sortOrder,
+        isSystem: true,
+        isActive: true,
+      },
+      update: { name: row.name, parentId },
+    });
+    idByCode.set(row.code, acc.id);
+  }
+
+  for (const row of level3) {
+    const parentId = idByCode.get(row.parentCode!);
+    if (!parentId) continue;
+    await prisma.budgetAccount.upsert({
+      where: { code: row.code },
+      create: {
+        code: row.code,
+        name: row.name,
+        parentId,
+        level: 3,
+        accountType: row.accountType,
+        normalBalance: row.normalBalance,
+        sortOrder: row.sortOrder,
+        isSystem: true,
+        isActive: true,
+      },
+      update: { name: row.name, parentId },
+    });
+  }
+}
 
 async function main() {
   const existing = await prisma.user.findFirst({
@@ -38,6 +105,8 @@ async function main() {
       update: {},
     });
   }
+
+  await seedCoa();
 
   const existingCompanies = await prisma.company.findMany({
     where: { deletedAt: null },
