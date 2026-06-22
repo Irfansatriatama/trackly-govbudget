@@ -30,6 +30,7 @@ import { SettingsModule } from './settings/settings.module';
 import { ReportsModule } from './reports/reports.module';
 import { UploadModule } from './upload/upload.module';
 import { BudgetModule } from './budget/budget.module';
+import { UnitsModule } from './units/units.module';
 import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.module';
 
 @Module({
@@ -69,6 +70,7 @@ import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.mo
     ReportsModule,
     UploadModule,
     BudgetModule,
+    UnitsModule,
     DeadlineReminderModule,
   ],
 })
