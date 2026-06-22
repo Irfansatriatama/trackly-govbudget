@@ -39,7 +39,7 @@ import { ImageDropZone } from "@/components/ui/image-drop-zone";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { MEMBER_ROLE_OPTIONS } from "@/lib/user-status-badge";
-import type { UnitAccessRow, UnitRow } from "@/lib/unit-types";
+import { formatUnitLabel, type UnitAccessRow, type UnitRow } from "@/lib/unit-types";
 import { toast } from "sonner";
 export type MemberRow = {
   id: string;
@@ -64,6 +64,8 @@ export type MemberRow = {
   linkedin?: string | null;
   github?: string | null;
   lastLogin?: string | null;
+  primaryUnitId?: string | null;
+  primaryUnit?: { id: string; name: string; code?: string | null } | null;
   unitAccess?: UnitAccessRow[];
 };
 
@@ -176,6 +178,7 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [removeAvatar, setRemoveAvatar] = useState(false);
   const [activeTab, setActiveTab] = useState<"personal" | "units">("personal");
+  const [primaryUnitId, setPrimaryUnitId] = useState("");
   const [unitIds, setUnitIds] = useState<string[]>([]);
 
   const unitsQ = useQuery({
@@ -184,7 +187,7 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
       const res = await api.get<UnitRow[]>("/api/units");
       return res.data;
     },
-    enabled: open && isEdit,
+    enabled: open,
   });
 
   const memberDetailQ = useQuery({
@@ -194,17 +197,44 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
       return res.data;
     },
     enabled: open && isEdit && !!member?.id,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
   useEffect(() => {
     if (!open) {
       setActiveTab("personal");
+      setPrimaryUnitId("");
+      setUnitIds([]);
       return;
     }
-    if (!isEdit) return;
-    const access = memberDetailQ.data?.unitAccess ?? member?.unitAccess;
-    if (access) setUnitIds(access.map((u) => u.unitId));
-  }, [open, isEdit, memberDetailQ.data, member?.unitAccess]);
+    if (!isEdit) {
+      setPrimaryUnitId("");
+      setUnitIds([]);
+      return;
+    }
+    if (memberDetailQ.isFetching) return;
+
+    const detail = memberDetailQ.data ?? member;
+    if (!detail) return;
+    setPrimaryUnitId(detail.primaryUnitId ?? detail.primaryUnit?.id ?? "");
+    setUnitIds((detail.unitAccess ?? []).map((u) => u.unitId));
+  }, [
+    open,
+    isEdit,
+    memberDetailQ.data,
+    memberDetailQ.isFetching,
+    member,
+  ]);
+
+  const primaryUnitLabel = useMemo(() => {
+    if (!primaryUnitId) return null;
+    const fromList = (unitsQ.data ?? []).find((u) => u.id === primaryUnitId);
+    if (fromList) return formatUnitLabel(fromList);
+    const fromMember = memberDetailQ.data?.primaryUnit ?? member?.primaryUnit;
+    if (fromMember) return formatUnitLabel(fromMember);
+    return unitsQ.isLoading ? "Memuat…" : null;
+  }, [primaryUnitId, unitsQ.data, unitsQ.isLoading, memberDetailQ.data, member]);
 
   useEffect(() => {
     if (!open) return;
@@ -327,7 +357,7 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
   );
 
   const saveM = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (): Promise<{ userId: string; saved?: MemberRow }> => {
       const name = form.name.trim();
       const username = form.username.trim();
       const email = form.email.trim();
@@ -394,10 +424,26 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
           linkedin: form.linkedin.trim() || undefined,
           github: form.github.trim() || undefined,
         });
-        if (avatarFile && created?.id) {
-          const { url } = await uploadFile(avatarFile, "avatars");
-          await api.patch(`/api/users/${created.id}`, { image: url });
+        if (created?.id) {
+          const patchAfterCreate: Record<string, unknown> = {};
+          if (avatarFile) {
+            const { url } = await uploadFile(avatarFile, "avatars");
+            patchAfterCreate.image = url;
+          }
+          if (form.role !== "client") {
+            patchAfterCreate.primaryUnitId = primaryUnitId || null;
+            patchAfterCreate.unitIds = unitIds;
+          }
+          if (Object.keys(patchAfterCreate).length > 0) {
+            const { data: saved } = await api.patch<MemberRow>(
+              `/api/users/${created.id}`,
+              patchAfterCreate,
+            );
+            return { userId: created.id, saved };
+          }
+          return { userId: created.id };
         }
+        throw new Error("Failed to create member");
       } else {
         const patchBody: Record<string, unknown> = {
           username,
@@ -430,17 +476,34 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
         } else if (removeAvatar) {
           patchBody.image = "";
         }
-        await api.patch(`/api/users/${member!.id}`, { ...patchBody, unitIds });
+        const unitPatch =
+          form.role !== "client"
+            ? { primaryUnitId: primaryUnitId || null, unitIds }
+            : {};
+        const { data: saved } = await api.patch<MemberRow>(
+          `/api/users/${member!.id}`,
+          {
+            ...patchBody,
+            ...unitPatch,
+          },
+        );
         if (form.password) {
           await api.patch(`/api/users/${member!.id}/password`, {
             password: form.password,
           });
         }
+        return { userId: member!.id, saved };
       }
     },
-    onSuccess: () => {
+    onSuccess: ({ userId, saved }) => {
+      if (saved) {
+        qc.setQueryData(["users", userId, "detail"], saved);
+      } else {
+        void qc.invalidateQueries({ queryKey: ["users", userId, "detail"] });
+      }
       qc.invalidateQueries({ queryKey: ["users", "admin-list"] });
       qc.invalidateQueries({ queryKey: ["users", "for-assets"] });
+      void qc.invalidateQueries({ queryKey: ["user", "me", userId] });
       clearFormDraft(
         member ? FormDraftKeys.memberEdit(member.id) : FormDraftKeys.memberCreate(),
       );
@@ -466,7 +529,7 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton
-        className="flex max-h-[min(92vh,880px)] w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        className="flex h-[min(92vh,880px)] w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
       >
         <DialogHeader className="border-border shrink-0 border-b px-6 py-4">
           <DialogTitle>
@@ -475,32 +538,32 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
           <DialogDescription>
             {isEdit
               ? "Update profile, role, and access. Leave password blank to keep the current one."
-              : "Create a team account. The member can sign in with username and password."}
+              : "Create a team account and set unit access."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-          {isEdit ? (
-            <div className="mb-4 flex gap-1 border-b">
-              {(["personal", "units"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  className={cn(
-                    "border-b-2 px-3 py-2 text-sm font-medium transition-colors",
-                    activeTab === tab
-                      ? "border-primary text-primary"
-                      : "text-muted-foreground hover:text-foreground border-transparent",
-                  )}
-                  onClick={() => setActiveTab(tab)}
-                >
-                  {tab === "personal" ? "Informasi Personal" : "Akses Unit"}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <div className="mb-4 flex gap-1 border-b">
+            {(["personal", "units"] as const)
+              .filter((tab) => tab !== "units" || form.role !== "client")
+              .map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                className={cn(
+                  "border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+                  activeTab === tab
+                    ? "border-primary text-primary"
+                    : "text-muted-foreground hover:text-foreground border-transparent",
+                )}
+                onClick={() => setActiveTab(tab)}
+              >
+                {tab === "personal" ? "Informasi Personal" : "Akses Unit"}
+              </button>
+            ))}
+          </div>
 
-          {(!isEdit || activeTab === "personal") ? (
+          {activeTab === "personal" ? (
           <>
           <FormSectionTitle>Identity</FormSectionTitle>
           <FormRow>
@@ -884,53 +947,102 @@ export function MemberModal({ open, onOpenChange, member }: MemberModalProps) {
             }}
           />
           </>
-          ) : null}
-
-          {isEdit && activeTab === "units" ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <FormSectionTitle>Akses Unit</FormSectionTitle>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!(unitsQ.data?.length ?? 0)}
-                  onClick={() => setUnitIds((unitsQ.data ?? []).map((u) => u.id))}
+          ) : (
+            <div className="space-y-6">
+              <FormGroup>
+                <Label>
+                  Unit asal <span className="text-destructive">*</span>
+                </Label>
+                <Select
+                  value={primaryUnitId || "__none__"}
+                  onValueChange={(v) => {
+                    const next = !v || v === "__none__" ? "" : v;
+                    setPrimaryUnitId(next);
+                    if (next) {
+                      setUnitIds((prev) => prev.filter((id) => id !== next));
+                    }
+                  }}
+                  disabled={unitsQ.isLoading || !(unitsQ.data?.length ?? 0)}
                 >
-                  Pilih Semua
-                </Button>
-              </div>
-              {unitsQ.isLoading ? (
-                <p className="text-muted-foreground text-sm">Memuat unit…</p>
-              ) : (unitsQ.data ?? []).length === 0 ? (
-                <p className="text-muted-foreground text-sm">Belum ada unit.</p>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {(unitsQ.data ?? []).map((unit) => (
-                    <label
-                      key={unit.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-md border p-3"
-                    >
-                      <Checkbox
-                        checked={unitIds.includes(unit.id)}
-                        onCheckedChange={(checked) => {
-                          setUnitIds((prev) =>
-                            checked
-                              ? [...prev, unit.id]
-                              : prev.filter((id) => id !== unit.id),
-                          );
-                        }}
-                      />
-                      <span className="text-sm">
+                  <SelectTrigger>
+                    <SelectValue placeholder="Pilih unit asal">
+                      {primaryUnitLabel}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">— Belum dipilih —</SelectItem>
+                    {(unitsQ.data ?? []).map((unit) => (
+                      <SelectItem key={unit.id} value={unit.id}>
                         {unit.name}
                         {unit.code ? ` (${unit.code})` : ""}
-                      </span>
-                    </label>
-                  ))}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-muted-foreground text-xs">
+                  Unit tempat user bernaung. Wajib diisi untuk akses anggaran.
+                </p>
+              </FormGroup>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <FormSectionTitle>Akses unit lain</FormSectionTitle>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!(unitsQ.data?.length ?? 0)}
+                    onClick={() =>
+                      setUnitIds(
+                        (unitsQ.data ?? [])
+                          .map((u) => u.id)
+                          .filter((id) => id !== primaryUnitId),
+                      )
+                    }
+                  >
+                    Pilih Semua
+                  </Button>
                 </div>
-              )}
+                <p className="text-muted-foreground text-xs">
+                  Unit tambahan untuk melihat transaksi unit tersebut (selain
+                  unit asal).
+                </p>
+                {unitsQ.isLoading ? (
+                  <p className="text-muted-foreground text-sm">Memuat unit…</p>
+                ) : (unitsQ.data ?? []).length === 0 ? (
+                  <p className="text-muted-foreground text-sm">
+                    Belum ada unit. Tambahkan unit terlebih dahulu di menu Unit.
+                  </p>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {(unitsQ.data ?? [])
+                      .filter((unit) => unit.id !== primaryUnitId)
+                      .map((unit) => (
+                        <label
+                          key={unit.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md border p-3"
+                        >
+                          <Checkbox
+                            checked={unitIds.includes(unit.id)}
+                            onCheckedChange={(checked) => {
+                              setUnitIds((prev) =>
+                                checked
+                                  ? [...prev, unit.id]
+                                  : prev.filter((id) => id !== unit.id),
+                              );
+                            }}
+                          />
+                          <span className="text-sm">
+                            {unit.name}
+                            {unit.code ? ` (${unit.code})` : ""}
+                          </span>
+                        </label>
+                      ))}
+                  </div>
+                )}
+              </div>
             </div>
-          ) : null}
+          )}
         </div>
 
         <div className="bg-muted/40 flex shrink-0 justify-end gap-2 border-t px-6 py-4">

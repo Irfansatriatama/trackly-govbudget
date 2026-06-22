@@ -82,7 +82,25 @@ export function UnitsPageClient() {
       setFormOpen(false);
       setEditing(null);
     },
-    onError: () => toast.error("Gagal menyimpan unit"),
+    onError: (err: unknown) => {
+      const msg =
+        err &&
+        typeof err === "object" &&
+        "response" in err &&
+        err.response &&
+        typeof err.response === "object" &&
+        "data" in err.response &&
+        err.response.data &&
+        typeof err.response.data === "object" &&
+        "message" in err.response.data
+          ? String(
+              (err.response.data as { message: string | string[] }).message,
+            )
+          : null;
+      toast.error(
+        Array.isArray(msg) ? msg.join(", ") : msg || "Gagal menyimpan unit",
+      );
+    },
   });
 
   const deleteMutation = useMutation({

@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatUnitLabel } from "@/lib/unit-types";
 import { toast } from "sonner";
 
 type UserMe = {
@@ -42,6 +43,12 @@ type UserMe = {
   linkedin?: string | null;
   github?: string | null;
   createdAt: string;
+  primaryUnitId?: string | null;
+  primaryUnit?: { id: string; name: string; code?: string | null } | null;
+  unitAccess?: {
+    unitId: string;
+    unit: { id: string; name: string; code?: string | null };
+  }[];
 };
 
 function initials(name: string) {
@@ -408,6 +415,49 @@ export function ProfilePageClient() {
               Informasi ini dikelola oleh admin. Hubungi admin untuk melakukan
               perubahan.
             </p>
+
+            {u.role !== "client" ? (
+              <>
+                <FormSectionTitle className="mt-6">Unit</FormSectionTitle>
+                <FormRow>
+                  <FormGroup>
+                    <Label htmlFor="pf-unit">Unit asal</Label>
+                    <Input
+                      id="pf-unit"
+                      value={
+                        u.primaryUnit
+                          ? formatUnitLabel(u.primaryUnit)
+                          : displayOrDash(null)
+                      }
+                      disabled
+                      readOnly
+                      className="bg-muted/50"
+                    />
+                  </FormGroup>
+                  <FormGroup>
+                    <Label htmlFor="pf-unit-extra">Akses unit lain</Label>
+                    <Input
+                      id="pf-unit-extra"
+                      value={
+                        (u.unitAccess?.length ?? 0) > 0
+                          ? (u.unitAccess ?? [])
+                              .map((a) => formatUnitLabel(a.unit))
+                              .join(", ")
+                          : displayOrDash(null)
+                      }
+                      disabled
+                      readOnly
+                      className="bg-muted/50"
+                    />
+                  </FormGroup>
+                </FormRow>
+                <p className="text-muted-foreground mt-3 text-xs">
+                  Unit dikelola oleh admin melalui menu Members. Hubungi admin
+                  untuk melakukan perubahan.
+                </p>
+              </>
+            ) : null}
+
             <FormSectionTitle className="mt-6">Akademik (opsional)</FormSectionTitle>
             <FormRow>
               <FormGroup>

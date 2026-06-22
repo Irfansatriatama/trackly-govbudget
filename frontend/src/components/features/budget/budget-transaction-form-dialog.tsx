@@ -217,10 +217,13 @@ export function BudgetTransactionFormDialog({
 
   useEffect(() => {
     if (!open || editing) return;
-    if (!unitId && meMeta?.unitAccess?.[0]) {
-      setUnitId(meMeta.unitAccess[0].unitId);
-    }
-  }, [open, editing, unitId, meMeta?.unitAccess]);
+    if (unitId) return;
+    const defaultUnit =
+      meMeta?.primaryUnitId ??
+      meMeta?.unitAccess?.find((u) => u.isPrimary)?.unitId ??
+      meMeta?.unitAccess?.[0]?.unitId;
+    if (defaultUnit) setUnitId(defaultUnit);
+  }, [open, editing, unitId, meMeta?.primaryUnitId, meMeta?.unitAccess]);
 
   const total = useMemo(
     () =>
