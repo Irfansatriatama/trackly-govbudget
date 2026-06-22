@@ -31,6 +31,7 @@ import { ReportsModule } from './reports/reports.module';
 import { UploadModule } from './upload/upload.module';
 import { BudgetModule } from './budget/budget.module';
 import { UnitsModule } from './units/units.module';
+import { ApprovalReminderModule } from './approval-reminder/approval-reminder.module';
 import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.module';
 
 @Module({
@@ -71,6 +72,7 @@ import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.mo
     UploadModule,
     BudgetModule,
     UnitsModule,
+    ApprovalReminderModule,
     DeadlineReminderModule,
   ],
 })
