@@ -4,48 +4,41 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
-  FolderKanban,
-  ListTodo,
   Users,
   CalendarDays,
   Bell,
-  FileText,
   Building2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/** Parity `_reference/index.html` + notifikasi (SIMPRO). */
 const baseItems = [
-  { href: "/dashboard", label: "Home", icon: LayoutDashboard },
-  { href: "/projects", label: "Projects", icon: FolderKanban },
   {
-    href: "/my-tasks",
-    label: "My tasks",
-    icon: ListTodo,
+    href: "/budget/dashboard",
+    label: "Dashboard",
+    icon: LayoutDashboard,
     excludeRoles: ["viewer", "client"],
   },
-  { href: "/clients", label: "Clients", icon: Building2, managementOnly: true },
+  { href: "/meetings", label: "Meetings", icon: CalendarDays },
   {
     href: "/members",
     label: "Members",
     icon: Users,
     adminOnly: true,
   },
-  /* { href: "/assets", label: "Assets", icon: Package, managementOnly: true }, */ // hidden — fitur belum diaktifkan
-  { href: "/meetings", label: "Meetings", icon: CalendarDays },
-  { href: "/notes", label: "Notes", icon: FileText },
+  {
+    href: "/units",
+    label: "Units",
+    icon: Building2,
+    adminOnly: true,
+  },
   { href: "/notifications", label: "Alerts", icon: Bell },
 ];
 
 export function MobileNav({ role }: { role: string }) {
   const pathname = usePathname();
-  const isManagement = role === "admin" || role === "pm";
 
   const items = baseItems.filter((item) => {
     if ("adminOnly" in item && item.adminOnly && role !== "admin") {
-      return false;
-    }
-    if ("managementOnly" in item && item.managementOnly && !isManagement) {
       return false;
     }
     if (

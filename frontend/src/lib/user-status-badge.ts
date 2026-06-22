@@ -60,9 +60,9 @@ export function memberRoleLabel(role: string): string {
     case "admin":
       return "Admin";
     case "pm":
-      return "Project Manager";
+      return "Manager";
     case "developer":
-      return "Developer";
+      return "Staff";
     case "viewer":
       return "Viewer";
     case "client":
@@ -71,6 +71,14 @@ export function memberRoleLabel(role: string): string {
       return role;
   }
 }
+
+/** Roles shown in member form dropdown (client hidden). */
+export const MEMBER_ROLE_OPTIONS = [
+  { value: "admin", label: "Admin" },
+  { value: "pm", label: "Manager" },
+  { value: "developer", label: "Staff" },
+  { value: "viewer", label: "Viewer" },
+] as const;
 
 export function memberRoleBadgeVariant(
   role: string,

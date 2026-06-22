@@ -61,24 +61,10 @@ const NAV_SECTIONS: NavSection[] = [
     section: null,
     items: [
       {
-        href: "/dashboard",
+        href: "/budget/dashboard",
         label: "Dashboard",
         icon: LayoutDashboard,
-        tooltip: "Ringkasan proyek, statistik, dan tugas Anda",
-      },
-      {
-        href: "/projects",
-        label: "Projects",
-        icon: FolderKanban,
-        tooltip: "Semua proyek — board, sprint, Gantt, dan lainnya",
-      },
-      {
-        href: "/my-tasks",
-        label: "My tasks",
-        icon: ListTodo,
-        tooltip:
-          "Task Anda lintas proyek — board / list, sinkron dengan board proyek",
-        excludeRoles: ["viewer", "client"],
+        tooltip: "Dashboard anggaran",
       },
     ],
   },
@@ -92,28 +78,15 @@ const NAV_SECTIONS: NavSection[] = [
         tooltip: "Jadwal meeting, agenda, dan notulensi",
       },
       {
-        href: "/notes",
-        label: "Personal Notes",
-        icon: FileText,
-        tooltip: "Catatan pribadi — hanya Anda",
-      },
-      {
         label: "Budget",
         icon: Wallet,
-        tooltip: "Monitoring anggaran — dashboard & transaksi",
+        tooltip: "Monitoring anggaran",
         excludeRoles: ["viewer", "client"],
         children: [
-          {
-            href: "/budget/dashboard",
-            label: "Dashboard",
-            icon: LayoutGrid,
-            roles: ["admin"],
-          },
           {
             href: "/budget",
             label: "Kelola Transaksi",
             icon: Table2,
-            roles: ["admin", "pm", "developer"],
           },
           {
             href: "/budget/allocations",
@@ -123,21 +96,25 @@ const NAV_SECTIONS: NavSection[] = [
           },
         ],
       },
-      {
-        href: "/clients",
-        label: "Clients",
-        icon: Building2,
-        tooltip: "Perusahaan klien dan kontak",
-        roles: ["admin", "pm"],
-      },
+    ],
+  },
+  {
+    section: "Master",
+    items: [
       {
         href: "/members",
-        label: "Members",
+        label: "Member",
         icon: Users,
-        tooltip: "Anggota tim, peran, dan akun (admin)",
+        tooltip: "Anggota tim dan akses unit",
         roles: ["admin"],
       },
-      /* assets — hidden, fitur belum diaktifkan */
+      {
+        href: "/units",
+        label: "Unit",
+        icon: Building2,
+        tooltip: "Master unit organisasi",
+        roles: ["admin"],
+      },
     ],
   },
 ];
@@ -145,9 +122,6 @@ const NAV_SECTIONS: NavSection[] = [
 function isNavChildActive(href: string, pathname: string) {
   if (href === "/budget") {
     return pathname === "/budget";
-  }
-  if (href === "/dashboard") {
-    return pathname === "/dashboard" || pathname === "/";
   }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -469,7 +443,7 @@ export function Sidebar({ role }: { role: string }) {
 
   const headerBrand = (
     <Link
-      href="/dashboard"
+      href="/budget/dashboard"
       className={cn(
         "flex min-w-0 items-center gap-2 font-semibold tracking-tight",
         collapsed ? "justify-center" : "",

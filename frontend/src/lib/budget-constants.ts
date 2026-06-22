@@ -13,9 +13,10 @@ export const BUDGET_CATEGORIES = [
 
 export const BUDGET_STATUSES = [
   { value: "draft", label: "Draft" },
-  { value: "pending_approval", label: "Awaiting Approval" },
-  { value: "approved", label: "Approved" },
-  { value: "rejected", label: "Rejected" },
+  { value: "awaiting_approval", label: "Menunggu Persetujuan" },
+  { value: "pending_approval", label: "Menunggu Persetujuan" },
+  { value: "approved", label: "Disetujui" },
+  { value: "rejected", label: "Ditolak" },
 ] as const;
 
 export const BUDGET_STATUS_FILTER_ITEMS = [
@@ -62,6 +63,7 @@ export function budgetStatusClass(status: string) {
     case "approved":
       return "bg-emerald-100 text-emerald-800 ring-emerald-200";
     case "pending_approval":
+    case "awaiting_approval":
       return "bg-amber-100 text-amber-800 ring-amber-200";
     case "rejected":
       return "bg-red-100 text-red-800 ring-red-200";
