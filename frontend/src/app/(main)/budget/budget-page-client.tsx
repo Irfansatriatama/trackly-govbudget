@@ -9,14 +9,13 @@ import {
   Pencil,
   Plus,
   Send,
-  Settings2,
   Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import { BudgetApproverConfigDialog } from "@/components/features/budget/budget-approver-config-dialog";
 import { BudgetTransactionApprovalDialog } from "@/components/features/budget/budget-transaction-approval-dialog";
+import { BudgetApprovalProgress } from "@/components/features/budget/budget-approval-progress";
 import { BudgetTransactionDetailSheet } from "@/components/features/budget/budget-transaction-detail-sheet";
 import { BudgetTransactionFormDialog } from "@/components/features/budget/budget-transaction-form-dialog";
 import { ActiveFilterChips } from "@/components/features/crud/active-filter-chips";
@@ -162,7 +161,6 @@ export function BudgetPageClient() {
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "developer";
 
-  const [approverConfigOpen, setApproverConfigOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [take, setTake] = useState<ListPageSize>(10);
@@ -368,16 +366,6 @@ export function BudgetPageClient() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {isAdmin ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setApproverConfigOpen(true)}
-            >
-              <Settings2 className="mr-1 size-4" />
-              Konfigurasi Approver
-            </Button>
-          ) : null}
           <Button
             type="button"
             onClick={() => {
@@ -494,14 +482,22 @@ export function BudgetPageClient() {
                         {tx.notes?.trim() || "—"}
                       </TableCell>
                       <TableCell>
-                        <span
-                          className={cn(
-                            "inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
-                            budgetStatusClass(tx.status),
-                          )}
-                        >
-                          {budgetStatusLabel(tx.status)}
-                        </span>
+                        <div className="space-y-1">
+                          <span
+                            className={cn(
+                              "inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset",
+                              budgetStatusClass(tx.status),
+                            )}
+                          >
+                            {budgetStatusLabel(tx.status)}
+                          </span>
+                          {tx.status === "awaiting_approval" ||
+                          tx.status === "pending_approval" ? (
+                            <BudgetApprovalProgress
+                              approvers={tx.transactionApprovers}
+                            />
+                          ) : null}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end">
@@ -548,7 +544,8 @@ export function BudgetPageClient() {
                                 </DropdownMenuItem>
                               ) : null}
                               {tx.status === "draft" ||
-                              tx.status === "pending_approval" ? (
+                              tx.status === "pending_approval" ||
+                              tx.status === "awaiting_approval" ? (
                                 <>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuItem
@@ -584,11 +581,6 @@ export function BudgetPageClient() {
             />
           ) : null}
       </div>
-
-      <BudgetApproverConfigDialog
-        open={approverConfigOpen}
-        onOpenChange={setApproverConfigOpen}
-      />
 
       <BudgetTransactionFormDialog
         open={formOpen}
