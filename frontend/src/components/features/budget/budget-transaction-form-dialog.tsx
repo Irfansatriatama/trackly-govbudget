@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { Paperclip, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -24,14 +25,32 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/lib/api/client";
+import { useSession } from "@/lib/auth-client";
 import {
   BUDGET_CATEGORIES,
   BUDGET_TRANSACTION_TYPES,
 } from "@/lib/budget-constants";
-import type { BudgetItemRow, BudgetTransactionRow } from "@/lib/budget-types";
-import { uploadFiles } from "@/lib/upload";
+import type {
+  BudgetAvailableApprover,
+  BudgetItemRow,
+  BudgetMeMeta,
+  BudgetTransactionRow,
+} from "@/lib/budget-types";
+import { uploadFile, uploadFiles } from "@/lib/upload";
+import { memberRoleLabel } from "@/lib/user-status-badge";
 
 type ItemForm = BudgetItemRow;
+
+type InvoiceForm = {
+  title: string;
+  number: string;
+  date: string;
+  documentUrl: string;
+  taxNumber: string;
+  receiptNumber: string;
+  notes: string;
+};
 
 const emptyItem = (): ItemForm => ({
   name: "",
@@ -41,7 +60,20 @@ const emptyItem = (): ItemForm => ({
   subtotal: 0,
 });
 
+const emptyInvoice = (): InvoiceForm => ({
+  title: "",
+  number: "",
+  date: "",
+  documentUrl: "",
+  taxNumber: "",
+  receiptNumber: "",
+  notes: "",
+});
+
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+const parseRibuan = (s: string) => parseInt(s.replace(/\./g, ""), 10) || 0;
+const formatRibuan = (n: number) => new Intl.NumberFormat("id-ID").format(n);
 
 function formatFileSize(bytes: number) {
   if (bytes >= 1024 * 1024) {
@@ -76,16 +108,57 @@ export function BudgetTransactionFormDialog({
   onSave: (payload: Record<string, unknown>) => Promise<void>;
   saving?: boolean;
 }) {
+  const { data: session } = useSession();
+
+  const { data: meMeta } = useQuery({
+    queryKey: ["budget", "me"],
+    queryFn: async () => {
+      const res = await api.get<BudgetMeMeta>("/api/budget/meta/me");
+      return res.data;
+    },
+    enabled: open,
+  });
+
+  const { data: availableApprovers = [] } = useQuery({
+    queryKey: ["budget", "available-approvers"],
+    queryFn: async () => {
+      const res = await api.get<BudgetAvailableApprover[]>(
+        "/api/budget/available-approvers",
+      );
+      return res.data;
+    },
+    enabled: open,
+  });
+
   const [title, setTitle] = useState("");
   const [type, setType] = useState("expense");
   const [category, setCategory] = useState("operational");
   const [transactionDate, setTransactionDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [unitId, setUnitId] = useState("");
+  const [approverIds, setApproverIds] = useState<string[]>([]);
+  const [approverPick, setApproverPick] = useState("");
+  const [invoice, setInvoice] = useState<InvoiceForm>(emptyInvoice());
   const [items, setItems] = useState<ItemForm[]>([emptyItem()]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [pendingInvoiceFile, setPendingInvoiceFile] = useState<File | null>(
+    null,
+  );
   const [existingAttachments, setExistingAttachments] = useState<
     { url: string; name: string }[]
   >([]);
+
+  const approversReadonly =
+    editing?.status === "awaiting_approval" ||
+    editing?.status === "pending_approval";
+
+  const unitOptions = meMeta?.unitAccess ?? [];
+
+  const requesterName =
+    editing?.requesterName ??
+    editing?.requester?.name ??
+    session?.user?.name ??
+    "—";
 
   useEffect(() => {
     if (!open) return;
@@ -95,6 +168,19 @@ export function BudgetTransactionFormDialog({
       setCategory(editing.category);
       setTransactionDate(editing.transactionDate.slice(0, 10));
       setNotes(editing.notes ?? "");
+      setUnitId(editing.unitId ?? editing.unit?.id ?? "");
+      setApproverIds(
+        editing.transactionApprovers?.map((a) => a.userId) ?? [],
+      );
+      setInvoice({
+        title: editing.invoiceTitle ?? "",
+        number: editing.invoiceNumber ?? "",
+        date: editing.invoiceDate?.slice(0, 10) ?? "",
+        documentUrl: editing.invoiceDocumentUrl ?? "",
+        taxNumber: editing.taxInvoiceNumber ?? "",
+        receiptNumber: editing.receiptNumber ?? "",
+        notes: editing.invoiceNotes ?? "",
+      });
       setItems(
         editing.items?.length
           ? editing.items.map((it) => ({
@@ -110,17 +196,31 @@ export function BudgetTransactionFormDialog({
         (editing.attachments ?? []).map((a) => ({ url: a.url, name: a.name })),
       );
       setPendingFiles([]);
+      setPendingInvoiceFile(null);
+      setApproverPick("");
     } else {
       setTitle("");
       setType("expense");
       setCategory("operational");
       setTransactionDate(new Date().toISOString().slice(0, 10));
       setNotes("");
+      setUnitId("");
+      setApproverIds([]);
+      setInvoice(emptyInvoice());
       setItems([emptyItem()]);
       setExistingAttachments([]);
       setPendingFiles([]);
+      setPendingInvoiceFile(null);
+      setApproverPick("");
     }
   }, [open, editing]);
+
+  useEffect(() => {
+    if (!open || editing) return;
+    if (!unitId && meMeta?.unitAccess?.[0]) {
+      setUnitId(meMeta.unitAccess[0].unitId);
+    }
+  }, [open, editing, unitId, meMeta?.unitAccess]);
 
   const total = useMemo(
     () =>
@@ -129,6 +229,24 @@ export function BudgetTransactionFormDialog({
         0,
       ),
     [items],
+  );
+
+  const selectedApprovers = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string }>();
+    for (const a of availableApprovers) {
+      byId.set(a.id, { id: a.id, name: a.name });
+    }
+    for (const ta of editing?.transactionApprovers ?? []) {
+      if (!byId.has(ta.userId)) {
+        byId.set(ta.userId, { id: ta.userId, name: ta.user.name });
+      }
+    }
+    return approverIds.map((id) => byId.get(id) ?? { id, name: id });
+  }, [approverIds, availableApprovers, editing?.transactionApprovers]);
+
+  const approverSelectOptions = useMemo(
+    () => availableApprovers.filter((a) => !approverIds.includes(a.id)),
+    [availableApprovers, approverIds],
   );
 
   const updateItem = (idx: number, patch: Partial<ItemForm>) => {
@@ -142,11 +260,26 @@ export function BudgetTransactionFormDialog({
     );
   };
 
+  const addApprover = (id: string) => {
+    if (!id || approverIds.includes(id)) return;
+    setApproverIds((prev) => [...prev, id]);
+    setApproverPick("");
+  };
+
   const handleSubmit = async () => {
     if (!title.trim()) {
       toast.error("Judul wajib diisi.");
       return;
     }
+    if (!unitId) {
+      toast.error("Unit pemohon wajib dipilih.");
+      return;
+    }
+    if (!approversReadonly && approverIds.length < 1) {
+      toast.error("Minimal 1 approver wajib dipilih.");
+      return;
+    }
+
     let attachments = [...existingAttachments];
     if (pendingFiles.length) {
       const uploaded = await uploadFiles(pendingFiles, "budget");
@@ -160,12 +293,30 @@ export function BudgetTransactionFormDialog({
         })),
       ];
     }
+
+    let invoiceDocumentUrl = invoice.documentUrl.trim() || undefined;
+    if (pendingInvoiceFile) {
+      const uploaded = await uploadFile(pendingInvoiceFile, "invoice");
+      invoiceDocumentUrl = uploaded.url;
+    }
+
+    const hasInvoiceData =
+      invoice.title.trim() ||
+      invoice.number.trim() ||
+      invoice.date ||
+      invoiceDocumentUrl ||
+      invoice.taxNumber.trim() ||
+      invoice.receiptNumber.trim() ||
+      invoice.notes.trim();
+
     await onSave({
       title: title.trim(),
       type,
       category,
       transactionDate,
       notes: notes.trim() || undefined,
+      unitId,
+      approverIds,
       totalAmount: total,
       items: items
         .filter((it) => it.name.trim())
@@ -177,8 +328,21 @@ export function BudgetTransactionFormDialog({
           subtotal: Number(it.quantity) * Number(it.unitPrice),
         })),
       attachments,
+      ...(hasInvoiceData
+        ? {
+            invoiceTitle: invoice.title.trim() || undefined,
+            invoiceNumber: invoice.number.trim() || undefined,
+            invoiceDate: invoice.date || undefined,
+            invoiceDocumentUrl,
+            taxInvoiceNumber: invoice.taxNumber.trim() || undefined,
+            receiptNumber: invoice.receiptNumber.trim() || undefined,
+            invoiceNotes: invoice.notes.trim() || undefined,
+          }
+        : {}),
     });
   };
+
+  const approverRoleLabel = memberRoleLabel("pm");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -194,9 +358,52 @@ export function BudgetTransactionFormDialog({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           <div className="space-y-2">
+            <Label>Nomor transaksi</Label>
+            <Input
+              readOnly
+              value={editing?.transactionNumber ?? "-"}
+              className="bg-muted/50"
+            />
+          </div>
+
+          <div className="space-y-2">
             <Label>Judul / nama pengajuan</Label>
             <Input value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Nama pemohon</Label>
+              <Input
+                readOnly
+                value={requesterName}
+                className="bg-muted/50"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Unit pemohon</Label>
+              <Select
+                value={unitId}
+                onValueChange={(v) => v && setUnitId(v)}
+                items={unitOptions.map((u) => ({
+                  value: u.unitId,
+                  label: u.unit.name,
+                }))}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Pilih unit" />
+                </SelectTrigger>
+                <SelectContent>
+                  {unitOptions.map((u) => (
+                    <SelectItem key={u.unitId} value={u.unitId}>
+                      {u.unit.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Jenis transaksi</Label>
@@ -289,12 +496,12 @@ export function BudgetTransactionFormDialog({
                   />
                   <Input
                     className="sm:col-span-3"
-                    type="number"
-                    min={0}
                     placeholder="Harga satuan"
-                    value={it.unitPrice || ""}
+                    value={it.unitPrice ? formatRibuan(it.unitPrice) : ""}
                     onChange={(e) =>
-                      updateItem(idx, { unitPrice: Number(e.target.value) })
+                      updateItem(idx, {
+                        unitPrice: parseRibuan(e.target.value),
+                      })
                     }
                   />
                   <Button
@@ -392,6 +599,204 @@ export function BudgetTransactionFormDialog({
                 ))}
               </div>
             ) : null}
+          </div>
+
+          <div className="space-y-3 border-t pt-4">
+            <p className="text-sm font-medium">Informasi invoice (opsional)</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2 sm:col-span-2">
+                <Label>Judul invoice</Label>
+                <Input
+                  value={invoice.title}
+                  onChange={(e) =>
+                    setInvoice((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Nomor invoice</Label>
+                <Input
+                  value={invoice.number}
+                  onChange={(e) =>
+                    setInvoice((prev) => ({ ...prev, number: e.target.value }))
+                  }
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Tanggal invoice</Label>
+                <Input
+                  type="date"
+                  value={invoice.date}
+                  onChange={(e) =>
+                    setInvoice((prev) => ({ ...prev, date: e.target.value }))
+                  }
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label>Dokumen invoice</Label>
+                <FileDropZone
+                  busy={saving}
+                  onFiles={(files) => {
+                    const file = files[0];
+                    if (!file) return;
+                    if (file.size > MAX_ATTACHMENT_BYTES) {
+                      toast.warning(`"${file.name}" melebihi 10 MB.`);
+                      return;
+                    }
+                    setPendingInvoiceFile(file);
+                    setInvoice((prev) => ({ ...prev, documentUrl: "" }));
+                  }}
+                  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.zip"
+                  label="Seret file ke sini atau klik untuk memilih"
+                  hint="PDF, gambar, dokumen — maks 10 MB"
+                />
+                {invoice.documentUrl && !pendingInvoiceFile ? (
+                  <div className="flex items-center justify-between rounded-lg border bg-muted/30 px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Paperclip className="text-muted-foreground size-3.5 shrink-0" />
+                      <span className="truncate text-sm">
+                        {invoice.documentUrl.split("/").pop() ?? "Dokumen"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-destructive ml-2 shrink-0 rounded p-0.5"
+                      aria-label="Hapus dokumen invoice"
+                      onClick={() =>
+                        setInvoice((prev) => ({ ...prev, documentUrl: "" }))
+                      }
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ) : null}
+                {pendingInvoiceFile ? (
+                  <div className="flex items-center justify-between rounded-lg border px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Paperclip className="text-muted-foreground size-3.5 shrink-0" />
+                      <span className="truncate text-sm">
+                        {pendingInvoiceFile.name}
+                      </span>
+                      <span className="text-muted-foreground shrink-0 text-[11px]">
+                        {formatFileSize(pendingInvoiceFile.size)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-destructive ml-2 shrink-0 rounded p-0.5"
+                      aria-label={`Hapus ${pendingInvoiceFile.name}`}
+                      onClick={() => setPendingInvoiceFile(null)}
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <Label>Nomor faktur pajak</Label>
+                <Input
+                  value={invoice.taxNumber}
+                  onChange={(e) =>
+                    setInvoice((prev) => ({
+                      ...prev,
+                      taxNumber: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Nomor kwitansi</Label>
+                <Input
+                  value={invoice.receiptNumber}
+                  onChange={(e) =>
+                    setInvoice((prev) => ({
+                      ...prev,
+                      receiptNumber: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label>Catatan invoice</Label>
+                <Textarea
+                  rows={2}
+                  value={invoice.notes}
+                  onChange={(e) =>
+                    setInvoice((prev) => ({ ...prev, notes: e.target.value }))
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-medium">Approver</p>
+              {!approversReadonly ? (
+                <p className="text-muted-foreground text-xs">Minimal 1 approver</p>
+              ) : null}
+            </div>
+            {!approversReadonly ? (
+              <div className="space-y-2">
+                <Label>Pilih approver</Label>
+                <Select
+                  value={approverPick}
+                  onValueChange={(v) => {
+                    if (v) addApprover(v);
+                  }}
+                  items={approverSelectOptions.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${approverRoleLabel})`,
+                  }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Cari nama manager…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {approverSelectOptions.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name} ({approverRoleLabel})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+            {selectedApprovers.length > 0 ? (
+              <ul className="space-y-1">
+                {selectedApprovers.map((a) => (
+                  <li
+                    key={a.id}
+                    className="flex items-center justify-between rounded-lg border px-3 py-2"
+                  >
+                    <span className="text-sm">
+                      {a.name}{" "}
+                      <span className="text-muted-foreground">
+                        ({approverRoleLabel})
+                      </span>
+                    </span>
+                    {!approversReadonly ? (
+                      <button
+                        type="button"
+                        className="text-muted-foreground hover:text-destructive shrink-0 rounded p-0.5"
+                        aria-label={`Hapus approver ${a.name}`}
+                        onClick={() =>
+                          setApproverIds((prev) =>
+                            prev.filter((id) => id !== a.id),
+                          )
+                        }
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground text-sm">
+                Belum ada approver dipilih.
+              </p>
+            )}
           </div>
 
           <div className="space-y-2">

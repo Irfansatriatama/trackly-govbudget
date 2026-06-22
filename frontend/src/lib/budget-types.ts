@@ -13,25 +13,47 @@ export type BudgetAttachmentRow = {
   size?: number | null;
 };
 
+export type BudgetTransactionApproverRow = {
+  id: string;
+  userId: string;
+  decision: string | null;
+  note?: string | null;
+  budgetId?: string | null;
+  decidedAt?: string | null;
+  user: { id: string; name: string; email?: string; image?: string | null };
+};
+
 export type BudgetTransactionRow = {
   id: string;
+  transactionNumber?: string;
   title: string;
   type: string;
   category: string;
   totalAmount: unknown;
   transactionDate: string;
   requesterId: string;
+  requesterName?: string;
+  unitId?: string | null;
   budgetId: string | null;
   notes: string | null;
   status: string;
   rejectionNote: string | null;
+  invoiceTitle?: string | null;
+  invoiceNumber?: string | null;
+  invoiceDate?: string | null;
+  invoiceDocumentUrl?: string | null;
+  taxInvoiceNumber?: string | null;
+  receiptNumber?: string | null;
+  invoiceNotes?: string | null;
   createdAt: string;
   updatedAt: string;
   requester?: { id: string; name: string; email?: string };
+  unit?: { id: string; name: string; code?: string | null } | null;
   budget?: { id: string; name: string; period?: string | null } | null;
   items?: BudgetItemRow[];
   attachments?: BudgetAttachmentRow[];
   approvalLogs?: BudgetApprovalLogRow[];
+  transactionApprovers?: BudgetTransactionApproverRow[];
   canApprove?: boolean;
   _count?: { items: number };
 };
@@ -127,6 +149,10 @@ export type BudgetDashboardData = {
     total: number;
     count: number;
   }[];
+  unitAccess?: {
+    unitId: string;
+    unit: { id: string; name: string };
+  }[];
 };
 
 export type BudgetMeMeta = {
@@ -138,4 +164,15 @@ export type BudgetMeMeta = {
   canExport: boolean;
   canApprove: boolean;
   showRequesterColumn: boolean;
+  unitAccess?: {
+    unitId: string;
+    unit: { id: string; name: string; code?: string | null };
+  }[];
+};
+
+export type BudgetAvailableApprover = {
+  id: string;
+  name: string;
+  email: string;
+  image?: string | null;
 };
