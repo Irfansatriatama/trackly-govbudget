@@ -61,3 +61,6 @@ uploads/clients/*
 !uploads/clients/.gitkeep
 backend/.cache
 backend/dist/
+
+# Local planning docs — not for version control
+BUDGET_FEATURE_PLAN.md
