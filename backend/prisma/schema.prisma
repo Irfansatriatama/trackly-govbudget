@@ -928,6 +928,7 @@ model BudgetTransaction {
   requesterName      String
   unitId             String?
   budgetId           String?
+  accountId          String?
   notes              String?
   status             String    @default("draft")
   rejectionNote      String?
@@ -945,6 +946,7 @@ model BudgetTransaction {
   requester            User                        @relation("BudgetRequester", fields: [requesterId], references: [id])
   unit                 Unit?                       @relation(fields: [unitId], references: [id], onDelete: SetNull)
   budget               Budget?                     @relation(fields: [budgetId], references: [id], onDelete: SetNull)
+  account              BudgetAccount?              @relation(fields: [accountId], references: [id], onDelete: SetNull)
   items                BudgetItem[]
   attachments          BudgetTransactionAttachment[]
   approvalLogs         BudgetApprovalLog[]
@@ -953,6 +955,7 @@ model BudgetTransaction {
   @@index([status])
   @@index([type])
   @@index([category])
+  @@index([accountId])
   @@index([requesterId])
   @@index([budgetId])
   @@index([unitId])
@@ -1040,4 +1043,30 @@ model BudgetApprovalLog {
   @@index([transactionId])
   @@index([approverId])
   @@index([createdAt])
+}
+
+/// Chart of Accounts (COA) — hierarki akun anggaran (max 3 level).
+model BudgetAccount {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  parentId      String?
+  level         Int
+  accountType   String
+  normalBalance String
+  isActive      Boolean  @default(true)
+  isSystem      Boolean  @default(false)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  parent       BudgetAccount?  @relation("BudgetAccountTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     BudgetAccount[] @relation("BudgetAccountTree")
+  transactions BudgetTransaction[]
+
+  @@index([parentId])
+  @@index([level])
+  @@index([accountType])
+  @@index([isActive])
+  @@index([sortOrder])
 }
