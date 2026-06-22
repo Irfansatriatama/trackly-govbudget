@@ -16,7 +16,7 @@ export function isBudgetAdmin(role: string | undefined | null) {
 }
 
 export function canAccessBudgetDashboard(role: string | undefined | null) {
-  return isBudgetAdmin(role);
+  return canAccessBudget(role);
 }
 
 export function canManageBudgetTransactions(role: string | undefined | null) {

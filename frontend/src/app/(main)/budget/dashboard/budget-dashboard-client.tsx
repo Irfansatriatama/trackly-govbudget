@@ -114,18 +114,20 @@ export function BudgetDashboardClient() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [category, setCategory] = useState("");
+  const [unitId, setUnitId] = useState("");
   const [allocPage, setAllocPage] = useState(1);
   const [recentPage, setRecentPage] = useState(1);
 
-  const filterCount = [from, to, category].filter(Boolean).length;
+  const filterCount = [from, to, category, unitId].filter(Boolean).length;
 
   const params = useMemo(() => {
     const p = new URLSearchParams();
     if (from) p.set("from", from);
     if (to) p.set("to", to);
     if (category) p.set("category", category);
+    if (unitId) p.set("unitId", unitId);
     return p.toString();
-  }, [from, to, category]);
+  }, [from, to, category, unitId]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["budget", "dashboard", params],
@@ -194,11 +196,13 @@ export function BudgetDashboardClient() {
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">Budget Monitoring</h1>
         <p className="text-muted-foreground text-sm">
-          Dashboard budget hanya dapat diakses admin.
+          Dashboard budget tidak tersedia untuk peran Anda.
         </p>
       </div>
     );
   }
+
+  const unitOptions = meMeta?.unitAccess ?? [];
 
   const summary = data?.summary;
 
@@ -271,11 +275,18 @@ export function BudgetDashboardClient() {
           ...(category
             ? [{ id: "category", label: `Kategori: ${budgetCategoryLabel(category)}` }]
             : []),
+          ...(unitId
+            ? [{
+                id: "unit",
+                label: `Unit: ${unitOptions.find((u) => u.unitId === unitId)?.unit.name ?? unitId}`,
+              }]
+            : []),
         ]}
         onRemove={(id) => {
           if (id === "from") setFrom("");
           if (id === "to") setTo("");
           if (id === "category") setCategory("");
+          if (id === "unit") setUnitId("");
         }}
       />
 
@@ -329,6 +340,37 @@ export function BudgetDashboardClient() {
                 </SelectContent>
               </Select>
             </div>
+            {unitOptions.length > 0 ? (
+              <div className={filterSheetFieldClassName}>
+                <Label className={filterSheetLabelClassName}>Unit</Label>
+                <Select
+                  value={unitId || "__all__"}
+                  onValueChange={(v) => {
+                    setUnitId(!v || v === "__all__" ? "" : v);
+                    setRecentPage(1);
+                  }}
+                  items={[
+                    { value: "__all__", label: "Semua Unit" },
+                    ...unitOptions.map((u) => ({
+                      value: u.unitId,
+                      label: u.unit.name,
+                    })),
+                  ]}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Semua Unit" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">Semua Unit</SelectItem>
+                    {unitOptions.map((u) => (
+                      <SelectItem key={u.unitId} value={u.unitId}>
+                        {u.unit.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
           </FilterSheetBody>
           <DialogFooter className={filterDialogFooterClassName}>
             <Button
@@ -338,6 +380,7 @@ export function BudgetDashboardClient() {
                 setFrom("");
                 setTo("");
                 setCategory("");
+                setUnitId("");
                 setRecentPage(1);
               }}
             >
