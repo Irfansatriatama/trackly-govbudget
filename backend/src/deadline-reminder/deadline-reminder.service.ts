@@ -38,7 +38,7 @@ export class DeadlineReminderService {
     private readonly notifications: NotificationService,
   ) {}
 
-  @Cron('0 8 * * *')
+  // @Cron('0 8 * * *')
   async handleDeadlineReminder() {
     try {
       const todayStart = startOfDay(new Date());
