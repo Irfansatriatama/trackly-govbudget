@@ -62,10 +62,28 @@ const NAV_SECTIONS: NavSection[] = [
     section: null,
     items: [
       {
-        href: "/budget/dashboard",
+        href: "/dashboard",
         label: "Dashboard",
         icon: LayoutDashboard,
-        tooltip: "Dashboard anggaran",
+        tooltip: "Dashboard proyek",
+      },
+    ],
+  },
+  {
+    section: "Project",
+    items: [
+      {
+        href: "/projects",
+        label: "Projects",
+        icon: FolderKanban,
+        tooltip: "Daftar semua proyek",
+      },
+      {
+        href: "/my-tasks",
+        label: "My Tasks",
+        icon: ListTodo,
+        tooltip: "Task yang di-assign ke Anda",
+        excludeRoles: ["viewer", "client"],
       },
     ],
   },
@@ -454,7 +472,7 @@ export function Sidebar({ role }: { role: string }) {
 
   const headerBrand = (
     <Link
-      href="/budget/dashboard"
+      href="/dashboard"
       className={cn(
         "flex min-w-0 items-center gap-2 font-semibold tracking-tight",
         collapsed ? "justify-center" : "",

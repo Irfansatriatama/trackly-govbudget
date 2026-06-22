@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
+  FolderKanban,
+  ListTodo,
   Users,
   CalendarDays,
   Bell,
@@ -13,9 +15,19 @@ import { cn } from "@/lib/utils";
 
 const baseItems = [
   {
-    href: "/budget/dashboard",
+    href: "/dashboard",
     label: "Dashboard",
     icon: LayoutDashboard,
+  },
+  {
+    href: "/projects",
+    label: "Projects",
+    icon: FolderKanban,
+  },
+  {
+    href: "/my-tasks",
+    label: "My Tasks",
+    icon: ListTodo,
     excludeRoles: ["viewer", "client"],
   },
   { href: "/meetings", label: "Meetings", icon: CalendarDays },
@@ -38,15 +50,8 @@ export function MobileNav({ role }: { role: string }) {
   const pathname = usePathname();
 
   const items = baseItems.filter((item) => {
-    if ("adminOnly" in item && item.adminOnly && role !== "admin") {
-      return false;
-    }
-    if (
-      "excludeRoles" in item &&
-      item.excludeRoles?.includes(role)
-    ) {
-      return false;
-    }
+    if ("adminOnly" in item && item.adminOnly && role !== "admin") return false;
+    if ("excludeRoles" in item && item.excludeRoles?.includes(role)) return false;
     return true;
   });
 
