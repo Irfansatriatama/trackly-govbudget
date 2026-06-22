@@ -45,8 +45,6 @@ import {
   MemberTasksModal,
   type MemberTaskItem,
 } from "@/components/features/dashboard/member-tasks-modal";
-import { ReminderModal } from "@/components/features/dashboard/reminder-modal";
-import { useReminderModal } from "@/lib/hooks/use-reminder-modal";
 import { useSession } from "@/lib/auth-client";
 
 const DashboardGanttChart = dynamic(
@@ -212,8 +210,6 @@ export function DashboardExperience({
   const isAdminOrPm = roleNorm === "admin" || roleNorm === "pm";
   const canOpenTaskEditor = canOpenTaskFormEditor(role);
 
-  const reminder = useReminderModal();
-  const refetchReminders = reminder.refetch;
   const { openUserProfile } = useUserProfileModal();
 
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
@@ -234,8 +230,7 @@ export function DashboardExperience({
   const refreshDashboard = useCallback(() => {
     router.refresh();
     void qc.invalidateQueries({ queryKey: ["dashboard"] });
-    void refetchReminders();
-  }, [router, qc, refetchReminders]);
+  }, [router, qc]);
 
   function openTaskDetail(taskId: string, projectId: string) {
     setDetailTaskId(taskId);
@@ -789,16 +784,6 @@ export function DashboardExperience({
         onOpenTask={openMemberTaskDetail}
       />
 
-      <ReminderModal
-        isOpen={reminder.isOpen}
-        onClose={reminder.onClose}
-        onSnooze={reminder.onSnooze}
-        deadlineTasks={reminder.deadlineTasks}
-        awaitingTasks={reminder.awaitingTasks}
-        isLoading={reminder.isLoading}
-        onOpenTask={(t) => openTaskDetail(t.id, t.project.id)}
-      />
-
       {detailTaskId ? (
         <TaskDetailSheet
           taskId={detailTaskId}
@@ -809,7 +794,6 @@ export function DashboardExperience({
             if (!o) {
               setDetailTaskId(null);
               setDetailProjectId(null);
-              void reminder.refetch();
             }
           }}
           onUpdated={refreshDashboard}

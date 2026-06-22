@@ -3,6 +3,7 @@ import { MainLayoutShell } from "@/components/features/users/main-layout-shell";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { CombinedReminderHost } from "@/components/features/reminder/combined-reminder-host";
 import { getServerSession } from "@/lib/server-session";
 
 export default async function MainLayout({
@@ -35,6 +36,7 @@ export default async function MainLayout({
         </div>
         <MobileNav role={role} />
       </div>
+      <CombinedReminderHost />
     </MainLayoutShell>
   );
 }
