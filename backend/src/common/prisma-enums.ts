@@ -53,6 +53,26 @@ export const BudgetCategory = {
 
 export type BudgetCategory = (typeof BudgetCategory)[keyof typeof BudgetCategory];
 
+/** COA account types — for future balance sheet / P&L reports. */
+export const BudgetAccountType = {
+  ASSET: 'asset',
+  LIABILITY: 'liability',
+  EQUITY: 'equity',
+  INCOME: 'income',
+  EXPENSE: 'expense',
+} as const;
+
+export type BudgetAccountType =
+  (typeof BudgetAccountType)[keyof typeof BudgetAccountType];
+
+export const BudgetNormalBalance = {
+  DEBIT: 'debit',
+  CREDIT: 'credit',
+} as const;
+
+export type BudgetNormalBalance =
+  (typeof BudgetNormalBalance)[keyof typeof BudgetNormalBalance];
+
 export const BudgetAllocationLogType = {
   INCREASE: 'increase',
   DECREASE: 'decrease',
