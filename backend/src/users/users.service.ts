@@ -73,6 +73,15 @@ const userSelect = {
   clientId: true,
 } as const;
 
+const unitAccessSelect = {
+  unitAccess: {
+    select: {
+      unitId: true,
+      unit: { select: { id: true, name: true, code: true } },
+    },
+  },
+} as const;
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -140,7 +149,7 @@ export class UsersService {
     this.assertCanListUsersForInvites(actorRole);
     return this.prisma.user.findMany({
       where: { deletedAt: null },
-      select: userSelect,
+      select: { ...userSelect, ...unitAccessSelect },
       orderBy: { name: 'asc' },
     });
   }
@@ -225,7 +234,7 @@ export class UsersService {
       this.prisma.user.count({ where }),
       this.prisma.user.findMany({
         where,
-        select: userSelect,
+        select: { ...userSelect, ...unitAccessSelect },
         orderBy,
         skip: (page - 1) * take,
         take,
@@ -344,7 +353,14 @@ export class UsersService {
     }
     const u = await this.prisma.user.findFirst({
       where: { id, deletedAt: null },
-      select: { ...userSelect, bio: true, linkedin: true, github: true, timezone: true },
+      select: {
+        ...userSelect,
+        bio: true,
+        linkedin: true,
+        github: true,
+        timezone: true,
+        ...unitAccessSelect,
+      },
     });
     if (!u) throw new NotFoundException();
     return u;
@@ -368,6 +384,7 @@ export class UsersService {
       delete (dto as { department?: string }).department;
       delete (dto as { position?: string }).position;
       delete (dto as { yearsOfExperience?: string }).yearsOfExperience;
+      delete (dto as { unitIds?: string[] }).unitIds;
     }
 
     const existing = await this.prisma.user.findFirst({
@@ -435,44 +452,56 @@ export class UsersService {
       }
     }
 
-    const u = await this.prisma.user.update({
-      where: { id },
-      data: {
-        email: dto.email,
-        name: dto.name,
-        ...(nextUsername !== undefined ? { username: nextUsername } : {}),
-        phoneNumber: dto.phoneNumber,
-        company:
-          resolvedCompany !== undefined
-            ? resolvedCompany
-            : validatedNonClientCompany !== undefined
-              ? validatedNonClientCompany
-              : dto.company !== undefined
-                ? dto.company
-                : undefined,
-        department: dto.department,
-        position: dto.position,
-        yearsOfExperience: dto.yearsOfExperience,
-        campus: dto.campus,
-        faculty: dto.faculty,
-        major: dto.major,
-        angkatan: dto.angkatan,
-        bio: dto.bio,
-        linkedin: dto.linkedin,
-        github: dto.github,
-        timezone: dto.timezone,
-        ...(dto.image !== undefined
-          ? { image: dto.image && dto.image.length > 0 ? dto.image : null }
-          : {}),
-        ...(resolvedClientId !== undefined ? { clientId: resolvedClientId } : {}),
-        ...(actorRole === 'admin' && dto.role !== undefined
-          ? { role: dto.role }
-          : {}),
-        ...(actorRole === 'admin' && dto.status !== undefined
-          ? { status: dto.status }
-          : {}),
-      },
-      select: userSelect,
+    const u = await this.prisma.$transaction(async (tx) => {
+      if (dto.unitIds !== undefined && actorRole === 'admin') {
+        await tx.userUnit.deleteMany({ where: { userId: id } });
+        if (dto.unitIds.length > 0) {
+          await tx.userUnit.createMany({
+            data: dto.unitIds.map((unitId) => ({ userId: id, unitId })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      return tx.user.update({
+        where: { id },
+        data: {
+          email: dto.email,
+          name: dto.name,
+          ...(nextUsername !== undefined ? { username: nextUsername } : {}),
+          phoneNumber: dto.phoneNumber,
+          company:
+            resolvedCompany !== undefined
+              ? resolvedCompany
+              : validatedNonClientCompany !== undefined
+                ? validatedNonClientCompany
+                : dto.company !== undefined
+                  ? dto.company
+                  : undefined,
+          department: dto.department,
+          position: dto.position,
+          yearsOfExperience: dto.yearsOfExperience,
+          campus: dto.campus,
+          faculty: dto.faculty,
+          major: dto.major,
+          angkatan: dto.angkatan,
+          bio: dto.bio,
+          linkedin: dto.linkedin,
+          github: dto.github,
+          timezone: dto.timezone,
+          ...(dto.image !== undefined
+            ? { image: dto.image && dto.image.length > 0 ? dto.image : null }
+            : {}),
+          ...(resolvedClientId !== undefined ? { clientId: resolvedClientId } : {}),
+          ...(actorRole === 'admin' && dto.role !== undefined
+            ? { role: dto.role }
+            : {}),
+          ...(actorRole === 'admin' && dto.status !== undefined
+            ? { status: dto.status }
+            : {}),
+        },
+        select: { ...userSelect, ...unitAccessSelect },
+      });
     });
     if (u.clientId) {
       await this.syncClientUserToProjects(u.id, u.clientId);

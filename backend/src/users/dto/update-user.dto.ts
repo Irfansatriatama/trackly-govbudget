@@ -1,4 +1,5 @@
 import {
+  IsArray,
   IsEmail,
   IsIn,
   IsOptional,
@@ -93,4 +94,9 @@ export class UpdateUserDto {
   @IsOptional()
   @IsIn(['active', 'inactive', 'invited'])
   status?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  unitIds?: string[];
 }
