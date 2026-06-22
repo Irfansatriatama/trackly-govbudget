@@ -29,6 +29,7 @@ import {
   LayoutGrid,
   Table2,
   PiggyBank,
+  BookOpen,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -102,6 +103,13 @@ const NAV_SECTIONS: NavSection[] = [
     section: "Master",
     items: [
       {
+        href: "/coa",
+        label: "COA",
+        icon: BookOpen,
+        tooltip: "Chart of Accounts — master akun anggaran",
+        roles: ["admin"],
+      },
+      {
         href: "/members",
         label: "Member",
         icon: Users,
@@ -122,6 +130,9 @@ const NAV_SECTIONS: NavSection[] = [
 function isNavChildActive(href: string, pathname: string) {
   if (href === "/budget") {
     return pathname === "/budget";
+  }
+  if (href === "/coa") {
+    return pathname === "/coa";
   }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
