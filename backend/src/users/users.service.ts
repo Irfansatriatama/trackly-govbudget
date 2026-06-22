@@ -14,6 +14,9 @@ import {
   parseListPageSize,
 } from '../common/list-pagination';
 import { CompaniesService } from '../companies/companies.service';
+import {
+  filterAdditionalUnitIds,
+} from './user-units.util';
 import { auth } from '../auth/auth';
 import { isAdminRole } from '../lib/project-access';
 import { hashPassword } from 'better-auth/crypto';
@@ -71,6 +74,8 @@ const userSelect = {
   timezone: true,
   lastLogin: true,
   clientId: true,
+  primaryUnitId: true,
+  primaryUnit: { select: { id: true, name: true, code: true } },
 } as const;
 
 const unitAccessSelect = {
@@ -385,11 +390,12 @@ export class UsersService {
       delete (dto as { position?: string }).position;
       delete (dto as { yearsOfExperience?: string }).yearsOfExperience;
       delete (dto as { unitIds?: string[] }).unitIds;
+      delete (dto as { primaryUnitId?: string | null }).primaryUnitId;
     }
 
     const existing = await this.prisma.user.findFirst({
       where: { id, deletedAt: null },
-      select: { role: true, clientId: true },
+      select: { role: true, clientId: true, primaryUnitId: true },
     });
     if (!existing) throw new NotFoundException();
 
@@ -452,15 +458,43 @@ export class UsersService {
       }
     }
 
+    if (dto.primaryUnitId !== undefined) {
+      const pid = dto.primaryUnitId?.trim() || null;
+      if (pid) {
+        const unit = await this.prisma.unit.findUnique({
+          where: { id: pid },
+          select: { id: true },
+        });
+        if (!unit) throw new BadRequestException('Unit asal tidak ditemukan.');
+      }
+    }
+
     const u = await this.prisma.$transaction(async (tx) => {
+      const nextPrimary =
+        dto.primaryUnitId !== undefined
+          ? dto.primaryUnitId?.trim() || null
+          : undefined;
+
       if (dto.unitIds !== undefined && actorRole === 'admin') {
+        const effectivePrimary =
+          nextPrimary !== undefined ? nextPrimary : existing.primaryUnitId;
+        const additional = filterAdditionalUnitIds(
+          dto.unitIds,
+          effectivePrimary,
+        );
         await tx.userUnit.deleteMany({ where: { userId: id } });
-        if (dto.unitIds.length > 0) {
+        if (additional.length > 0) {
           await tx.userUnit.createMany({
-            data: dto.unitIds.map((unitId) => ({ userId: id, unitId })),
+            data: additional.map((unitId) => ({ userId: id, unitId })),
             skipDuplicates: true,
           });
         }
+      }
+
+      if (nextPrimary !== undefined && nextPrimary) {
+        await tx.userUnit.deleteMany({
+          where: { userId: id, unitId: nextPrimary },
+        });
       }
 
       return tx.user.update({
@@ -499,6 +533,7 @@ export class UsersService {
           ...(actorRole === 'admin' && dto.status !== undefined
             ? { status: dto.status }
             : {}),
+          ...(nextPrimary !== undefined ? { primaryUnitId: nextPrimary } : {}),
         },
         select: { ...userSelect, ...unitAccessSelect },
       });

@@ -74,8 +74,13 @@ model User {
   taskReferencesCreated TaskReference[]       @relation("TaskReferenceCreator")
   unitAccess            UserUnit[]
   transactionApprovals  BudgetTransactionApprover[]
+  /// Unit asal / home unit user.
+  primaryUnitId         String?
+  primaryUnit           Unit?   @relation("UserPrimaryUnit", fields: [primaryUnitId], references: [id], onDelete: SetNull)
   // Links client-role users to Client master; used for auto project membership.
   clientId              String?
+
+  @@index([primaryUnitId])
   clientOrg             Client?            @relation(fields: [clientId], references: [id], onDelete: SetNull)
 
   @@map("user")
@@ -844,6 +849,7 @@ model Unit {
   createdAt DateTime @default(now())
 
   userUnits          UserUnit[]
+  primaryUsers       User[]              @relation("UserPrimaryUnit")
   budgetTransactions BudgetTransaction[]
 
   @@index([name])

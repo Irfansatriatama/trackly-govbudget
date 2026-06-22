@@ -14,7 +14,7 @@ const unitSelect = {
   name: true,
   code: true,
   createdAt: true,
-  _count: { select: { userUnits: true } },
+  _count: { select: { userUnits: true, primaryUsers: true } },
 } as const;
 
 @Injectable()
@@ -34,14 +34,14 @@ export class UnitsService {
     name: string;
     code: string | null;
     createdAt: Date;
-    _count: { userUnits: number };
+    _count: { userUnits: number; primaryUsers: number };
   }) {
     return {
       id: row.id,
       name: row.name,
       code: row.code,
       createdAt: row.createdAt,
-      memberCount: row._count.userUnits,
+      memberCount: row._count.userUnits + row._count.primaryUsers,
     };
   }
 

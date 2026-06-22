@@ -7,6 +7,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class UpdateUserDto {
@@ -99,4 +100,10 @@ export class UpdateUserDto {
   @IsArray()
   @IsString({ each: true })
   unitIds?: string[];
+
+  /** Unit asal user (home unit). */
+  @IsOptional()
+  @ValidateIf((_o, value) => value != null)
+  @IsString()
+  primaryUnitId?: string | null;
 }
