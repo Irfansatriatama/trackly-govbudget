@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FileDropZone } from "@/components/ui/file-drop-zone";
+import { FormattedNumberInput } from "@/components/ui/formatted-number-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -76,9 +77,6 @@ const emptyInvoice = (): InvoiceForm => ({
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 const EMPTY_ACCOUNTS: BudgetAccountRow[] = [];
-
-const parseRibuan = (s: string) => parseInt(s.replace(/\./g, ""), 10) || 0;
-const formatRibuan = (n: number) => new Intl.NumberFormat("id-ID").format(n);
 
 function formatFileSize(bytes: number) {
   if (bytes >= 1024 * 1024) {
@@ -158,13 +156,18 @@ export function BudgetTransactionFormDialog({
     editing?.status === "pending_approval";
 
   const accountTypes = coaAccountTypesForTransaction(type);
-  const { data: postableAccountsData, isLoading: accountsLoading } =
-    useBudgetAccounts({
-      postableOnly: true,
-      accountType: accountTypes[0],
-      enabled: open,
-    });
+  const {
+    data: postableAccountsData,
+    isPending: accountsPending,
+    isFetching: accountsFetching,
+    isError: accountsError,
+  } = useBudgetAccounts({
+    postableOnly: true,
+    accountType: accountTypes[0],
+    enabled: open,
+  });
   const postableAccounts = postableAccountsData ?? EMPTY_ACCOUNTS;
+  const accountsLoading = accountsPending || accountsFetching;
 
   const accountItems = useMemo(
     () =>
@@ -260,6 +263,16 @@ export function BudgetTransactionFormDialog({
     const match = postableAccounts.find((a) => a.code === editing.category);
     if (match) setAccountId(match.id);
   }, [open, editing?.id, editing?.accountId, editing?.category, postableAccounts]);
+
+  useEffect(() => {
+    if (!open) return;
+    setAccountId("");
+  }, [type]);
+
+  useEffect(() => {
+    if (!open || !accountsError) return;
+    toast.error("Gagal memuat daftar akun COA.");
+  }, [open, accountsError]);
 
   useEffect(() => {
     if (!open || editing || accountsLoading || !postableAccounts.length) return;
@@ -404,7 +417,7 @@ export function BudgetTransactionFormDialog({
   const approverRoleLabel = memberRoleLabel("pm");
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal="trap-focus">
       <DialogContent className="flex max-h-[90vh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <DialogHeader className="border-b px-6 py-4">
           <DialogTitle>
@@ -532,15 +545,12 @@ export function BudgetTransactionFormDialog({
                     value={it.name}
                     onChange={(e) => updateItem(idx, { name: e.target.value })}
                   />
-                  <Input
+                  <FormattedNumberInput
                     className="sm:col-span-2"
-                    type="number"
-                    min={0}
                     placeholder="Qty"
                     value={it.quantity}
-                    onChange={(e) =>
-                      updateItem(idx, { quantity: Number(e.target.value) })
-                    }
+                    showZero
+                    onValueChange={(quantity) => updateItem(idx, { quantity })}
                   />
                   <Input
                     className="sm:col-span-2"
@@ -548,15 +558,11 @@ export function BudgetTransactionFormDialog({
                     value={it.unit}
                     onChange={(e) => updateItem(idx, { unit: e.target.value })}
                   />
-                  <Input
+                  <FormattedNumberInput
                     className="sm:col-span-3"
                     placeholder="Harga satuan"
-                    value={it.unitPrice ? formatRibuan(it.unitPrice) : ""}
-                    onChange={(e) =>
-                      updateItem(idx, {
-                        unitPrice: parseRibuan(e.target.value),
-                      })
-                    }
+                    value={it.unitPrice}
+                    onValueChange={(unitPrice) => updateItem(idx, { unitPrice })}
                   />
                   <Button
                     type="button"

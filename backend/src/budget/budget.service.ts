@@ -854,7 +854,7 @@ export class BudgetService {
           },
           _count: { select: { items: true } },
         },
-        orderBy: { transactionDate: 'desc' },
+        orderBy: { createdAt: 'desc' },
         skip: (page - 1) * take,
         take,
       }),
@@ -1638,7 +1638,7 @@ export class BudgetService {
         budget: { select: { name: true, period: true } },
         items: true,
       },
-      orderBy: { transactionDate: 'desc' },
+      orderBy: { createdAt: 'desc' },
     });
   }
 

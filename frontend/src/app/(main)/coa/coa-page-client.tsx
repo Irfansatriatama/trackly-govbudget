@@ -68,6 +68,7 @@ import {
 } from "@/lib/budget-coa-constants";
 import { useBudgetAccountTree } from "@/lib/hooks/use-budget-accounts";
 import { cn } from "@/lib/utils";
+import { CoaLevelGuideButton } from "@/components/features/budget/coa-level-guide-dialog";
 
 const LEVEL_LABELS: Record<number, string> = {
   1: "Kelompok",
@@ -286,25 +287,27 @@ function TreeRow({
 
   return (
     <>
-      <TableRow className={!node.isActive ? "opacity-50" : undefined}>
+      <TableRow
+        className={cn(
+          !node.isActive && "opacity-50",
+          hasChildren && "cursor-pointer",
+        )}
+        aria-expanded={hasChildren ? isOpen : undefined}
+        onClick={hasChildren ? () => onToggle(node.id) : undefined}
+      >
         <TableCell>
           <div
             className="flex items-center gap-1"
             style={{ paddingLeft: `${depth * 1.25}rem` }}
           >
             {hasChildren ? (
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground rounded p-0.5"
-                onClick={() => onToggle(node.id)}
-                aria-label={isOpen ? "Ciutkan" : "Perluas"}
-              >
+              <span className="text-muted-foreground" aria-hidden>
                 {isOpen ? (
                   <ChevronDown className="size-4" />
                 ) : (
                   <ChevronRight className="size-4" />
                 )}
-              </button>
+              </span>
             ) : (
               <span className="inline-block w-5" />
             )}
@@ -328,7 +331,7 @@ function TreeRow({
           </span>
         </TableCell>
         {isAdmin ? (
-          <TableCell>
+          <TableCell onClick={(e) => e.stopPropagation()}>
             <DropdownMenu>
               <DropdownMenuTrigger
                 className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -486,6 +489,7 @@ export function CoaPageClient() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <CoaLevelGuideButton />
           <Button type="button" variant="outline" size="sm" onClick={expandAll}>
             Perluas semua
           </Button>

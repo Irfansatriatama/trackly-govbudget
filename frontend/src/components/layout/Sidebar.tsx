@@ -103,6 +103,11 @@ const NAV_SECTIONS: NavSection[] = [
         excludeRoles: ["viewer", "client"],
         children: [
           {
+            href: "/budget/dashboard",
+            label: "Dashboard",
+            icon: LayoutDashboard,
+          },
+          {
             href: "/budget",
             label: "Kelola Transaksi",
             icon: Table2,

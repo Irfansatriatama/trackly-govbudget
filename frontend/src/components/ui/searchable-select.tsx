@@ -86,7 +86,10 @@ export function SearchableSelect({
         <span className="min-w-0 flex-1 truncate text-left">{triggerLabel}</span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--anchor-width)] gap-0 p-0" align="start">
+      <PopoverContent
+        className="z-[200] w-[var(--anchor-width)] gap-0 p-0"
+        align="start"
+      >
         <div className="border-b p-2">
           <div className="relative">
             <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />

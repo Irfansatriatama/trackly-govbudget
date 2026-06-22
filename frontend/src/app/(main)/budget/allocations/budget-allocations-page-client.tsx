@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormattedNumberInput } from "@/components/ui/formatted-number-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -93,11 +94,11 @@ export function BudgetAllocationsPageClient() {
   const [name, setName] = useState("");
   const [period, setPeriod] = useState("");
   const [description, setDescription] = useState("");
-  const [initialAmount, setInitialAmount] = useState("");
+  const [initialAmount, setInitialAmount] = useState(0);
   const [initialDescription, setInitialDescription] = useState("");
 
   const [adjustType, setAdjustType] = useState("increase");
-  const [adjustAmount, setAdjustAmount] = useState("");
+  const [adjustAmount, setAdjustAmount] = useState(0);
   const [adjustDescription, setAdjustDescription] = useState("");
   const [page, setPage] = useState(1);
   const [logsPage, setLogsPage] = useState(1);
@@ -140,7 +141,7 @@ export function BudgetAllocationsPageClient() {
         name: name.trim(),
         period: period.trim() || undefined,
         description: description.trim() || undefined,
-        initialAmount: Number(initialAmount),
+        initialAmount,
         initialDescription: initialDescription.trim() || undefined,
       });
     },
@@ -159,14 +160,14 @@ export function BudgetAllocationsPageClient() {
       if (!adjustTarget) return;
       await api.post(`/api/budget/allocations/${adjustTarget.id}/adjust`, {
         type: adjustType,
-        amount: Number(adjustAmount),
+        amount: adjustAmount,
         description: adjustDescription.trim(),
       });
     },
     onSuccess: () => {
       toast.success("Mutasi alokasi disimpan.");
       setAdjustTarget(null);
-      setAdjustAmount("");
+      setAdjustAmount(0);
       setAdjustDescription("");
       void qc.invalidateQueries({ queryKey: ["budget"] });
     },
@@ -177,7 +178,7 @@ export function BudgetAllocationsPageClient() {
     setName("");
     setPeriod("");
     setDescription("");
-    setInitialAmount("");
+    setInitialAmount(0);
     setInitialDescription("");
   };
 
@@ -295,7 +296,7 @@ export function BudgetAllocationsPageClient() {
                             onClick={() => {
                               setAdjustTarget(row);
                               setAdjustType("increase");
-                              setAdjustAmount("");
+                              setAdjustAmount(0);
                               setAdjustDescription("");
                             }}
                           >
@@ -359,11 +360,10 @@ export function BudgetAllocationsPageClient() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Saldo awal</Label>
-                <Input
-                  type="number"
-                  min={0}
+                <FormattedNumberInput
                   value={initialAmount}
-                  onChange={(e) => setInitialAmount(e.target.value)}
+                  onValueChange={setInitialAmount}
+                  placeholder="0"
                 />
               </div>
               <div className="space-y-2">
@@ -428,11 +428,10 @@ export function BudgetAllocationsPageClient() {
                   ? "Saldo baru"
                   : "Nominal mutasi"}
               </Label>
-              <Input
-                type="number"
-                min={0}
+              <FormattedNumberInput
                 value={adjustAmount}
-                onChange={(e) => setAdjustAmount(e.target.value)}
+                onValueChange={setAdjustAmount}
+                placeholder="0"
               />
             </div>
             <div className="space-y-2">
@@ -452,7 +451,7 @@ export function BudgetAllocationsPageClient() {
             <Button
               disabled={
                 !adjustDescription.trim() ||
-                !adjustAmount ||
+                adjustAmount <= 0 ||
                 adjustMut.isPending
               }
               onClick={() => adjustMut.mutate()}
