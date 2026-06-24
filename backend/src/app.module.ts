@@ -33,6 +33,7 @@ import { BudgetModule } from './budget/budget.module';
 import { UnitsModule } from './units/units.module';
 import { ApprovalReminderModule } from './approval-reminder/approval-reminder.module';
 import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.module';
+import { GovBudgetModule } from './gov-budget/gov-budget.module';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { DeadlineReminderModule } from './deadline-reminder/deadline-reminder.mo
     UnitsModule,
     ApprovalReminderModule,
     DeadlineReminderModule,
+    GovBudgetModule,
   ],
 })
 export class AppModule {}

@@ -30,6 +30,13 @@ import {
   Table2,
   PiggyBank,
   BookOpen,
+  Landmark,
+  CalendarRange,
+  Network,
+  BookMarked,
+  ReceiptText,
+  BarChart3,
+  ClipboardList,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -116,6 +123,52 @@ const NAV_SECTIONS: NavSection[] = [
             href: "/budget/allocations",
             label: "Kelola Alokasi",
             icon: PiggyBank,
+            roles: ["admin"],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    section: "Keuangan Pemerintah",
+    items: [
+      {
+        label: "Keuangan Pemerintah",
+        icon: Landmark,
+        tooltip: "Anggaran pemerintah",
+        excludeRoles: ["viewer", "client"],
+        children: [
+          {
+            href: "/gov-budget/appropriation",
+            label: "Pagu Anggaran",
+            icon: ReceiptText,
+          },
+          {
+            href: "/gov-budget/dashboard",
+            label: "Dashboard Gov",
+            icon: BarChart3,
+          },
+          {
+            href: "/gov-budget/reports/t2",
+            label: "Laporan T2",
+            icon: ClipboardList,
+          },
+          {
+            href: "/gov-budget/setup/fiscal-year",
+            label: "Tahun Anggaran",
+            icon: CalendarRange,
+            roles: ["admin"],
+          },
+          {
+            href: "/gov-budget/setup/org-unit",
+            label: "Unit Kerja",
+            icon: Network,
+            roles: ["admin"],
+          },
+          {
+            href: "/gov-budget/setup/program",
+            label: "Program",
+            icon: BookMarked,
             roles: ["admin"],
           },
         ],

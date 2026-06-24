@@ -841,18 +841,142 @@ model NoteFolder {
   @@index([userId])
 }
 
-/// Master unit organisasi.
+/// Master unit organisasi — diperluas dengan hierarki untuk pemerintahan.
 model Unit {
   id        String   @id @default(cuid())
   name      String   @unique
   code      String?
+  /// Hierarki gov: ministry | dg | directorate | unit (null = non-gov flat unit)
+  level     String?
+  parentId  String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
 
+  parent             Unit?               @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children           Unit[]              @relation("UnitHierarchy")
   userUnits          UserUnit[]
   primaryUsers       User[]              @relation("UserPrimaryUnit")
   budgetTransactions BudgetTransaction[]
+  governmentBudgets  GovernmentBudget[]
 
   @@index([name])
+  @@index([parentId])
+  @@index([level])
+  @@index([isActive])
+}
+
+/// Tahun anggaran pemerintah.
+model FiscalYear {
+  id        String   @id @default(cuid())
+  year      Int      @unique
+  /// active | closed | draft
+  status    String   @default("active")
+  startDate DateTime?
+  endDate   DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  governmentBudgets GovernmentBudget[]
+  transactions      BudgetTransaction[]
+
+  @@index([year])
+  @@index([status])
+}
+
+/// Kode program pemerintah (mis. 026-Jalan, 028-Perumahan, 510-dst).
+model GovProgram {
+  id             String   @id @default(cuid())
+  code           String   @unique  // "026", "028", "510"
+  name           String            // "Roads / ESTRADA", "Housing & Urban"
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  subPrograms    GovSubProgram[]
+  govBudgets     GovernmentBudget[]
+  transactions   BudgetTransaction[]
+
+  @@index([code])
+  @@index([isActive])
+}
+
+/// Sub-program (mis. 510-BV, 510-JI).
+model GovSubProgram {
+  id          String   @id @default(cuid())
+  programId   String
+  code        String   @unique  // "510-BV", "510-JI"
+  name        String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  program      GovProgram         @relation(fields: [programId], references: [id], onDelete: Cascade)
+  govBudgets   GovernmentBudget[]
+  transactions BudgetTransaction[]
+
+  @@index([programId])
+  @@index([code])
+}
+
+/// Pagu anggaran pemerintah — multi-dimensi (unit + program + fungsi + kategori ekonomi).
+model GovernmentBudget {
+  id                   String   @id @default(cuid())
+  fiscalYearId         String
+  orgUnitId            String
+  programId            String?
+  subProgramId         String?
+  /// Kode fungsi COFOG: "701"-"710"
+  functionalCode       String?
+  /// Kategori ekonomi: "11" | "12" | "13.1" | "13.2" | "14-21"
+  economicCategory     String
+  description          String?
+  initialAppropriation Decimal  @db.Decimal(15, 2) @default(0)
+  /// Computed: initialAppropriation + SUM(amendments)
+  finalAppropriation   Decimal  @db.Decimal(15, 2) @default(0)
+  isActive             Boolean  @default(true)
+  createdById          String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  fiscalYear   FiscalYear     @relation(fields: [fiscalYearId], references: [id])
+  orgUnit      Unit           @relation(fields: [orgUnitId], references: [id])
+  program      GovProgram?    @relation(fields: [programId], references: [id], onDelete: SetNull)
+  subProgram   GovSubProgram? @relation(fields: [subProgramId], references: [id], onDelete: SetNull)
+  amendments   BudgetAmendment[]
+
+  @@unique([fiscalYearId, orgUnitId, economicCategory, programId, subProgramId, functionalCode])
+  @@index([fiscalYearId])
+  @@index([orgUnitId])
+  @@index([programId])
+  @@index([economicCategory])
+  @@index([functionalCode])
+  @@index([isActive])
+}
+
+/// Perubahan pagu anggaran (APBN perubahan / revisi).
+model BudgetAmendment {
+  id               String   @id @default(cuid())
+  govBudgetId      String
+  /// Format: "AMD-YYYY-NNN"
+  amendmentNumber  String   @unique
+  /// Positif = tambah, negatif = kurangi
+  amount           Decimal  @db.Decimal(15, 2)
+  justification    String
+  referenceDoc     String?  // nomor surat/SK
+  /// draft | approved | rejected
+  status           String   @default("draft")
+  approvedById     String?
+  approvedAt       DateTime?
+  createdById      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  govBudget   GovernmentBudget @relation(fields: [govBudgetId], references: [id], onDelete: Cascade)
+
+  @@index([govBudgetId])
+  @@index([status])
+  @@index([amendmentNumber])
 }
 
 /// Akses unit per user — many-to-many.
@@ -939,6 +1063,14 @@ model BudgetTransaction {
   taxInvoiceNumber   String?
   receiptNumber      String?
   invoiceNotes       String?
+  /// Gov fields — hanya diisi untuk transaksi pemerintahan
+  govProgramId       String?
+  govSubProgramId    String?
+  /// Kode fungsi COFOG: "701"-"710"
+  functionalCode     String?
+  /// Kategori ekonomi: "11" | "12" | "13.1" | "13.2" | "14-21"
+  economicCategory   String?
+  fiscalYearId       String?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
   deletedAt          DateTime?
@@ -947,6 +1079,9 @@ model BudgetTransaction {
   unit                 Unit?                       @relation(fields: [unitId], references: [id], onDelete: SetNull)
   budget               Budget?                     @relation(fields: [budgetId], references: [id], onDelete: SetNull)
   account              BudgetAccount?              @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  govProgram           GovProgram?                 @relation(fields: [govProgramId], references: [id], onDelete: SetNull)
+  govSubProgram        GovSubProgram?              @relation(fields: [govSubProgramId], references: [id], onDelete: SetNull)
+  fiscalYear           FiscalYear?                 @relation(fields: [fiscalYearId], references: [id], onDelete: SetNull)
   items                BudgetItem[]
   attachments          BudgetTransactionAttachment[]
   approvalLogs         BudgetApprovalLog[]
@@ -962,6 +1097,10 @@ model BudgetTransaction {
   @@index([transactionDate])
   @@index([transactionNumber])
   @@index([deletedAt])
+  @@index([govProgramId])
+  @@index([functionalCode])
+  @@index([economicCategory])
+  @@index([fiscalYearId])
 }
 
 /// Approver per transaksi budget — dipilih oleh requester saat membuat transaksi.
